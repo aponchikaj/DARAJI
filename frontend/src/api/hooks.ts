@@ -164,6 +164,7 @@ export function useChatSteps(sessionId: string, active: boolean) {
       const since = firstOpen ?? prev?.next ?? 0;
       return mergeSteps(prev, await api.chatSteps(sessionId, since));
     },
+    enabled: active,
     refetchInterval: active ? POLL_STEPS_MS : false,
     retry: false,
   });

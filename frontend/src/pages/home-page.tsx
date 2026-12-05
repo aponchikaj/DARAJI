@@ -1,6 +1,7 @@
 import { useOrder } from "@/api/hooks";
 import { PageHeader } from "@/components/page-header";
 import { ApprovalDialog } from "@/features/approval/approval-dialog";
+import { ChatPanel } from "@/features/chat/chat-panel";
 import { ComparisonPanel } from "@/features/compare/comparison-panel";
 import { DeliveryPanel } from "@/features/inspection/delivery-panel";
 import { MandateCard } from "@/features/mandate/mandate-card";
@@ -27,6 +28,7 @@ export function HomePage() {
       />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <div className="min-w-0 space-y-6">
+          <ChatPanel />
           {mandateId ? (
             <MandateCard mandateId={mandateId} onNew={() => setMandate(null)} />
           ) : (

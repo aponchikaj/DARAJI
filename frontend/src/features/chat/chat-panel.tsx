@@ -1,0 +1,275 @@
+import {
+  Bot,
+  CheckCircle2,
+  CircleAlert,
+  Loader2,
+  PackageX,
+  Send,
+  ShieldCheck,
+  User,
+  XCircle,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { ApiError } from "@/api/client";
+import { useChat, useChatSteps, useHealth } from "@/api/hooks";
+import type { AgentStep, ChatEvent, Outcome } from "@/api/schemas";
+import { Ka } from "@/components/ka";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { OutcomeBadge } from "@/features/policy/policy-panel";
+import { T, useT } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { useUi } from "@/store/ui";
+
+import { addAgent, addUser, stepsForTurn, type Turn } from "./transcript";
+
+function StepList({ steps }: { steps: AgentStep[] }) {
+  return (
+    <ol className="space-y-1" aria-live="polite">
+      {steps.map((s) => (
+        <li key={s.i} className="flex gap-2 text-xs">
+          {s.status === "running" ? (
+            <Loader2
+              className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted-foreground"
+              aria-hidden
+            />
+          ) : s.status === "done" ? (
+            <CheckCircle2
+              className="mt-0.5 size-3.5 shrink-0 text-success"
+              aria-hidden
+            />
+          ) : (
+            <XCircle
+              className="mt-0.5 size-3.5 shrink-0 text-destructive"
+              aria-hidden
+            />
+          )}
+          <span className="min-w-0">
+            <span className="font-mono text-muted-foreground">{s.tool}</span>{" "}
+            <Ka>{s.result_ka ?? s.label_ka}</Ka>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function EventLine({ e }: { e: ChatEvent }) {
+  const t = useT();
+  const line =
+    "flex items-center gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-xs";
+  switch (e.type) {
+    case "mandate_draft":
+      return (
+        <p className={line}>
+          <ShieldCheck className="size-3.5" aria-hidden />
+          <T>{t.chat.mandateDraft}</T>
+        </p>
+      );
+    case "comparison":
+      return (
+        <p className={line}>
+          <CheckCircle2 className="size-3.5" aria-hidden />
+          <T>{t.chat.comparison}</T>
+        </p>
+      );
+    case "out_of_stock":
+      return (
+        <p className={cn(line, "text-destructive")}>
+          <PackageX className="size-3.5" aria-hidden />
+          <T>{t.chat.outOfStock}</T>
+          <span className="font-mono">
+            {"product_id" in e ? String(e.product_id) : ""}
+          </span>
+        </p>
+      );
+    case "decision":
+      return (
+        <div className={cn(line, "flex-wrap")}>
+          <T>{t.chat.decision}</T>
+          {"outcome" in e && <OutcomeBadge outcome={e.outcome as Outcome} />}
+        </div>
+      );
+    case "loop_limit":
+      return (
+        <p className={cn(line, "text-destructive")}>
+          <CircleAlert className="size-3.5" aria-hidden />
+          <T>{t.chat.loopLimit}</T>
+        </p>
+      );
+    default:
+      return null;
+  }
+}
+
+function Message({ turn }: { turn: Turn }) {
+  const t = useT();
+  const agent = turn.role === "agent";
+  return (
+    <li className={cn("flex gap-2", !agent && "flex-row-reverse")}>
+      <span
+        className={cn(
+          "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full",
+          agent ? "bg-primary text-primary-foreground" : "bg-muted",
+        )}
+        aria-hidden
+      >
+        {agent ? <Bot className="size-3.5" /> : <User className="size-3.5" />}
+      </span>
+      <div
+        className={cn("min-w-0 max-w-[85%] space-y-2", !agent && "text-right")}
+      >
+        <span className="sr-only">
+          <T>{agent ? t.chat.agent : t.chat.you}</T>
+        </span>
+        {turn.steps.length > 0 && <StepList steps={turn.steps} />}
+        {turn.text && (
+          <Ka
+            as="p"
+            className={cn(
+              "inline-block rounded-lg px-3 py-2 text-left text-sm whitespace-pre-wrap",
+              agent ? "bg-muted" : "bg-primary text-primary-foreground",
+              turn.error && "bg-destructive/10 text-destructive",
+            )}
+          >
+            {turn.text}
+          </Ka>
+        )}
+        {turn.events.map((e, i) => (
+          <EventLine key={i} e={e} />
+        ))}
+      </div>
+    </li>
+  );
+}
+
+/** Chat with the shopping agent: live tool steps while it works, events when it answers. */
+export function ChatPanel() {
+  const t = useT();
+  const health = useHealth();
+  const sessionId = useUi((s) => s.sessionId);
+  const chat = useChat();
+  const steps = useChatSteps(sessionId, chat.isPending);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [text, setText] = useState("");
+  const end = useRef<HTMLDivElement>(null);
+
+  const agentOff =
+    health.data?.llm === "mock" ||
+    (chat.error instanceof ApiError && chat.error.status === 503);
+  const live = chat.isPending
+    ? stepsForTurn(steps.data, steps.data?.turn ?? -1)
+    : [];
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [turns.length, live.length]);
+
+  function send() {
+    const msg = text.trim();
+    if (!msg || chat.isPending) return;
+    setTurns((cur) => addUser(cur, msg));
+    setText("");
+    chat.mutate(msg, { onSuccess: (r) => setTurns((cur) => addAgent(cur, r)) });
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Bot className="size-4" aria-hidden />
+          <T as="h2">{t.chat.title}</T>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {agentOff ? (
+          <Alert>
+            <CircleAlert aria-hidden />
+            <AlertDescription>
+              <T>{t.chat.off}</T>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <>
+            <div className="max-h-[28rem] min-h-24 overflow-y-auto pr-1">
+              {turns.length === 0 && !chat.isPending ? (
+                <T
+                  as="p"
+                  className="py-6 text-center text-sm text-muted-foreground"
+                >
+                  {t.chat.empty}
+                </T>
+              ) : (
+                <ol className="space-y-4">
+                  {turns.map((turn) => (
+                    <Message key={turn.id} turn={turn} />
+                  ))}
+                  {chat.isPending && (
+                    <li className="flex gap-2">
+                      <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                        <Bot className="size-3.5" aria-hidden />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        {live.length ? (
+                          <StepList steps={live} />
+                        ) : (
+                          <Skeleton className="h-4 w-40" />
+                        )}
+                        <T as="p" className="text-xs text-muted-foreground">
+                          {t.chat.thinking}
+                        </T>
+                      </div>
+                    </li>
+                  )}
+                </ol>
+              )}
+              <div ref={end} />
+            </div>
+            <form
+              className="flex items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send();
+              }}
+            >
+              <Textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+                placeholder={t.chat.placeholder}
+                aria-label={t.chat.placeholder}
+                rows={2}
+                className="min-h-0 resize-none"
+              />
+              <Button
+                type="submit"
+                size="icon"
+                disabled={!text.trim() || chat.isPending}
+                aria-label={t.chat.send}
+              >
+                {chat.isPending ? (
+                  <Loader2 className="animate-spin" aria-hidden />
+                ) : (
+                  <Send aria-hidden />
+                )}
+              </Button>
+            </form>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

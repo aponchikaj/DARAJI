@@ -75,15 +75,15 @@ Design gates visual work (global design workflow: grill -> 3 prototype direction
 | 2 | F01 App shell | F03 | **done** |
 | 3 | F02 Georgian text | F01 | **done** |
 | 4 | F04 Mandate | F01-F03 | **done** |
-| 5 | F05 Chat + live steps | F04 | A |
-| 6 | F07 Policy panel | F03 | A (never cut) |
-| 7 | F08 Approval dialog | F07 | A (never cut) |
-| 8 | F09 Payment timeline | F08 | A: request -> HELD |
-| 9 | F06 Comparison | F03 | demo step 2 |
-| 10 | F10 Photos + verdict + offer | F09 | B |
-| 11 | F11 Human console | F10 | B (never cut) |
-| 12 | F12 Audit view | F03 | B (never cut) |
-| 13 | F13 Demo controls | F09 | B |
+| 5 | F05 Chat + live steps | F04 | **done** (live run needs `LLM_API_KEY`) |
+| 6 | F07 Policy panel | F03 | **done** |
+| 7 | F08 Approval dialog | F07 | **done** |
+| 8 | F09 Payment timeline | F08 | **done** (Checkpoint A verified in browser) |
+| 9 | F06 Comparison | F03 | **done** |
+| 10 | F10 Photos + verdict + offer | F09 | **done** (Checkpoint B verified in browser) |
+| 11 | F11 Human console | F10 | **done** |
+| 12 | F12 Audit view | F03 | **done** |
+| 13 | F13 Demo controls | F09 | **done** (reset not clicked in browser: it switches the DB schema) |
 | 14 | F15 States, responsive, a11y | all | freeze |
 | 15 | F14 Motion | design DS09 | cut first |
 | 16 | F16 Recording | all | after freeze |
