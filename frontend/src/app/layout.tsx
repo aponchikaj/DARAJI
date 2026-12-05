@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router";
 
 import { BackendAlert } from "@/components/backend-status";
 import { LanguageSwitch } from "@/components/language-switch";
+import { DemoToggle, DemoToolbar } from "@/features/demo/demo-toolbar";
 import { T, useHtmlLang, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -43,8 +44,12 @@ export function AppLayout() {
               </NavLink>
             ))}
           </nav>
-          <LanguageSwitch className="ml-auto" />
+          <div className="ml-auto flex items-center gap-1">
+            <DemoToggle />
+            <LanguageSwitch />
+          </div>
         </div>
+        <DemoToolbar />
         <BackendAlert />
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">

@@ -234,6 +234,21 @@ export const en: Dict = {
     actorNote:
       "The decision goes through the same policy engine and is logged as a human action.",
   },
+  demo: {
+    toggle: "Demo",
+    title: "Demo controls",
+    order: "Order",
+    noOrder: "No order selected",
+    deliver: "Deliver",
+    deliverDamaged: "Deliver damaged",
+    autoCapture: "+24 h: auto capture",
+    holdExpiry: "+7 days: release the money",
+    reset: "Restart the demo",
+    resetConfirm: "Sure? Click again",
+    resetDone: "Demo restarted. The old audit log is kept.",
+    done: "Done",
+    shortcut: "Shift+D",
+  },
   category: {
     headphones: "Headphones",
     accessories: "Accessories",
