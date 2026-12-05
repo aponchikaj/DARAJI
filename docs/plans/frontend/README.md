@@ -49,6 +49,10 @@ All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a 
 | POST `/api/orders/{id}/human` `{action, amount}` | `humanDecision` | `useHumanDecision` | `OrderView` | F11 |
 | GET `/api/orders/{id}/inspection` | `inspection` | `useInspection` | `InspectionDetail` (verdict, samples, agreement, backup model) | F10 verdict badge |
 | GET `/api/orders/{id}/cost` | - | - | `{order_id, calls, cost_usd, ...}` LLM cost estimate | not used by the UI yet |
+| GET `/api/llm/usage?hours=` | `llmUsage` | `useLlmUsage` | `{since, hours, by[provider, model, purpose, calls, ok_calls, tokens, cost_usd, fallback_calls, p95_latency_ms], totals}` | audit page usage widget (AI-70) |
+| GET `/api/chat/{session}/cost` | `chatCost` | `useChatCost` | `{session_id, calls, tokens_in, tokens_out, cost_usd}` | chat header (AI-70) |
+| GET `/api/products/{merchant}/{product}` | `productDetail` | `useProductDetail` | typed fields + description only after the filter (`description_quarantined`) | comparison popover (AI-72) |
+| GET `/api/products/{merchant}/promo/{promo}` | `promoDetail` | `usePromoDetail` | typed promo fields + text only after the filter | comparison popover (AI-72) |
 | GET `/api/orders/{id}/bundle` | `bundle` | `useBundle` | `EvidenceBundle` (+ verification) | F11 detail |
 | GET `/api/orders/{id}/verify` | `verifyEvidence` | `useVerifyEvidence` | `EvidenceVerification` (13 independent checks: signatures, hashes, amounts, mode, mandate limits, receipts, TBC extra, audit chain) | F11 detail (AI-44) |
 | GET `/api/audit/head` | `auditHead` | - | `{seq, hash, checkpoint, anchors_ok, problem}` | F12 anchor (AI-48) |

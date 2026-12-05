@@ -14,10 +14,11 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Path, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -40,6 +41,7 @@ from daraji_backend.orchestrator.research import research_product
 from daraji_backend.orchestrator.service import Daraji, ServiceError, load_active_schema
 from daraji_backend.payments.tbc import TbcClient
 from daraji_backend.policy.gateway import PolicyGateway
+from daraji_backend.policy.injection import quarantine_product_async, scan_with_classifier
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_PHOTO_FILES = 6
@@ -507,6 +509,52 @@ def create_app(
     )
     async def human(order_id: str, body: HumanIn):
         return order_view(await service.human_decision(order_id, body.action, body.amount))
+
+    @app.get("/api/llm/usage", tags=["llm"], summary="LLM usage by provider/model/purpose (estimate)")
+    async def llm_usage(hours: float = Query(24, gt=0, le=24 * 30)):
+        """AI-70: calls, tokens, estimated cost, fallback rate and p95 latency over the last `hours`."""
+        since = datetime.now(UTC) - timedelta(hours=hours)
+        by = service.db.llm_usage(since)
+        keys = ("calls", "ok_calls", "tokens_in", "tokens_out", "fallback_calls")
+        totals = {k: sum(r[k] for r in by) for k in keys} | {"cost_usd": round(sum(r["cost_usd"] for r in by), 6)}
+        return {"since": since.isoformat(timespec="seconds"), "hours": hours, "by": by, "totals": totals}
+
+    @app.get("/api/chat/{session_id}/cost", tags=["llm"], summary="LLM cost for one chat session (estimate)")
+    async def chat_cost(session_id: str = Path(pattern=SESSION_ID_PATTERN)):
+        """AI-70: the session's LLM calls from llm_calls (cost_usd is an estimate from agent/usage.PRICES)."""
+        return {"session_id": session_id, **service.db.session_usage(session_id)}
+
+    @app.get(
+        "/api/products/{merchant_id}/{product_id}", tags=["agent"], summary="Product detail for the UI (sanitized)"
+    )
+    async def product_detail(merchant_id: str, product_id: str):
+        """AI-72: typed fields; the description only after the injection filter, else description_quarantined."""
+        if merchant_id not in service.merchants:
+            raise HTTPException(404, "ასეთი მაღაზია არ არსებობს")
+        res = await service.merchant_call(merchant_id, "get_product", {"product_id": product_id})
+        if not res.get("ok", True) or "price" not in res:
+            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+        product = await quarantine_product_async(res, service.gateway.classifier)
+        return {"merchant_id": merchant_id, **product}
+
+    @app.get(
+        "/api/products/{merchant_id}/promo/{promo_id}", tags=["agent"], summary="Promo terms for the UI (sanitized)"
+    )
+    async def promo_detail(merchant_id: str, promo_id: str):
+        """AI-72: typed promo fields; the free text only after the injection filter."""
+        if merchant_id not in service.merchants:
+            raise HTTPException(404, "ასეთი მაღაზია არ არსებობს")
+        res = await service.merchant_call(merchant_id, "get_promo_terms", {"promo_id": promo_id})
+        if not res.get("ok"):
+            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+        keys = ("promo_id", "cashback_percent", "min_amount", "eligible_cards", "excluded_categories", "valid_until")
+        out = {"merchant_id": merchant_id, **{k: res.get(k) for k in keys}}
+        check = await scan_with_classifier(res.get("text"), service.gateway.classifier)
+        if check.clean:
+            out["text"] = res.get("text") or ""
+        else:
+            out["text_quarantined"] = True
+        return out
 
     @app.get("/api/orders/{order_id}/cost", tags=["llm"], summary="LLM cost for one order (estimate)")
     async def order_cost(order_id: str):

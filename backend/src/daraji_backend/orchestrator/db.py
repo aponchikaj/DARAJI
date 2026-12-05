@@ -254,6 +254,43 @@ class DB:
             ).fetchone()
         return {"calls": r[0], "tokens_in": int(r[1]), "tokens_out": int(r[2]), "cost_usd": float(r[3])}
 
+    def session_usage(self, session_id: str) -> dict:
+        """AI-70: one chat session's LLM calls (estimated cost)."""
+        with self.lock:
+            r = self.conn.execute(
+                "SELECT count(*), coalesce(sum(tokens_in),0), coalesce(sum(tokens_out),0), coalesce(sum(cost_usd),0) "
+                "FROM llm_calls WHERE session_id=%s",
+                (session_id,),
+            ).fetchone()
+        return {"calls": r[0], "tokens_in": int(r[1]), "tokens_out": int(r[2]), "cost_usd": float(r[3])}
+
+    def llm_usage(self, since) -> list[dict]:
+        """AI-70: llm_calls since `since`, grouped by provider/model/purpose. No prompt text exists to leak."""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT provider, model, coalesce(purpose, ''), count(*), count(*) FILTER (WHERE ok), "
+                "coalesce(sum(tokens_in),0), coalesce(sum(tokens_out),0), coalesce(sum(cost_usd),0), "
+                "count(*) FILTER (WHERE fallback), "
+                "coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), 0) "
+                "FROM llm_calls WHERE created_at >= %s GROUP BY 1, 2, 3 ORDER BY 4 DESC",
+                (since,),
+            ).fetchall()
+        return [
+            {
+                "provider": r[0],
+                "model": r[1],
+                "purpose": r[2] or None,
+                "calls": r[3],
+                "ok_calls": r[4],
+                "tokens_in": int(r[5]),
+                "tokens_out": int(r[6]),
+                "cost_usd": round(float(r[7]), 6),
+                "fallback_calls": r[8],
+                "p95_latency_ms": round(float(r[9])),
+            }
+            for r in rows
+        ]
+
     def session_cost(self, session_id: str) -> float:
         """Summed estimated USD of the session's LLM calls stored in this schema."""
         with self.lock:
