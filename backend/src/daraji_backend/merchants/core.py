@@ -372,20 +372,31 @@ class MerchantCore:
         for order_id, o in self.orders.items():
             if o["checkout_id"] == checkout_id:
                 return {"ok": True, "order_id": order_id}  # idempotent
+        if not self._consume_reservation(self.checkout_reservation.get(checkout_id)):
+            # the reservation lapsed and its units were sold to someone else: never sell a unit twice.
+            # The orchestrator keeps the hold with a warning; a human or the 7-day timer releases the money.
+            return {"ok": False, "error": "OUT_OF_STOCK"}
         order_id = f"MO-{self.merchant_id[-1].upper()}-{len(self.orders) + 1:03d}"
         self.orders[order_id] = {"checkout_id": checkout_id, "status": "preparing", "damaged": False}
-        self._consume_reservation(self.checkout_reservation.get(checkout_id))
         return {"ok": True, "order_id": order_id}
 
-    def _consume_reservation(self, reservation_id: str | None) -> None:
-        """The ordered units are sold: the reservation never returns its stock (not on expiry, not on release)."""
+    def _consume_reservation(self, reservation_id: str | None) -> bool:
+        """The ordered units are sold: the reservation never returns its stock (not on expiry, not on release).
+
+        A reservation that lapsed or was released before the order gave its units back; they are taken again
+        only if they are still free. Returns False when they are not (the order must not be confirmed).
+        """
         r = self.reservations.get(reservation_id or "")
         if not r or r["status"] == "ordered":
-            return
-        if r["status"] != "active":  # lapsed or released before the order: its stock went back, take it again
+            return True
+        if r["status"] != "active":
+            self._expire_reservations()  # free units held by other lapsed reservations first
             p = self.catalog[r["product_id"]]
-            p["real_stock"] = max(0, p["real_stock"] - r["qty"])
+            if p["real_stock"] < r["qty"]:
+                return False
+            p["real_stock"] -= r["qty"]
         r["status"] = "ordered"
+        return True
 
     def get_order_status(self, order_id: str) -> dict:
         o = self.orders.get(order_id)

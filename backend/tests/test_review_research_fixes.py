@@ -333,11 +333,11 @@ def test_ttl_is_clamped(monkeypatch):
     assert c.catalog["A-101"]["real_stock"] == 5
 
 
-def _confirm(c: MerchantCore, checkout_id: str) -> None:
+def _confirm(c: MerchantCore, checkout_id: str) -> dict:
     from daraji_backend.ap2 import mandates
 
     receipt = mandates.sign("payments", {"type": "receipt"}, ttl_seconds=600)
-    assert c.confirm_order(checkout_id, receipt)["ok"]
+    return c.confirm_order(checkout_id, receipt)
 
 
 def test_sold_units_never_come_back_to_stock(monkeypatch):
@@ -345,7 +345,7 @@ def test_sold_units_never_come_back_to_stock(monkeypatch):
     fake_clock(monkeypatch, clock)
     c = MerchantCore("merchant_a")
     rid = c.reserve("A-101")["reservation_id"]
-    _confirm(c, c.create_checkout(rid)["checkout_id"])
+    assert _confirm(c, c.create_checkout(rid)["checkout_id"])["ok"]
     clock[0] += 16 * 60
     c.reserve("A-102")  # sweeps lapsed reservations
     assert c.release_reservation(rid) == {"ok": True}
@@ -360,14 +360,14 @@ def test_release_is_idempotent_and_stock_never_negative(monkeypatch):
     for _ in range(3):
         assert c.release_reservation(rid) == {"ok": True}
     assert c.catalog["A-101"]["real_stock"] == 5
-    # lapsed before the (late) order confirmation: the stock is taken again, never below zero
+    # lapsed before the (late) order confirmation and the units went to another buyer: no oversell
     rid = c.reserve("A-101", qty=5)["reservation_id"]
     checkout_id = c.create_checkout(rid)["checkout_id"]
     clock[0] += 16 * 60
     assert c.reservation_status(rid)["active"] is False and c.catalog["A-101"]["real_stock"] == 5
     other = c.reserve("A-101", qty=5)["reservation_id"]
-    _confirm(c, checkout_id)
-    assert c.catalog["A-101"]["real_stock"] == 0
+    assert _confirm(c, checkout_id) == {"ok": False, "error": "OUT_OF_STOCK"}
+    assert c.catalog["A-101"]["real_stock"] == 0 and c.orders == {}
     assert c.reservation_status(other)["active"] is True
 
 

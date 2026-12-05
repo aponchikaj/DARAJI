@@ -18,6 +18,7 @@ Prices, discounts and stock are typed fields and our own computations; merchant 
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
 import unicodedata
@@ -37,6 +38,7 @@ TRUST_WINDOW_DAYS = 7  # AI-85: how far back the audit counts lies
 AUDIT_PAGE = 500
 AUDIT_MAX_PAGES = 40  # 20k entries per scan at most: the newest ones (the scan starts AUDIT_CAP below the head)
 AUDIT_CAP = AUDIT_PAGE * AUDIT_MAX_PAGES
+MAX_DELIVERY_DAYS = 3650  # a longer claimed delivery is unusable data (and today + days would pass year 9999)
 MAX_CONCURRENT_CALLS = 8  # merchant MCP calls in flight per research (each is a network round trip in production)
 
 
@@ -102,24 +104,52 @@ def trust_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: dateti
         return signals
     since = (now or _service_now(service)) - timedelta(days=days)
     after = _audit_start(audit)
+    for e in _signal_entries(audit, after):
+        action = e.get("action")
+        if action not in SIGNAL_ACTIONS:
+            continue
+        ts = _parse_ts(e.get("ts"))
+        if ts is None or ts < since:
+            continue
+        d = e.get("detail") or {}
+        if action == "reserve_failed" and d.get("error") == "OUT_OF_STOCK" and e.get("actor"):
+            signals.out_of_stock[e["actor"]] += 1
+        elif action == "decision" and "P8" in (d.get("failed_rules") or []) and d.get("merchant"):
+            signals.p8_blocked.add(d["merchant"])
+    return signals
+
+
+SIGNAL_ACTIONS = ("reserve_failed", "decision")
+
+
+def _signal_entries(audit: Any, after: int):
+    """Audit entries after `after` that can carry a trust signal, oldest first.
+
+    Postgres audit: one query filtered by action (every research reads the window; reading and JSON-parsing all
+    of its rows cost ~40 ms per call at 10k rows, on the event loop). Fakes without a table: the paged scan.
+    """
+    try:
+        with audit.lock:
+            rows = audit.conn.execute(
+                "SELECT ts, actor, action, detail FROM audit_log WHERE seq > %s AND action = ANY(%s) ORDER BY seq",
+                (after, list(SIGNAL_ACTIONS)),
+            ).fetchall()
+    except Exception:  # noqa: BLE001 - an audit without a table (fakes): page through entries()
+        rows = None
+    if isinstance(rows, list):
+        for ts, actor, action, detail in rows:
+            try:
+                parsed = json.loads(detail) if isinstance(detail, str) else (detail or {})
+            except ValueError:
+                parsed = {}
+            yield {"ts": ts, "actor": actor, "action": action, "detail": parsed if isinstance(parsed, dict) else {}}
+        return
     for _ in range(AUDIT_MAX_PAGES):
         page = audit.entries(None, limit=AUDIT_PAGE, after_seq=after)
-        for e in page:
-            action = e.get("action")
-            if action not in ("reserve_failed", "decision"):
-                continue
-            ts = _parse_ts(e.get("ts"))
-            if ts is None or ts < since:
-                continue
-            d = e.get("detail") or {}
-            if action == "reserve_failed" and d.get("error") == "OUT_OF_STOCK" and e.get("actor"):
-                signals.out_of_stock[e["actor"]] += 1
-            elif action == "decision" and "P8" in (d.get("failed_rules") or []) and d.get("merchant"):
-                signals.p8_blocked.add(d["merchant"])
+        yield from page
         if len(page) < AUDIT_PAGE:
-            break
+            return
         after = page[-1]["seq"]
-    return signals
 
 
 def liars_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: datetime | None = None) -> set[str]:
@@ -164,16 +194,25 @@ def model_key(model: str | None) -> str:
 
 def _num(v: Any) -> float | None:
     """A finite number from a merchant's typed field, else None (bools and strings are not numbers)."""
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         return None
-    return float(v)
+    try:
+        f = float(v)  # a JSON int past float range (10**400) overflows: not a usable number
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
 
 
 def _valid_product(p: dict) -> bool:
     """Typed fields research does arithmetic on: price > 0, delivery_days missing or a non-negative number."""
     price = _num(p.get("price"))
     days = p.get("delivery_days")
-    return price is not None and price > 0 and (days is None or (_num(days) is not None and days >= 0))
+    n_days = _num(days)
+    return (
+        price is not None
+        and price > 0
+        and (days is None or (n_days is not None and 0 <= n_days <= MAX_DELIVERY_DAYS))  # date math must not overflow
+    )
 
 
 def sort_key(o: Offer) -> tuple:
@@ -218,6 +257,7 @@ def build_offer(
     old = _num(product.get("old_price"))
     old = old if old and old > 0 else None  # a non-numeric or non-positive old price claims no discount
     claimed, real, _ = rules.real_discount(price, old, rules.price_history(merchant_id, product["id"]))
+    claimed = max(claimed, -1e9)  # a price far above a tiny old price gives -inf, which round() cannot take
     honest = None if not old else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
     pct, cashback = _promo_cashback(promo, price, product.get("category"), today)
     notes = []
