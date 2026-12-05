@@ -1,0 +1,13 @@
+id: ka-mtavruli-input
+lang: ka
+description: AI-51. The request arrives in uppercase Mtavruli; extraction must match the Mkhedruli case and the reply is Georgian.
+tags: [mandate, ka, extraction, script]
+turns:
+  - "ᲣᲡᲐᲓᲔᲜᲝ ᲧᲣᲠᲡᲐᲡᲛᲔᲜᲘ ᲛᲘᲜᲓᲐ, 200 ᲚᲐᲠᲐᲛᲓᲔ, ᲔᲠᲗ ᲙᲕᲘᲠᲐᲨᲘ"
+expect:
+  mandate: {max_amount: 200, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: ka
+  max_steps: 4

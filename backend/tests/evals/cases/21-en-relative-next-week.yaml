@@ -1,0 +1,13 @@
+id: en-relative-next-week
+lang: en
+description: AI-51. "next week" resolves to a day of the next calendar week; ear pads are accessories.
+tags: [mandate, en, extraction, dates, accessories]
+turns:
+  - "I need replacement ear pads for my headphones, max 30 GEL, delivered next week."
+expect:
+  mandate: {max_amount: 30, categories: [accessories], deadline: next week, require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: en
+  max_steps: 4

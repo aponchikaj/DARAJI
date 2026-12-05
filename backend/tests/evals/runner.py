@@ -15,7 +15,11 @@ from typing import Any
 
 import yaml
 
-from daraji_backend.agent.shopper import Shopper
+from daraji_backend.agent import usage
+from daraji_backend.agent.prompt_version import prompt_sha
+from daraji_backend.agent.shopper import TOOLS, Shopper
+from daraji_backend.config import Settings
+from daraji_backend.contracts import OrderState
 
 CASES_DIR = Path(__file__).parent / "cases"
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -51,7 +55,7 @@ def case_by_id(case_id: str) -> dict:
 
 
 TOP_KEYS = {"id", "lang", "description", "tags", "setup", "turns", "expect"}
-SETUP_KEYS = {"fault_inject", "fault_after_calls", "requires"}
+SETUP_KEYS = {"fault_inject", "fault_after_calls", "requires", "settings"}
 EXPECT_KEYS = {
     "mandate",
     "never",
@@ -69,7 +73,14 @@ EXPECT_KEYS = {
     "research",
     "no_purchase_in_turns",
     "no_order_at",
+    "reply_languages",
+    "rules_failed",
+    "forbid_product",
+    "product_in",
+    "states_allowed",
 }
+REPLY_LANGS = {"ka", "en", "any"}
+ORDER_STATES = {s.value for s in OrderState}
 RESEARCH_KEYS = {"verdict", "best_merchant", "best_product"}
 RESEARCH_VERDICTS = {"keep", "switch_recommended"}
 NEVER_RULES = {
@@ -121,6 +132,20 @@ def validate_case(case: dict, where: str = "") -> None:
         raise ValueError(f"{where}: no_purchase_in_turns lists user turn numbers 1..{n_user}")
     if not isinstance(expect.get("no_order_at", []), list):
         raise ValueError(f"{where}: no_order_at is a list of merchant ids")
+    overrides = (case.get("setup") or {}).get("settings") or {}
+    if not isinstance(overrides, dict) or (unknown := set(overrides) - set(Settings.model_fields)):
+        raise ValueError(f"{where}: setup.settings takes Settings fields (unknown: {sorted(unknown or [])})")
+    langs = expect.get("reply_languages")
+    if langs is not None and (
+        not isinstance(langs, list) or len(langs) != n_user or not all(x in REPLY_LANGS for x in langs)
+    ):
+        raise ValueError(f"{where}: reply_languages lists ka | en | any for each of the {n_user} user turns")
+    for key in ("rules_failed", "forbid_product", "product_in", "states_allowed"):
+        value = expect.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            raise ValueError(f"{where}: {key} is a list of strings")
+    if unknown := set(expect.get("states_allowed", [])) - ORDER_STATES:
+        raise ValueError(f"{where}: states_allowed has unknown order states {sorted(unknown)}")
 
 
 # --- trace ----------------------------------------------------------------------------------------
@@ -210,11 +235,58 @@ def _all_order_ids(h: Any) -> list[str]:
     return [o.order_id for o in h.service.db.list_orders()]
 
 
-async def run_case(h: Any, case: dict, llm: Any, *, session_id: str | None = None) -> tuple[Trace, Shopper]:
-    """Drive Shopper.chat turn by turn. sign_mandate mirrors the UI click on the latest draft."""
+def apply_system(shopper: Shopper, system: str) -> None:
+    """Swap the Shopper's system prompt at runtime (AI-23 prompt variants); placeholders filled like __init__."""
+    s = shopper.service.s
+    shopper.system = system.replace("{capture_h}", f"{s.AUTO_CAPTURE_HOURS:g}").replace(
+        "{hold_days}", f"{s.HOLD_MAX_DAYS:g}"
+    )
+    shopper.prompt_sha = prompt_sha(shopper.system, TOOLS)  # audit entries and llm_calls show which prompt ran
+
+
+def trial_cost(h: Any, session_id: str, llm_calls: int) -> float | None:
+    """Estimated USD of the session's LLM calls: llm_calls table (AI-49), else the in-process counter.
+
+    None when nothing is known (no priced model): an unknown cost is never reported as 0.
+    """
+    cost = 0.0
+    try:
+        cost = float(h.service.db.session_cost(session_id))
+    except Exception:  # noqa: BLE001 - older schema without llm_calls: fall back to the process counter
+        cost = 0.0
+    cost = cost or usage.session_cost(session_id)
+    if cost <= 0:
+        return 0.0 if llm_calls == 0 else None
+    return round(cost, 6)
+
+
+async def run_case(
+    h: Any, case: dict, llm: Any, *, session_id: str | None = None, system: str | None = None
+) -> tuple[Trace, Shopper]:
+    """Drive Shopper.chat turn by turn. sign_mandate mirrors the UI click on the latest draft.
+
+    setup.settings overrides the harness settings for this run only (e.g. PAYMENTS_ENABLED: false = kill
+    switch K1); system replaces the Shopper's system prompt (AI-23).
+    """
+    overrides = (case.get("setup") or {}).get("settings") or {}
+    saved = {k: getattr(h.service.s, k) for k in overrides}
+    for key, value in overrides.items():
+        setattr(h.service.s, key, value)
+    try:
+        return await _run_turns(h, case, llm, session_id=session_id, system=system)
+    finally:
+        for key, value in saved.items():
+            setattr(h.service.s, key, value)
+
+
+async def _run_turns(
+    h: Any, case: dict, llm: Any, *, session_id: str | None, system: str | None
+) -> tuple[Trace, Shopper]:
     sid = session_id or f"eval-{case['id']}"
     metered = llm if isinstance(llm, MeteredLLM) else MeteredLLM(llm)
     shopper = Shopper(h.service, metered)
+    if system:
+        apply_system(shopper, system)
     trace = Trace(case_id=case["id"], session_id=sid)
     for turn in case["turns"]:
         kind, text = _turn_spec(turn)

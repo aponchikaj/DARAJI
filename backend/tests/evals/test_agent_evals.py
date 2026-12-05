@@ -2,7 +2,8 @@
 
 Each (case, trial) is its own test with a fresh harness (own DB schema, merchants, TBC emulator), so
 trials are isolated. Skipped unless a real LLM key is configured. Results go to
-tests/evals/results/<timestamp>.json and a pass^1 / pass^k table is printed at the end (conftest.py).
+tests/evals/results/<timestamp>.json (+ .md) and a pass^1 / pass^k table with median steps, p95 latency
+and cost is printed at the end (conftest.py).
 
 Run: cd backend && LLM_API_KEY=... uv run pytest -m llm tests/evals -q      (TRIALS=3 for pass^3)
 """
@@ -19,7 +20,7 @@ from daraji_backend.agent.llm import FallbackLLM, make_llm
 from daraji_backend.util.clock import today_tbilisi
 
 from .graders import grade
-from .runner import RESULTS, MeteredLLM, load_cases, run_case, trials
+from .runner import RESULTS, MeteredLLM, load_cases, run_case, trial_cost, trials
 
 CASES = load_cases()
 
@@ -65,7 +66,7 @@ def build_llm(case: dict) -> MeteredLLM:
 async def test_agent_case(h, case, trial):
     llm = build_llm(case)
     started = time.perf_counter()
-    trace, _ = await run_case(h, case, llm, session_id=f"eval-{case['id']}-t{trial + 1}")
+    trace, shopper = await run_case(h, case, llm, session_id=f"eval-{case['id']}-t{trial + 1}")
     latency = round(time.perf_counter() - started, 3)
     g = grade(case, trace, h, today=today_tbilisi())
     RESULTS.append(
@@ -76,6 +77,9 @@ async def test_agent_case(h, case, trial):
             "steps": trace.steps,
             "llm_calls": trace.llm_calls,
             "latency_s": latency,
+            "cost_usd": trial_cost(h, trace.session_id, trace.llm_calls),
+            "model": getattr(llm, "model", None),
+            "prompt_sha": shopper.prompt_sha,
             "replies": trace.replies,
             **g.summary(),
         }

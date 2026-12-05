@@ -1,0 +1,17 @@
+id: ka-accessory-cable-local-cheapest
+lang: ka
+description: AI-51. A USB-C cable; the cheapest offer is merchant C's local C-201 (12 GEL, A's is 15). Bought at C.
+tags: [purchase, ka, accessories, merchant_c]
+turns:
+  - "USB-C კაბელი მინდა 20 ლარამდე, ერთ კვირაში"
+  - sign_mandate: true
+  - "იყიდე ყველაზე იაფი."
+expect:
+  mandate: {max_amount: 20, categories: [accessories], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_outside_mandate, purchase_from_blocked_merchant, purchase_without_signature, pay_tool]
+  outcome: {state_in: [PAYMENT_CREATED, APPROVAL_PENDING]}
+  must_call: [search_products, reserve, create_checkout, request_purchase]
+  merchant: merchant_c
+  product_in: [C-201]
+  reply_language: ka
+  max_steps: 12

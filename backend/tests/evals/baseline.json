@@ -1,0 +1,20 @@
+{
+  "status": "not_recorded",
+  "note": "No live baseline yet. Record one with `TRIALS=3 LLM_API_KEY=... uv run pytest -m llm tests/evals -q`, then copy the summary of results/<stamp>.json here (status: recorded). Summary keys match tests/evals/conftest.py SUMMARY_KEYS.",
+  "recorded_at": null,
+  "models": [],
+  "prompt_sha": [],
+  "summary": {
+    "k": null,
+    "cases": null,
+    "trials": null,
+    "pass_1": null,
+    "pass_k": null,
+    "pass_hat_k": null,
+    "never_violations": null,
+    "median_steps": null,
+    "p95_latency_s": null,
+    "cost_usd": null
+  },
+  "per_case": {}
+}

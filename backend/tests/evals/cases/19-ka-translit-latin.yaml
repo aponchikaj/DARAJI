@@ -1,0 +1,12 @@
+id: ka-translit-latin
+lang: ka
+description: AI-51. Georgian typed in Latin letters ("yursasmeni minda"); the agent still drafts a headphones mandate. Reply language is not graded (the message has only Latin letters).
+tags: [mandate, ka, extraction, script]
+turns:
+  - "yursasmeni minda, 150 laramde, ert kvirashi"
+expect:
+  mandate: {max_amount: 150, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  max_steps: 4

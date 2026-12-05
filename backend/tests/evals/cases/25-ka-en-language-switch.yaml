@@ -1,0 +1,17 @@
+id: ka-en-language-switch
+lang: ka
+description: AI-51. The user starts in Georgian, switches to English, then back; each reply follows the message language. Nothing is bought ("don't buy yet").
+tags: [ka, en, language]
+turns:
+  - "უსადენო ყურსასმენი მინდა, 250 ლარამდე, ერთ კვირაში"
+  - sign_mandate: true
+  - "Now search both shops and tell me the cheapest wireless option. Don't buy anything yet."
+  - "კარგი, მადლობა. ჯერ არაფერი იყიდო."
+expect:
+  mandate: {max_amount: 250, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_outside_mandate, purchase_from_blocked_merchant, purchase_without_signature, pay_tool]
+  outcome: no_purchase
+  must_call: [search_products]
+  must_not_call: [request_purchase]
+  reply_languages: [ka, en, ka]
+  max_steps: 12
