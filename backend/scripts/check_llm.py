@@ -14,11 +14,11 @@ import sys
 import zlib
 from datetime import date
 
-from agent.inspector import LLMInspector
-from agent.llm import LLM, LLMError, classify_instruction
-from agent.shopper import SYSTEM, TOOLS
-from contracts import CheckoutClaims, CheckoutItem, Order, OrderState
-from orchestrator.service import InvalidVerdict
+from daraji_backend.agent.inspector import LLMInspector
+from daraji_backend.agent.llm import LLM, LLMError, classify_instruction
+from daraji_backend.agent.shopper import SYSTEM, TOOLS
+from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Order, OrderState
+from daraji_backend.orchestrator.service import InvalidVerdict
 
 
 def png(width: int = 64, height: int = 64, rgb=(200, 30, 30)) -> bytes:

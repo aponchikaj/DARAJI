@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from ap2 import mandates
+from daraji_backend.ap2 import mandates
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 ORDER_STATUSES = ("preparing", "shipped", "delivered", "cancelled")

@@ -14,8 +14,8 @@ import time
 
 import httpx
 
-from config import settings
-from payments.tbc import TbcClient, TbcError
+from daraji_backend.config import settings
+from daraji_backend.payments.tbc import TbcClient, TbcError
 
 RESULTS: list[tuple[str, bool, str]] = []
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from config import Settings
+from daraji_backend.config import Settings
 
 
 def test_defaults(monkeypatch):

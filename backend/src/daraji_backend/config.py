@@ -8,10 +8,11 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent
+BACKEND_DIR = ROOT.parents[1]                 # backend/: .env, .env.local, keys/, data/
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(BACKEND_DIR / ".env", BACKEND_DIR / ".env.local"), env_file_encoding="utf-8", extra="ignore")
 
     PAYMENT_MODE: Literal["emulator", "tbc"] = "emulator"
     TBC_BASE_URL: str = "http://localhost:8200"
@@ -42,8 +43,8 @@ class Settings(BaseSettings):
     MERCHANT_A_URL: str = "http://localhost:8101/mcp"
     MERCHANT_B_URL: str = "http://localhost:8102/mcp"
 
-    KEY_DIR: str = str(ROOT / "keys")
-    PHOTO_DIR: str = str(ROOT / "data" / "photos")
+    KEY_DIR: str = str(BACKEND_DIR / "keys")
+    PHOTO_DIR: str = str(BACKEND_DIR / "data" / "photos")
 
     @property
     def MERCHANT_URLS(self) -> dict[str, str]:

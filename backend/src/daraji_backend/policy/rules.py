@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from contracts import CheckoutClaims, Decision, MandateTerms, RuleResult
+from daraji_backend.contracts import CheckoutClaims, Decision, MandateTerms, RuleResult
 
 PRICE_HISTORY_PATH = Path(__file__).resolve().parent / "data" / "price_history.json"
 DISCOUNT_TOLERANCE_PTS = 10.0

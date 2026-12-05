@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import config  # noqa: E402
+from daraji_backend import config  # noqa: E402
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/daraji")
 
@@ -38,7 +38,7 @@ def pg_schema():
 @pytest.fixture(scope="session", autouse=True)
 def _keys(tmp_path_factory):
     config.settings.KEY_DIR = str(tmp_path_factory.mktemp("keys"))
-    from ap2 import keys
+    from daraji_backend.ap2 import keys
     keys.private_key.cache_clear()
     keys.public_key.cache_clear()
     keys.ensure_all()
@@ -46,11 +46,11 @@ def _keys(tmp_path_factory):
 
 class Harness:
     def __init__(self, tmp_path: Path, db_url: str, db_schema: str):
-        from agent.inspector import MockInspector
-        from merchants.core import MerchantCore
-        from orchestrator.main import build_service, create_app
-        from orchestrator.merchant_client import LocalMerchantClient
-        from payments.tbc_emulator import create_app as create_emulator
+        from daraji_backend.agent.inspector import MockInspector
+        from daraji_backend.merchants.core import MerchantCore
+        from daraji_backend.orchestrator.app import build_service, create_app
+        from daraji_backend.orchestrator.merchant_client import LocalMerchantClient
+        from daraji_backend.emulator.app import create_app as create_emulator
 
         s = config.Settings()
         s.DATABASE_URL, s.DB_SCHEMA = db_url, db_schema
@@ -80,7 +80,7 @@ class Harness:
     # --- ნაბიჯები, რომლებსაც აგენტი და მომხმარებელი აკეთებენ ---
 
     def mandate(self, max_amount: float = 300, require_cashback: bool = False) -> str:
-        from contracts import MandateTerms
+        from daraji_backend.contracts import MandateTerms
         terms = MandateTerms(max_amount=max_amount, categories=["headphones", "accessories"],
                              deadline=date.today() + timedelta(days=5), require_cashback=require_cashback)
         m = self.service.propose_mandate(terms)

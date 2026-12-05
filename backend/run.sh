@@ -4,8 +4,8 @@ set -e
 cd "$(dirname "$0")"
 PY=${PY:-.venv/bin/python}
 trap 'kill $(jobs -p) 2>/dev/null' EXIT INT TERM
-$PY -m uvicorn payments.tbc_emulator:app --port 8200 &
-MERCHANT_ID=merchant_a $PY -m merchants.server &
-MERCHANT_ID=merchant_b $PY -m merchants.server &
-$PY -m uvicorn orchestrator.main:create_default_app --factory --port 8000 &
+$PY -m uvicorn daraji_backend.emulator.app:app --port 8200 &
+MERCHANT_ID=merchant_a $PY -m daraji_backend.merchants.server &
+MERCHANT_ID=merchant_b $PY -m daraji_backend.merchants.server &
+$PY -m uvicorn daraji_backend.main:app --port 8000 &
 wait

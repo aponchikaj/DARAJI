@@ -9,9 +9,9 @@ from typing import Optional
 
 from psycopg.types.json import Jsonb
 
-from audit.log import DDL_LOCK_KEY, AuditLog
-from contracts import OpenMandate, Order, OrderState
-from orchestrator.pg import connect, use_schema
+from daraji_backend.audit.log import DDL_LOCK_KEY, AuditLog
+from daraji_backend.contracts import OpenMandate, Order, OrderState
+from daraji_backend.orchestrator.pg import connect, use_schema
 
 _STATES = ", ".join(f"'{s.value}'" for s in OrderState)
 

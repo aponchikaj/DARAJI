@@ -6,8 +6,8 @@ import threading
 import psycopg
 import pytest
 
-from audit.log import AuditLog
-from orchestrator.pg import connect
+from daraji_backend.audit.log import AuditLog
+from daraji_backend.orchestrator.pg import connect
 
 
 @pytest.fixture

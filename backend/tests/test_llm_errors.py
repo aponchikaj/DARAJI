@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import pytest
 
-from agent.inspector import LLMInspector
-from agent.llm import LLM, LLMError, classify_instruction
-from agent.shopper import Shopper
-from orchestrator.service import InvalidVerdict
+from daraji_backend.agent.inspector import LLMInspector
+from daraji_backend.agent.llm import LLM, LLMError, classify_instruction
+from daraji_backend.agent.shopper import Shopper
+from daraji_backend.orchestrator.service import InvalidVerdict
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ async def test_shopper_without_key_answers_politely_and_keeps_history_clean(h, n
 
 
 async def test_api_chat_without_key_returns_200_with_error(h, no_key):
-    from orchestrator.main import create_app
+    from daraji_backend.orchestrator.app import create_app
     import httpx
     app = create_app(h.service, Shopper(h.service, no_key), run_background=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
@@ -55,7 +55,7 @@ async def test_api_chat_without_key_returns_200_with_error(h, no_key):
 
 def _order():
     from datetime import date, datetime
-    from contracts import CheckoutClaims, CheckoutItem, Order, OrderState
+    from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Order, OrderState
     co = CheckoutClaims(checkout_id="C", merchant_id="merchant_a", reservation_id="R", total=1, delivery_by=date.today(),
                         items=[CheckoutItem(product_id="A-101", name="x", category="headphones", unit_price=1)])
     now = datetime.now()

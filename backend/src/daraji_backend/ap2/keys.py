@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from config import settings
+from daraji_backend.config import settings
 
 KEY_NAMES = ("user", "agent", "merchant_a", "merchant_b", "payments")
 

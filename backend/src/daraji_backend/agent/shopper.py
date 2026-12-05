@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
-from agent.llm import LLM, LLMError
-from ap2 import mandates
-from contracts import MandateTerms
-from orchestrator.service import Daraji, ServiceError
-from policy.injection import quarantine_product_async
+from daraji_backend.agent.llm import LLM, LLMError
+from daraji_backend.ap2 import mandates
+from daraji_backend.contracts import MandateTerms
+from daraji_backend.orchestrator.service import Daraji, ServiceError
+from daraji_backend.policy.injection import quarantine_product_async
 
 MAX_STEPS = 12
 

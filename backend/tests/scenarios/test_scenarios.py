@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from ap2.bundle import verify_bundle
-from contracts import OrderState as S
-from orchestrator.service import ServiceError
+from daraji_backend.ap2.bundle import verify_bundle
+from daraji_backend.contracts import OrderState as S
+from daraji_backend.orchestrator.service import ServiceError
 
 
 def actions(h, order_id):
@@ -164,7 +164,7 @@ async def test_cashback_fine_print_needs_approval(h):
 
 
 async def test_tampered_checkout_denied(h):
-    from ap2 import mandates
+    from daraji_backend.ap2 import mandates
     token = h.checkout("merchant_a", "A-101")
     claims = mandates.jwt.decode(token, options={"verify_signature": False})
     forged = mandates.sign("merchant_b", {**claims, "merchant_id": "merchant_a", "total": 1.0})

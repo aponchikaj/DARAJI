@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 
-from agent.llm import LLM, LLMError
-from contracts import Order, Verdict
-from orchestrator.service import InvalidVerdict
+from daraji_backend.agent.llm import LLM, LLMError
+from daraji_backend.contracts import Order, Verdict
+from daraji_backend.orchestrator.service import InvalidVerdict
 
 VERDICT_SCHEMA = {
     "type": "object",

@@ -10,17 +10,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol
 
-from ap2 import mandates
-from ap2.bundle import build_bundle
-from config import Settings
-from contracts import (MandateTerms, OpenMandate, Order, OrderState as S, SettlementAction,
+from daraji_backend.ap2 import mandates
+from daraji_backend.ap2.bundle import build_bundle
+from daraji_backend.config import Settings
+from daraji_backend.contracts import (MandateTerms, OpenMandate, Order, OrderState as S, SettlementAction,
                        Verdict)
-from orchestrator import state
-from orchestrator.db import DB
-from orchestrator.merchant_client import MerchantClient
-from payments.tbc import TbcError
-from policy import rules, settlement
-from policy.gateway import PolicyGateway
+from daraji_backend.orchestrator import state
+from daraji_backend.orchestrator.db import DB
+from daraji_backend.orchestrator.merchant_client import MerchantClient
+from daraji_backend.payments.tbc import TbcError
+from daraji_backend.policy import rules, settlement
+from daraji_backend.policy.gateway import PolicyGateway
 
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
 MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}

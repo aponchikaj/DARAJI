@@ -7,7 +7,7 @@ from typing import Any
 
 import jwt
 
-from ap2 import keys
+from daraji_backend.ap2 import keys
 
 ALG = "ES256"
 

@@ -7,7 +7,7 @@ from typing import Any, Protocol
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from merchants.core import MerchantCore
+from daraji_backend.merchants.core import MerchantCore
 
 
 class MerchantClient(Protocol):

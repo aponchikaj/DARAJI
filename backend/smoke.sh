@@ -7,7 +7,7 @@ PY=${PY:-.venv/bin/python}
 export KEY_DIR=$PWD/.smoke/keys PHOTO_DIR=$PWD/.smoke/photos LLM_PROVIDER=mock POLL_SECONDS=1
 # ცალკე schema ყოველ გაშვებაზე, რომ ნამდვილ მონაცემებს არ შეეხოს; ბოლოს იშლება
 export DB_SCHEMA=smoke_$(date +%s)
-DBURL=$($PY -c 'from config import settings; print(settings.DATABASE_URL)')
+DBURL=$($PY -c 'from daraji_backend.config import settings; print(settings.DATABASE_URL)')
 $PY -c "import psycopg,sys; psycopg.connect(sys.argv[1], connect_timeout=5).close()" "$DBURL" 2>/dev/null \
   || { echo "Postgres მიუწვდომელია: შეამოწმე DATABASE_URL (.env)"; exit 1; }
 rm -rf .smoke && mkdir -p .smoke
@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for _ in $(seq 1 40); do curl -sf localhost:8000/health >/dev/null && curl -sf localhost:8200/docs >/dev/null && break; sleep 0.5; done
+for _ in $(seq 1 40); do curl -sf localhost:8000/api/health >/dev/null && curl -sf localhost:8200/docs >/dev/null && break; sleep 0.5; done
 sleep 1
 
 API=localhost:8000

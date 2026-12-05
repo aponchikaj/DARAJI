@@ -9,10 +9,10 @@ from types import SimpleNamespace as NS
 import httpx
 import pytest
 
-from agent.shopper import Shopper, step_label
-from contracts import OrderState as S
-from orchestrator.main import create_app
-from orchestrator.pg import connect
+from daraji_backend.agent.shopper import Shopper, step_label
+from daraji_backend.contracts import OrderState as S
+from daraji_backend.orchestrator.app import create_app
+from daraji_backend.orchestrator.pg import connect
 
 
 def tool(name, **inp):

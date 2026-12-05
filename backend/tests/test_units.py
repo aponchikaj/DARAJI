@@ -4,8 +4,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from contracts import CheckoutClaims, CheckoutItem, MandateTerms, Verdict
-from policy import injection, rules, settlement
+from daraji_backend.contracts import CheckoutClaims, CheckoutItem, MandateTerms, Verdict
+from daraji_backend.policy import injection, rules, settlement
 
 
 def _checkout(total=129.0, old=159.0, category="headphones", days=2, promo=None):

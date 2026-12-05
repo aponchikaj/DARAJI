@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ap2 import mandates
-from contracts import OpenMandate, Order
+from daraji_backend.ap2 import mandates
+from daraji_backend.contracts import OpenMandate, Order
 
 
 def build_bundle(order: Order, mandate: Optional[OpenMandate], photos: list[dict], audit: list[dict]) -> dict:

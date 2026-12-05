@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from types import SimpleNamespace as NS
 
-from agent.shopper import Shopper
+from daraji_backend.agent.shopper import Shopper
 
 
 def tool(name, **inp):

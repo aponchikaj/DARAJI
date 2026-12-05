@@ -1,6 +1,6 @@
 """Orchestrator (პორტი 8000): API UI-სთვის, TBC callback, ფონური polling და ტაიმერები.
 
-გაშვება: uvicorn orchestrator.main:create_default_app --factory --port 8000
+გაშვება: uv run fastapi dev src/daraji_backend/main.py --port 8000
 """
 from __future__ import annotations
 
@@ -15,19 +15,19 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from agent.inspector import LLMInspector, MockInspector
-from agent.llm import LLM, classify_instruction
-from agent.shopper import Shopper
-from ap2 import keys
-from ap2.bundle import verify_bundle
-from config import ROOT, Settings, settings as default_settings
-from contracts import MandateTerms, Order
-from merchants.core import MerchantCore
-from orchestrator.db import DB
-from orchestrator.merchant_client import McpMerchantClient
-from orchestrator.service import Daraji, ServiceError
-from payments.tbc import TbcClient
-from policy.gateway import PolicyGateway
+from daraji_backend.agent.inspector import LLMInspector, MockInspector
+from daraji_backend.agent.llm import LLM, classify_instruction
+from daraji_backend.agent.shopper import Shopper
+from daraji_backend.ap2 import keys
+from daraji_backend.ap2.bundle import verify_bundle
+from daraji_backend.config import BACKEND_DIR, Settings, settings as default_settings
+from daraji_backend.contracts import MandateTerms, Order
+from daraji_backend.merchants.core import MerchantCore
+from daraji_backend.orchestrator.db import DB
+from daraji_backend.orchestrator.merchant_client import McpMerchantClient
+from daraji_backend.orchestrator.service import Daraji, ServiceError
+from daraji_backend.payments.tbc import TbcClient
+from daraji_backend.policy.gateway import PolicyGateway
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
@@ -127,7 +127,7 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
     # --- UI ---
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        page = ROOT / "ui" / "index.html"
+        page = BACKEND_DIR / "ui" / "index.html"
         if page.exists():
             return FileResponse(page)
         return HTMLResponse("<h1>დარაჯი</h1><p>UI ჯერ არ არის. API: <a href='/docs'>/docs</a></p>")
@@ -140,10 +140,10 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         target = service.s.FRONTEND_URL or ""
         return RedirectResponse(f"{target}/?{urlencode({'order': order})}", status_code=303)
 
-    @app.get("/health")
+    @app.get("/api/health")
     async def health():
         ok, broken = service.audit.verify_chain()
-        return {"ok": True, "payment_mode": service.s.PAYMENT_MODE, "tbc_base_url": service.s.TBC_BASE_URL,
+        return {"status": "ok", "ok": True, "payment_mode": service.s.PAYMENT_MODE, "tbc_base_url": service.s.TBC_BASE_URL,
                 "llm": service.s.LLM_PROVIDER, "audit_chain_ok": ok, "audit_broken_at": broken}
 
     # --- აგენტი და მანდატი ---
@@ -290,6 +290,6 @@ async def _safe_callback(service: Daraji, pay_id: str) -> None:
 
 
 def create_default_app() -> FastAPI:
-    """uvicorn orchestrator.main:create_default_app --factory --port 8000"""
+    """uv run fastapi dev src/daraji_backend/main.py --port 8000"""
     service, shopper = build_service()
     return create_app(service, shopper)

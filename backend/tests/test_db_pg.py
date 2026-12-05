@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 import psycopg
 import pytest
 
-from contracts import (CheckoutClaims, CheckoutItem, Decision, MandateTerms, OpenMandate, Order,
+from daraji_backend.contracts import (CheckoutClaims, CheckoutItem, Decision, MandateTerms, OpenMandate, Order,
                        OrderState as S, Verdict)
-from orchestrator.db import DB
+from daraji_backend.orchestrator.db import DB
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 

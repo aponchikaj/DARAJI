@@ -1,7 +1,7 @@
 """ვერდიქტი → მოქმედება. Inspector მხოლოდ აღწერს; ფულის ბედს ეს ცხრილი წყვეტს."""
 from __future__ import annotations
 
-from contracts import SettlementAction, Verdict
+from daraji_backend.contracts import SettlementAction, Verdict
 
 MAX_EVIDENCE_ATTEMPTS = 2
 MIN_CONFIDENCE = 0.8

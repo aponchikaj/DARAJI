@@ -12,7 +12,7 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
-from merchants.core import MerchantCore
+from daraji_backend.merchants.core import MerchantCore
 
 MERCHANT_ID = os.environ.get("MERCHANT_ID", "merchant_a")
 PORTS = {"merchant_a": 8101, "merchant_b": 8102}

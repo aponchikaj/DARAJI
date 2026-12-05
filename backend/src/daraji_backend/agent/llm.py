@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 import anthropic
 
-from config import settings
+from daraji_backend.config import settings
 
 
 class LLMError(Exception):

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from contracts import Order, OrderState as S
+from daraji_backend.contracts import Order, OrderState as S
 
 TRANSITIONS: dict[S, set[S]] = {
     S.MANDATE_SET: {S.CHECKOUT_READY},

@@ -8,11 +8,11 @@ from __future__ import annotations
 from datetime import date
 from typing import Awaitable, Callable, Optional
 
-from ap2 import mandates
-from audit.log import AuditLog
-from contracts import CheckoutClaims, Decision, OpenMandate, Order
-from payments.tbc import Payment, TbcClient, TbcError
-from policy import injection, rules
+from daraji_backend.ap2 import mandates
+from daraji_backend.audit.log import AuditLog
+from daraji_backend.contracts import CheckoutClaims, Decision, OpenMandate, Order
+from daraji_backend.payments.tbc import Payment, TbcClient, TbcError
+from daraji_backend.policy import injection, rules
 
 MerchantCall = Callable[[str, str, dict], Awaitable[dict]]   # (merchant_id, tool, args) -> dict
 

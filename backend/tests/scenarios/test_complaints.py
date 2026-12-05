@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from contracts import OrderState as S
-from orchestrator.service import ServiceError
+from daraji_backend.contracts import OrderState as S
+from daraji_backend.orchestrator.service import ServiceError
 
 
 async def upload(h, order_id, marker, extra=b""):
