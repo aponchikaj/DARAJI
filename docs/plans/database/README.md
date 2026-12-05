@@ -43,7 +43,7 @@ indexes: orders(mandate_id), orders(state), photos(sha256), audit_log(order_id)
 | F6 | Medium | One shared connection, no reconnect. A dropped connection (venue wifi, Supabase restart) breaks every request until the backend restarts. No `statement_timeout`. | `pg.py` `connect()`, `db.py` `DB.__init__` | D09 |
 | F7 | Low | Types: `photos.created_at` is `TEXT` (should be `timestamptz`), `BIGSERIAL` instead of identity, FK `photos.order_id` has no index of its own, audit lookups by order sort by `seq` without a matching index. `audit_log.ts` and `detail` as `TEXT` are intentional (hash is computed over exact bytes) and stay. | `db.py`, `log.py` DDL | D03 |
 | F8 | Low | JSONB copy and columns can disagree (`data->>'state'` vs `state`): nothing checks it. | `db.py` `save_order` | D03 |
-| F9 | Low | Photos only on local disk; Storage bucket configured but unused. Works for a one-laptop demo. | `service.py` `upload_photos()` | D06 (optional) |
+| F9 | Low | Photos only on local disk; Storage bucket configured but unused. Works for a one-laptop demo. Decision: optional Cloudinary store instead of Supabase Storage (`PHOTO_STORE=cloudinary`, private `authenticated` assets, signed URLs). | `service.py` `upload_photos()` | D06 (optional, Cloudinary) |
 | F10 | Info | Hosted Supabase direct connections (`db.<ref>.supabase.co:5432`) are IPv6 by default; venue wifi is often IPv4-only. The session pooler (`aws-0-<region>.pooler.supabase.com:5432`, user `postgres.<ref>`) works over IPv4 and keeps `search_path`. Check the exact string in the dashboard "Connect" dialog. | Supabase docs; `pg.py` already refuses `:6543` | D01 |
 
 What is already good and must not regress: hash chain + advisory lock (concurrent writers keep one chain, tested), append-only triggers, transaction pooler refusal, per-test schemas, demo reset that never deletes audit data, `pay_id UNIQUE` (callback idempotency T10).
@@ -81,8 +81,10 @@ D01 setup ──► D10 test guard ──► D03 migrations ──► D04 audit 
 | 7 | [D08-seed-demo-reset.md](D08-seed-demo-reset.md) | D08 | 30 min | normal | tests only |
 | 8 | [D09-db-access-performance.md](D09-db-access-performance.md) | D09 | 60 min | high | `pg.py`, `db.py`, `log.py`, `app.py` |
 | 9 | [D02-schema-erd.md](D02-schema-erd.md) | D02 | 20 min | normal | no (docs) |
-| 10 | [D06-photo-storage.md](D06-photo-storage.md) | D06 | 60 min | low, optional | `service.py`, new `photos.py` |
+| 10 | [D06-photo-storage.md](D06-photo-storage.md) | D06 | 60 min | low, optional; Cloudinary (not Supabase Storage), done locally, live check needs keys | `service.py`, new `photos.py` |
 | 11 | [D11-demo-fallback-readme.md](D11-demo-fallback-readme.md) | D11 | 30 min | normal | `backend/README.md` DB section |
+
+Progress is tracked in ClickUp (`DARAJI > Plans > Database (Lazare)`); the files here are the plans, not the status.
 
 If time runs short, cut in this order: D06, D09 Task 3 (bench), D02 diagram polish. Never cut: D03, D04, D07.
 

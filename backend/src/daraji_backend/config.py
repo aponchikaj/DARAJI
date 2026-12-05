@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = "http://127.0.0.1:54321"
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""  # backend only
-    SUPABASE_STORAGE_BUCKET: str = "inspection-photos"
     # Delivery photos: backend disk (PHOTO_DIR) or Cloudinary (private, type=authenticated, signed URLs only)
     PHOTO_STORE: Literal["local", "cloudinary"] = "local"
     CLOUDINARY_CLOUD_NAME: str = ""

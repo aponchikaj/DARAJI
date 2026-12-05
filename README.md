@@ -13,8 +13,8 @@ AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, b
 ## Stack
 
 - **Backend:** Python 3.11, FastAPI, MCP Python SDK (`mcp<2`), pydantic v2, PyJWT (ES256), httpx. Managed with `uv`.
-- **Database:** PostgreSQL on Supabase (local stack via Supabase CLI + Docker). Backend uses `psycopg` 3 (pool) for SQL and `supabase-py` for Storage (inspection photos); schema changes are SQL migrations in `supabase/migrations/`.
-- **Frontend:** Vite, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, GSAP (`@gsap/react`), React Router, TanStack Query, Zustand, Zod, React Hook Form, lucide-react, sonner, `@supabase/supabase-js` (optional Realtime for order status).
+- **Database:** PostgreSQL on Supabase (local stack via Supabase CLI + Docker). Backend uses `psycopg` 3 for SQL; schema changes are SQL migrations in `supabase/migrations/`. Delivery photos on the backend disk, or private Cloudinary assets (`PHOTO_STORE=cloudinary`).
+- **Frontend:** Vite, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, GSAP (`@gsap/react`), React Router, TanStack Query, Zustand, Zod, React Hook Form, lucide-react, sonner. The browser calls only `/api` (no Supabase client).
 
 ## Layout
 
@@ -43,6 +43,13 @@ cd frontend && npm install && npm run dev
 ```
 
 Health check: `curl localhost:8000/api/health` or `http://localhost:5173/api/health` through the Vite proxy.
+
+## Database
+
+PostgreSQL 17 on Supabase. The schema comes only from `supabase/migrations/`; app data lives in the private schema
+`daraji` with RLS on, and the browser never talks to Supabase. The audit log is append-only and SHA-256 hash-chained,
+and Postgres enforces the order rules (state transitions, one active payment per mandate, amounts).
+Tables, diagram and rules: [docs/DATABASE.md](docs/DATABASE.md). Demo day: [docs/plans/database/demo-day-checklist.md](docs/plans/database/demo-day-checklist.md).
 
 ## Branches
 

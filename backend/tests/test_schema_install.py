@@ -109,3 +109,14 @@ def test_every_foreign_key_column_is_indexed(pg_schema):
     ).fetchall()
     assert missing == []
     d.close()
+
+
+def test_database_doc_lists_the_real_tables(pg_schema):
+    from pathlib import Path
+
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "DATABASE.md").read_text(encoding="utf-8")
+    url, schema = pg_schema
+    d = DB(url, schema)
+    for table in tables(d.conn, schema):
+        assert f"    {table} {{" in doc, f"{table} missing from the ERD in docs/DATABASE.md"
+    d.close()
