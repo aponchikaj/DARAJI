@@ -6,7 +6,7 @@ import asyncio
 
 from pydantic import ValidationError
 
-from daraji_backend.agent.llm import LLM, LLMError
+from daraji_backend.agent.llm import LLM, LLMError, last_call
 from daraji_backend.agent.prompt_version import llm_meta, prompt_sha
 from daraji_backend.contracts import Order, Verdict
 from daraji_backend.orchestrator.service import InvalidVerdict
@@ -92,6 +92,26 @@ def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
     return unclear, "disagree"
 
 
+def fail_closed(verdict: Verdict) -> Verdict:
+    """A verdict from the backup model never leads to a capture (AI-13).
+
+    "Fine" and "minor" become unclear (settlement asks for more photos, then a human); a defect keeps
+    its finding with confidence 0, so settlement sends it to a human instead of auto-releasing.
+    """
+    note = "შემოწმება სარეზერვო მოდელმა გააკეთა: ფულის ავტომატური გადაწყვეტილება არ ხდება"
+    if verdict.evidence_quality == "clear" and verdict.product_match == "match" and verdict.damage in ("none", "minor"):
+        return Verdict(
+            product_match="cannot_tell",
+            damage="cannot_tell",
+            evidence_quality="unclear",
+            confidence=0.0,
+            findings_ka=verdict.findings_ka + [note],
+            missing_evidence_ka=verdict.missing_evidence_ka
+            or ["გადაიღეთ ნივთი რამდენიმე კუთხიდან, კარგ შუქზე; საჭიროების შემთხვევაში საქმეს ადამიანი განიხილავს"],
+        )
+    return verdict.model_copy(update={"confidence": 0.0, "findings_ka": verdict.findings_ka + [note]})
+
+
 class LLMInspector:
     def __init__(self, llm: LLM, catalog_lookup=None, samples: int = 3):
         self.llm = llm
@@ -100,7 +120,7 @@ class LLMInspector:
         self.prompt_sha = prompt_sha(SYSTEM, schema=VERDICT_SCHEMA)
         self.last_meta: dict = {}
 
-    async def _one(self, order: Order, photos: list[tuple[bytes, str]], extra: str) -> Verdict:
+    async def _one(self, order: Order, photos: list[tuple[bytes, str]], extra: str) -> tuple[Verdict, str]:
         data = await self.llm.json_from_images(
             system=SYSTEM,
             prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
@@ -108,7 +128,8 @@ class LLMInspector:
             schema=VERDICT_SCHEMA,
         )
         data["confidence"] = min(max(float(data.get("confidence", 0)), 0.0), 1.0)
-        return Verdict.model_validate(data)
+        provider, _ = last_call()  # set in this sample's own task by the provider that answered
+        return Verdict.model_validate(data), provider
 
     async def inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict:
         extra = ""
@@ -118,8 +139,9 @@ class LLMInspector:
         results = await asyncio.gather(
             *(self._one(order, photos, extra) for _ in range(self.samples)), return_exceptions=True
         )
-        verdicts = [r for r in results if isinstance(r, Verdict)]
-        errors = [r for r in results if not isinstance(r, Verdict)]
+        answered = [r for r in results if isinstance(r, tuple)]
+        verdicts = [v for v, _ in answered]
+        errors = [r for r in results if not isinstance(r, tuple)]
         for err in errors:
             if not isinstance(err, (LLMError, ValidationError, ValueError, TypeError)):
                 raise err
@@ -127,7 +149,12 @@ class LLMInspector:
         if len(verdicts) < self.samples:
             raise InvalidVerdict("; ".join(str(e) for e in errors)[:300] or "no verdict")
         verdict, agreement = aggregate(verdicts)
+        primary = getattr(getattr(self.llm, "primary", None), "provider", None) or getattr(self.llm, "provider", None)
+        degraded = any(p and primary and p != primary for _, p in answered)
+        if degraded:
+            verdict = fail_closed(verdict)
         self.last_meta = {
+            "degraded": degraded,
             "samples": len(verdicts),
             "agreement": agreement,
             "prompt_sha": self.prompt_sha,

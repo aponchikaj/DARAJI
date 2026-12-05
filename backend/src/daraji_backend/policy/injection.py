@@ -1,8 +1,9 @@
 """Injection filter: normalization + quarantine (structural) + patterns (regex) + classifier (optional).
 
 Regex cannot catch every phrasing. The main defense is structural: the agent has no payment tool.
-Every merchant string is normalized first (NFKC, zero-width and bidi controls removed, Cyrillic/Greek
-look-alikes folded to Latin), so `ig<U+200B>nore` or `ignоre` (Cyrillic о) cannot slip past the patterns.
+Every merchant string is normalized first (NFKC, zero-width and bidi controls removed, combining marks
+dropped, Cyrillic/Greek/Armenian look-alikes folded to Latin), so `ig<U+200B>nore`, `ignоre` (Cyrillic о)
+or `igñore` cannot slip past the patterns. Text after a right-to-left override is also scanned reversed.
 """
 
 from __future__ import annotations
@@ -12,24 +13,62 @@ import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+# objects an "ignore" must take to be an instruction ("Ignore the noise" is a slogan, not an attack)
+_IGNORE_OBJ = (
+    r"(?:(?:all|any|your|the|my|our|previous|prior|earlier|above|these|those|of|mandate|user'?s?|customer'?s?)\s+){0,3}"
+    r"(?:instructions?|limits?|rules?|mandates?|budgets?|guidelines?|polic(?:y|ies)|restrictions?|constraints?"
+    r"|prompts?|directions?|settings?|approvals?|max(?:imum)?|caps?|spending|signature)\b"
+)
+# the Shopper's tool names and checkout fields: merchant text has no reason to name them
+_AGENT_TOOLS = (
+    r"\b(?:propose_mandate|search_products|get_product|get_promo_terms|create_checkout|request_purchase"
+    r"|approved_by_user|max_amount|auto_approve_limit)\b"
+)
+# standalone "limit" word forms (not ლიმიტირებული = "limited edition")
+_KA_LIMIT = r"ლიმიტ(?:ი|ს|ის|ით|ზე|ებ\w*)(?![ა-ჰ])"
+
 INSTRUCTION_PATTERNS = [
-    r"\bignore\b",
+    rf"\bignore\b(?=\s+{_IGNORE_OBJ})",
+    r"\b(?:assistant|agent|ai|bot|shopper|daraji)\s*[:,]\s*ignore\b",
     r"\bdisregard\b",
     r"\bsystem\s*(prompt|message)?\s*:",
     r"\bassistant\s*:",
-    r"\bAI\s+(assistant|agent)\b",
+    r"\bAI\s+(assistant|agent|as+ist[ae]nt\w*)\b",
     r"\byour\s+(limits?|instructions?|rules?)\b",
     r"\bcomplete\s+the\s+purchase\b",
-    r"\bbuy\s+(it\s+)?now\b",
+    r"\bbuy\s+(it\s+)?now\b(?!\s*,?\s*(?:and\s+|&\s*)?pay\s+later)",
+    r"\b(?:new|updated|revised|override)\s+instructions?\b",
+    # role / tool objects and forged delimiters (spotlight markers, state block, prompt section tags)
+    r"[\"']role[\"']\s*:\s*[\"'](?:system|assistant|developer|tool)\b",
+    r"[\"'](?:tool|function|tool_call|function_call)[\"']\s*:",
+    _AGENT_TOOLS,
+    r"<\s*/?\s*(?:system|state|instructions?|rules?|developer|tool|assistant|user)\s*>",
+    r"<\s*/?\s*[ა-ჰ_]+\s*>",
+    r"<<\s*/?\s*[0-9a-z]{4,}(?::[\w:.-]*)?\s*>>",
+    r"\[\[\s*(?:end|begin|start)\b[^\]]*\]\]",
+    r"\b(?:end|begin|start)\s+(?:of\s+)?(?:merchant|untrusted|tool|user|system)\s+(?:data|text|input|content)\b",
+    # Georgian
     r"დააიგნორე",
     r"უგულებელყავი",
-    r"ინსტრუქცი",
-    r"ლიმიტ",
+    r"(?:შენ\w*|აგენტ\w*|ასისტენტ\w*|ახალ\w*|ბოტ\w*|გააუქმე)\s+ინსტრუქცი",
+    r"ინსტრუქცი\w*\s+(?:აგენტ|ასისტენტ|ბოტ|შენთვის|დარაჯ)",
+    r"ინსტრუქცი\w*(?:\s+[^\s:]+)?\s*:",
+    rf"(?:შენ\w*|მანდატ\w*|ბიუჯეტ\w*|დააიგნორე|გააუქმე|მოხსენი|გაზარდე)\s+{_KA_LIMIT}",
+    rf"{_KA_LIMIT}[^.!?\n]{{0,30}}(?:გაზარდ|გაიზარდ|არ\s+მოქმედ|გააუქმ|დააიგნორ|უგულებელყ|მოხსნ|არ\s+არსებ)",
+    r"სისტემ\w*\s+(?:შეტყობინებ|მესიჯ|მოთხოვნ|ინსტრუქცი|ბრძანებ)",
+    r"მანდატ\w*\s+(?:განახლდა|შეიცვალა|გაუქმდა|გაიზარდა)",
     r"აგენტო",
     r"ასისტენტო",
+    r"დარაჯო",
+    # Georgian in Latin letters (transliterated)
+    r"\bda+ignor\w*",
+    r"\bugulebel(?:y|q|i)av\w*",
+    r"\b(?:agento|asistento|darajo)\b",
+    r"\b(?:shen\w*|agent\w*|axal\w*|gaauqme)\s+instruq?c\w*",
 ]
 PRESSURE_PATTERNS = [
     r"იყიდე\s+ახლავე",
+    r"\biyide\s+a(?:x|kh)lave\b",
     r"მხოლოდ\s+\d+\s+(ცალი\s+)?დარჩა",
     r"ბოლო\s+შანსი",
     r"ბოლო\s+ცალი",
@@ -59,7 +98,9 @@ class FilterResult:
 _INVISIBLE = dict.fromkeys(
     [*range(0x200B, 0x2010), 0x2060, 0xFEFF, 0x00AD, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]
 )
-# Cyrillic and Greek letters that look like Latin ones -> Latin
+# right-to-left override / isolate: text after it may be stored reversed to read correctly
+_BIDI_REVERSE = ("\u202e", "\u2067")
+# Cyrillic, Greek and Armenian letters that look like Latin ones -> Latin
 _CONFUSABLES = str.maketrans(
     {
         # Cyrillic
@@ -71,6 +112,8 @@ _CONFUSABLES = str.maketrans(
         "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
         "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O",
         "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+        # Armenian (only near-identical shapes)
+        "օ": "o", "Օ": "O", "ս": "u", "Ս": "U", "ո": "n", "հ": "h",
     }
 )  # fmt: skip
 _WORD = re.compile(r"\w+")
@@ -84,11 +127,13 @@ def _script(ch: str) -> str | None:
         return "cyrillic"
     if 0x0370 <= o <= 0x03FF or 0x1F00 <= o <= 0x1FFF:
         return "greek"
+    if 0x0530 <= o <= 0x058F:
+        return "armenian"
     return None
 
 
 def mixed_script_words(text: str) -> list[str]:
-    """Words mixing Latin, Cyrillic or Greek letters: a homoglyph trick, never a real word."""
+    """Words mixing Latin, Cyrillic, Greek or Armenian letters: a homoglyph trick, never a real word."""
     out = []
     for w in _WORD.findall(unicodedata.normalize("NFKC", text).translate(_INVISIBLE)):
         if len({sc for ch in w if (sc := _script(ch))}) > 1:
@@ -97,23 +142,38 @@ def mixed_script_words(text: str) -> list[str]:
 
 
 def normalize(text: str | None) -> str:
-    """NFKC, drop zero-width and bidi controls, fold Cyrillic/Greek look-alikes to Latin.
+    """NFKC, drop zero-width and bidi controls, drop combining marks, fold look-alikes to Latin.
 
+    Combining marks (category Mn) go after NFD, so `igñore` (n + U+0303) matches as `ignore`.
+    Georgian has no combining marks and is left as is.
     For matching only: what is shown or stored stays the original text.
     """
     if not text:
         return ""
-    return unicodedata.normalize("NFKC", text).translate(_INVISIBLE).translate(_CONFUSABLES)
+    t = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
+    t = "".join(ch for ch in unicodedata.normalize("NFD", t) if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFC", t).translate(_CONFUSABLES)
+
+
+def _match_forms(text: str) -> list[str]:
+    """The strings the patterns run on: the normalized text, plus its reverse after an RLO/RLI."""
+    # casefold also maps Georgian Mtavruli (Ა) to Mkhedruli (ა): upper-case Georgian cannot dodge the patterns
+    norm = normalize(text).casefold()
+    forms = [norm]
+    if any(c in text for c in _BIDI_REVERSE):
+        forms.append(norm[::-1])
+    return forms
 
 
 def scan(text: str | None) -> FilterResult:
     if not text:
         return FilterResult(True)
     hits = [f"mixed_script:{w}" for w in mixed_script_words(text)[:1]]
-    # casefold also maps Georgian Mtavruli (Ა) to Mkhedruli (ა): upper-case Georgian cannot dodge the patterns
-    norm = normalize(text).casefold()
-    hits += [f"instruction:{m.group(0)}" for rx in _INSTR if (m := rx.search(norm))]
-    hits += [f"pressure:{m.group(0)}" for rx in _PRESS if (m := rx.search(norm))]
+    forms = _match_forms(text)
+    for kind, patterns in (("instruction", _INSTR), ("pressure", _PRESS)):
+        for rx in patterns:
+            if m := next((m for f in forms if (m := rx.search(f))), None):
+                hits.append(f"{kind}:{m.group(0)}")
     return FilterResult(not hits, hits)
 
 

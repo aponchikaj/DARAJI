@@ -120,3 +120,45 @@ async def test_unexpected_errors_are_not_swallowed():
     insp = LLMInspector(QueueLLM([OK, KeyError("bug"), OK]), samples=3)
     with pytest.raises(KeyError):
         await insp.inspect(_order(), [(b"jpg", "image/jpeg")])
+
+
+# --- AI-13: a verdict from the backup model never captures -----------------------------------
+
+
+class BackupAnsweringLLM:
+    """Looks like FallbackLLM(primary=gemini): every sample is answered by the backup (groq)."""
+
+    provider = "fallback"
+    primary = type("P", (), {"provider": "gemini"})()
+
+    def __init__(self, answer, answered_by="groq"):
+        self.answer, self.answered_by = answer, answered_by
+
+    async def json_from_images(self, **_):
+        from daraji_backend.agent.llm import _LAST_CALL
+
+        _LAST_CALL.set((self.answered_by, "model-x"))
+        return dict(self.answer, findings_ka=[], missing_evidence_ka=[])
+
+
+@pytest.mark.parametrize("answer", [OK, MINOR])
+async def test_backup_fine_or_minor_never_captures(answer):
+    insp = LLMInspector(BackupAnsweringLLM(answer), samples=3)
+    verdict = await insp.inspect(_order(), [(b"jpg", "image/jpeg")])
+    assert insp.last_meta["degraded"] is True
+    assert decide(verdict) == "ask_more_evidence"
+    last_try = settlement.decide(verdict, total=129, auto_refund_limit=300, attempt=3, fraud_signals=[])
+    assert last_try.kind == "human_review"
+
+
+async def test_backup_defect_goes_to_a_human_not_auto_release():
+    insp = LLMInspector(BackupAnsweringLLM(MAJOR), samples=3)
+    verdict = await insp.inspect(_order(), [(b"jpg", "image/jpeg")])
+    assert verdict.damage == "major" and verdict.confidence == 0.0
+    assert decide(verdict) == "human_review"
+
+
+async def test_primary_answers_are_not_degraded():
+    insp = LLMInspector(BackupAnsweringLLM(OK, answered_by="gemini"), samples=3)
+    verdict = await insp.inspect(_order(), [(b"jpg", "image/jpeg")])
+    assert insp.last_meta["degraded"] is False and decide(verdict) == "capture_full"

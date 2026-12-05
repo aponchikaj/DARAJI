@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+from daraji_backend.agent import usage
 from daraji_backend.ap2 import mandates
 from daraji_backend.ap2.bundle import build_bundle
 from daraji_backend.config import Settings
@@ -140,6 +141,24 @@ class Daraji:
 
     # =================================================================== purchase
 
+    def _checkout_in_use(self, checkout_jwt: str) -> Order | None:
+        """An order that already used this checkout (same token, or same merchant + checkout_id).
+
+        One signed checkout reserves one unit: it may back one payment only, whatever the mandate.
+        Denied and failed orders free the checkout (their reservation is released or expired).
+        """
+        try:
+            claims = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
+        except Exception:  # noqa: BLE001 - malformed tokens are rejected by P4 in the gateway
+            return None
+        key = (claims.get("merchant_id"), claims.get("checkout_id"))
+        for o in self.db.list_orders():
+            if o.state in (S.DENIED, S.PAYMENT_FAILED):
+                continue
+            if o.checkout_jwt == checkout_jwt or (o.merchant_id, o.checkout_id) == key:
+                return o
+        return None
+
     async def request_purchase(self, mandate_id: str, checkout_jwt: str) -> Order:
         """The agent's only "money" tool. The Policy engine decides."""
         async with self._lock:
@@ -150,6 +169,16 @@ class Daraji:
             if any(o.state in (S.CHECKOUT_READY, S.APPROVAL_PENDING) for o in siblings):
                 raise ServiceError("ამ მანდატზე წინა checkout ჯერ გადაწყვეტილებას ელოდება (AP2: ერთი აქტიური checkout)")
             has_active_payment = any(o.state in ACTIVE_PAYMENT_STATES for o in siblings)
+            if used := self._checkout_in_use(checkout_jwt):
+                self.audit.append(
+                    used.order_id,
+                    "policy",
+                    "checkout_replay",
+                    {"mandate_id": mandate_id, "checkout_hash": mandates.checkout_hash(checkout_jwt)},
+                )
+                raise ServiceError(
+                    f"ეს checkout უკვე გამოყენებულია შეკვეთაში {used.order_id}: ერთ checkout-ზე მხოლოდ ერთი გადახდა"
+                )
 
             order_id = f"ORD-{self.db.next_id('order')}"
             self.audit.append(
@@ -408,7 +437,8 @@ class Daraji:
             raise ServiceError("Inspector არ არის კონფიგურირებული", 503)
         for attempt in (1, 2):  # one retry, then HUMAN_REVIEW
             try:
-                verdict = await self.inspector.inspect(order, photos)
+                with usage.llm_context(order_id=order.order_id, purpose="inspector"):  # AI-49 llm_calls rows
+                    verdict = await self.inspector.inspect(order, photos)
             except InvalidVerdict as exc:
                 self.audit.append(
                     order.order_id, "inspector", "verdict_invalid", {"attempt": attempt, "error": str(exc)}
