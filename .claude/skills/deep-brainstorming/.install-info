@@ -1,0 +1,3 @@
+source: https://github.com/belumume/claude-skills (deep-brainstorming)
+commit: dae9183756181254fbda50f26411deee319a9410
+reviewed: 2026-11-22, 3 markdown files, no scripts, skill-security-auditor PASS
