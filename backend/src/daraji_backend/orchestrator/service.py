@@ -445,8 +445,17 @@ class Daraji:
             elif action.kind == "capture_partial":
                 if captured_already:
                     # an earlier refund whose answer was lost may already be done: look before refunding again
-                    if self._refund_found(order, await self.gateway.sync_payment(order, "pre_refund"), action, actor):
+                    payment = await self.gateway.sync_payment(order, "pre_refund")
+                    if self._refund_found(order, payment, action, actor):
                         return
+                    if payment.status != "Succeeded" or (payment.returned_amount or 0) > 0:
+                        # TBC already refunded something else: a second refund could double it. A human decides.
+                        order.warning = (
+                            f"TBC-ზე უკვე დაბრუნებულია {payment.returned_amount or 0:.2f} ₾ ({payment.status}); "
+                            "ხელახალი დაბრუნება შეჩერდა, შეამოწმე TBC-ში"
+                        )
+                        self.db.save_order(order)
+                        raise ServiceError(order.warning, 409)
                     await self.gateway.refund_partial(order, round(order.total - action.amount, 2), actor)
                 else:
                     await self.gateway.capture(order, action.amount, actor)

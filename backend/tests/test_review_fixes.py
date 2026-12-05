@@ -440,18 +440,55 @@ async def test_A_refund_outcome_unknown_then_retry_refunds_once(h):
     tbc = h.service.gateway._tbc
     real_cancel, real_get = tbc.cancel, tbc.get_payment
 
+    refunded = []
+
     async def cancel_then_drop(pay_id, amount=None):
         await real_cancel(pay_id, amount)  # TBC refunded...
+        refunded.append(amount)
         raise TbcError(0, {"title": "network error"})  # ...the answer was lost
 
-    async def down(*a, **k):
-        raise TbcError(0, {"title": "network error"})  # ...and the status read fails too
+    async def down_after_refund(pay_id):
+        if refunded:
+            raise TbcError(0, {"title": "network error"})  # ...and the status read after it fails too
+        return await real_get(pay_id)  # the pre-refund read still works
 
-    tbc.cancel, tbc.get_payment = cancel_then_drop, down
+    tbc.cancel, tbc.get_payment = cancel_then_drop, down_after_refund
     with pytest.raises(ServiceError):
         await h.service.answer_offer(o.order_id, True)
+    assert len(refunded) == 1  # the scenario really happened: refund sent, outcome unknown
+    assert h.service.db.get_order(o.order_id).state == o.state
 
     tbc.cancel, tbc.get_payment = real_cancel, real_get  # TBC is back, the buyer accepts again
     final = await h.service.answer_offer(o.order_id, True)
     assert final.state == S.PARTIAL_CAPTURED
     assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)  # once
+    assert len(refunded) == 1
+
+
+async def test_A_retry_with_another_amount_after_unknown_refund_does_not_refund_again(h):
+    o = await no_preauth_discount_offer(h)
+    tbc = h.service.gateway._tbc
+    real_cancel, real_get = tbc.cancel, tbc.get_payment
+    refunded = []
+
+    async def cancel_then_drop(pay_id, amount=None):
+        await real_cancel(pay_id, amount)
+        refunded.append(amount)
+        raise TbcError(0, {"title": "network error"})
+
+    async def down_after_refund(pay_id):
+        if refunded:
+            raise TbcError(0, {"title": "network error"})
+        return await real_get(pay_id)
+
+    tbc.cancel, tbc.get_payment = cancel_then_drop, down_after_refund
+    with pytest.raises(ServiceError):
+        await h.service.answer_offer(o.order_id, True)  # refund A landed, outcome unknown
+    tbc.cancel, tbc.get_payment = real_cancel, real_get
+
+    await h.service.answer_offer(o.order_id, False)  # buyer declines -> human review
+    with pytest.raises(ServiceError):
+        await h.service.human_decision(o.order_id, "capture_partial", round(o.total * 0.5, 2))  # amount B != A
+    after = h.service.db.get_order(o.order_id)
+    assert after.state == S.HUMAN_REVIEW and "დაბრუნებულია" in after.warning  # stopped, told the human why
+    assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)  # only A
