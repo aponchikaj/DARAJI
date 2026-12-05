@@ -1340,7 +1340,17 @@ class Shopper:
                 "not in my sources" if s.lang == "en" else "ეს ჩემს წყაროებში არ არის"
             )
             return {"ok": True, "source": "kb", "chunks": [], "say": say}
-        s.events.append({"type": "kb_sources", "ids": ids})
+        s.events.append(
+            {
+                "type": "kb_sources",
+                "ids": ids,
+                "chunks": [
+                    {"id": c.get("id"), "title": c.get("title"), "verified": c.get("verified", True)}
+                    for c in chunks
+                    if isinstance(c, dict)
+                ],
+            }
+        )
         out = {"ok": True, "source": "kb", "chunks": chunks, "cite_as": "[kb:<id>]"}
         if isinstance(res, dict) and res.get("note"):
             out["note"] = res["note"]

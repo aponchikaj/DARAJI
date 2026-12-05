@@ -44,7 +44,9 @@ async def test_chunks_reach_the_model_with_ids_to_cite(h, monkeypatch):
     assert res["ok"] is True and res["source"] == "kb" and res["chunks"][0]["id"] == "tbc-hold-where-money"
     assert "<<" not in res["chunks"][0]["text"]  # our own text: not wrapped as untrusted merchant text
     assert calls == [("სად არის ჩემი ფული?", "ka")]
-    assert {"type": "kb_sources", "ids": ["tbc-hold-where-money"]} in out["events"]
+    event = next(e for e in out["events"] if e["type"] == "kb_sources")
+    assert event["ids"] == ["tbc-hold-where-money"]
+    assert event["chunks"][0]["id"] == "tbc-hold-where-money" and event["chunks"][0]["title"]
     assert any(e["action"] == "kb_lookup" for e in h.service.audit.entries())
 
 
