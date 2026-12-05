@@ -277,6 +277,17 @@ export const en: Dict = {
     backupModel: "Backup model",
     backupModelHint:
       "Gemini did not answer, so the backup model (Groq) replied.",
+    research: {
+      better: "Better option at another shop",
+      keep: "Your choice is the best one found",
+      chosen: "Your choice",
+      sameModel: "Same model, better offer",
+      similar: "Similar product, better offer",
+      local: "Local shop",
+      abroad: "Ships from abroad",
+      cashback: "cashback",
+      buyInstead: "Ask the agent to buy this instead",
+    },
   },
   category: {
     headphones: "Headphones",

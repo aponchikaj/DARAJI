@@ -4,6 +4,13 @@
 // Timestamps stay plain strings: a strict date format check is not worth a broken demo.
 import { z } from "zod";
 
+// Strings written by the LLM or by a merchant are clipped at the boundary (AI-45): React already
+// renders them as plain text, the cap keeps an injected or runaway text from flooding the UI.
+export const MAX_TEXT = { short: 200, reason: 600, reply: 4000 } as const;
+const clip = (n: number) => (s: string) =>
+  s.length > n ? `${s.slice(0, n - 1)}…` : s;
+const capped = (n: number) => z.string().transform(clip(n));
+
 // --- contracts.py ------------------------------------------------------------
 
 export const ORDER_STATES = [
@@ -55,7 +62,7 @@ export type OpenMandate = z.infer<typeof OpenMandate>;
 
 export const CheckoutItem = z.object({
   product_id: z.string(),
-  name: z.string(),
+  name: capped(MAX_TEXT.short),
   category: z.string(),
   qty: z.number().int(),
   unit_price: z.number(),
@@ -97,14 +104,14 @@ export const RuleResult = z.object({
   code: z.string(),
   ok: z.boolean(),
   on_fail: Outcome,
-  reason_ka: z.string(),
+  reason_ka: capped(MAX_TEXT.reason),
 });
 export type RuleResult = z.infer<typeof RuleResult>;
 
 export const Decision = z.object({
   outcome: Outcome,
   failed_rules: z.array(z.string()),
-  reasons_ka: z.array(z.string()),
+  reasons_ka: z.array(capped(MAX_TEXT.reason)),
   rules: z.array(RuleResult),
 });
 export type Decision = z.infer<typeof Decision>;
@@ -114,8 +121,8 @@ export const Verdict = z.object({
   damage: z.enum(["none", "minor", "major", "cannot_tell"]),
   evidence_quality: z.enum(["clear", "unclear"]),
   confidence: z.number().min(0).max(1),
-  findings_ka: z.array(z.string()),
-  missing_evidence_ka: z.array(z.string()),
+  findings_ka: z.array(capped(MAX_TEXT.reason)),
+  missing_evidence_ka: z.array(capped(MAX_TEXT.reason)),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
@@ -129,7 +136,7 @@ export const SettlementAction = z.object({
     "ask_more_evidence",
   ]),
   amount: z.number().nullable(),
-  reasons_ka: z.array(z.string()),
+  reasons_ka: z.array(capped(MAX_TEXT.reason)),
 });
 export type SettlementAction = z.infer<typeof SettlementAction>;
 
@@ -194,7 +201,7 @@ export const CompareItem = z.object({
   merchant_id: z.string(),
   merchant_name: z.string(),
   product_id: z.string(),
-  name: z.string(),
+  name: capped(MAX_TEXT.short),
   category: z.string().nullish(),
   price: z.number(),
   old_price: z.number().nullish(),
@@ -224,8 +231,8 @@ export const AgentStep = z.object({
   turn: z.number().int(),
   tool: z.string(),
   status: z.enum(["running", "done", "error"]),
-  label_ka: z.string(),
-  result_ka: z.string().nullable(),
+  label_ka: capped(MAX_TEXT.reason),
+  result_ka: capped(MAX_TEXT.reason).nullable(),
   started_at: z.string(),
 });
 export type AgentStep = z.infer<typeof AgentStep>;
@@ -246,11 +253,39 @@ const DecisionEvent = z.object({
   order_id: z.string(),
   outcome: Outcome,
   failed_rules: z.array(z.string()),
-  reasons_ka: z.array(z.string()),
+  reasons_ka: z.array(capped(MAX_TEXT.reason)),
   approval_url: z.string().nullable(),
   state: OrderState,
 });
 const LoopLimitEvent = z.object({ type: z.literal("loop_limit") });
+
+/** One offer from research_product (backend orchestrator/research.py Offer). */
+export const ResearchOffer = z.looseObject({
+  merchant_id: z.string(),
+  merchant_name: capped(MAX_TEXT.short),
+  product_id: z.string(),
+  name: capped(MAX_TEXT.short),
+  price: z.number(),
+  effective_price: z.number(),
+  cashback_amount: z.number(),
+  local: z.boolean(),
+  city: z.string().nullish(),
+  match: z.enum(["chosen", "same", "similar"]),
+  discount_honest: z.boolean().nullable(),
+  real_discount_pct: z.number().nullable(),
+  delivery_by: z.string(),
+  eligible: z.boolean(),
+  trust_notes_ka: z.array(capped(MAX_TEXT.reason)),
+});
+export type ResearchOffer = z.infer<typeof ResearchOffer>;
+export const ProductResearchEvent = z.looseObject({
+  type: z.literal("product_research"),
+  verdict: z.enum(["keep", "switch_recommended"]),
+  chosen: ResearchOffer,
+  best: ResearchOffer.nullable(),
+  reasons_ka: z.array(capped(MAX_TEXT.reason)),
+});
+export type ProductResearchEvent = z.infer<typeof ProductResearchEvent>;
 // Unknown event types pass through instead of failing the whole reply.
 const OtherEvent = z.looseObject({ type: z.string() });
 
@@ -260,6 +295,7 @@ export const ChatEvent = z.union([
   OutOfStockEvent,
   DecisionEvent,
   LoopLimitEvent,
+  ProductResearchEvent,
   OtherEvent,
 ]);
 export type ChatEvent = z.infer<typeof ChatEvent>;
@@ -268,7 +304,7 @@ export type MandateDraftEvent = z.infer<typeof MandateDraftEvent>;
 
 /** POST /api/chat. error/busy replies carry no mandate_id or steps. */
 export const ChatReply = z.object({
-  reply: z.string(),
+  reply: capped(MAX_TEXT.reply),
   events: z.array(ChatEvent),
   mandate_id: z.string().nullish(),
   steps: z.array(AgentStep).optional(),

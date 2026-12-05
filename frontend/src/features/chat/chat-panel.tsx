@@ -15,8 +15,14 @@ import { ApiError } from "@/api/client";
 import { useIsMutating } from "@tanstack/react-query";
 
 import { useChat, useChatSteps, useHealth } from "@/api/hooks";
-import type { AgentStep, ChatEvent, Outcome } from "@/api/schemas";
+import type {
+  AgentStep,
+  ChatEvent,
+  Outcome,
+  ProductResearchEvent,
+} from "@/api/schemas";
 import { Ka } from "@/components/ka";
+import { ResearchCard } from "@/features/chat/research-card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -98,6 +104,10 @@ function EventLine({ e }: { e: ChatEvent }) {
           {"outcome" in e && <OutcomeBadge outcome={e.outcome as Outcome} />}
         </div>
       );
+    case "product_research":
+      return "verdict" in e && "chosen" in e ? (
+        <ResearchCard e={e as ProductResearchEvent} />
+      ) : null;
     case "loop_limit":
       return (
         <p className={cn(line, "text-destructive")}>
