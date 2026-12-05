@@ -55,10 +55,11 @@ Tables, diagram and rules: [docs/DATABASE.md](docs/DATABASE.md). Demo day: [docs
 
 | Part | What | Real or mocked |
 | --- | --- | --- |
-| Shopper agent | LLM tool loop (max 12 steps), 7 tools: `propose_mandate`, `search_products`, `get_product`, `get_promo_terms`, `reserve`, `create_checkout`, `request_purchase`. Answers in Georgian or English (the language of the user's message). | Real (LLM tool calling) |
+| Shopper agent | LLM tool loop (max 12 steps), 8 tools: `propose_mandate`, `search_products`, `get_product`, `get_promo_terms`, `research_product`, `reserve`, `create_checkout`, `request_purchase`. Answers in Georgian or English (the language of the user's message). | Real (LLM tool calling) |
 | Primary LLM | Gemini via `google-genai` (default `gemini-3.5-flash-lite`) | Real |
 | Backup LLM | Groq: `openai/gpt-oss-120b` (chat), `openai/gpt-oss-20b` (injection classifier), `qwen/qwen3.8-27b` (vision, Groq preview model). Used only when Gemini is unavailable (429, 5xx, timeout), with a circuit breaker. The chat shows "backup model" when Groq answered. | Real |
 | Inspector | Vision verdict as strict JSON; 3 samples, money is captured only when every sample says "match, no damage, clear" | Real (vision LLM) |
+| Product research | When the user picks a product, deterministic code compares it with the same model or an equivalent at every other shop (trusted first, local Georgian shops first, then the cheapest after cashback, then the fastest delivery); the agent offers the better one and must ask before switching (`orchestrator/research.py`, `GET /api/products/research`) | Real code over mocked catalogs, merchant profiles and price history |
 | Merchants | 2 MCP servers (FastMCP, streamable HTTP); merchant B lies (fake stock, inflated discount, injection text) | Mocked catalogs, real MCP |
 | Policy engine | P1-P10 + V1 (spend per hour/day) + K1 (kill switch), pure code; the only path to the payment adapter | Real |
 | Injection defence | Agent has no payment tool; every merchant string normalized (NFKC, zero-width, homoglyphs) and filtered; text that passes reaches the model inside per-session markers (spotlighting); optional LLM classifier | Real |
