@@ -293,8 +293,12 @@ class LLMInspector:
         images = [ref, *photos] if ref else list(photos)
         if ref:
             extra += REFERENCE_NOTE
+        # On the backup a verdict can never capture money (fail_closed), so extra samples buy nothing and
+        # the backup's vision tier rate-limits parallel calls (Groq 429, seen live): one sample there.
+        on_backup = bool(getattr(self.llm, "force", False) or getattr(self.llm, "breaker_open", False))
+        wanted = 1 if on_backup else self.samples
         results = await asyncio.gather(
-            *(self._one(order, images, extra) for _ in range(self.samples)), return_exceptions=True
+            *(self._one(order, images, extra) for _ in range(wanted)), return_exceptions=True
         )
         answered = [r for r in results if isinstance(r, tuple)]
         verdicts = [v for v, _, _ in answered]
@@ -302,12 +306,15 @@ class LLMInspector:
         for err in errors:
             if not isinstance(err, (LLMError, ValidationError, ValueError, TypeError)):
                 raise err
-        # every sample must answer: a missing vote could hide the one sample that saw the damage
-        if len(verdicts) < self.samples:
-            raise InvalidVerdict("; ".join(str(e) for e in errors)[:300] or "no verdict")
-        verdict, agreement = aggregate(verdicts)
         primary = getattr(getattr(self.llm, "primary", None), "provider", None) or getattr(self.llm, "provider", None)
         degraded = any(p and primary and p != primary for _, p, _ in answered)
+        # every sample must answer: a missing vote could hide the one sample that saw the damage. Exception:
+        # some samples were answered by the backup and the rest hit an outage; the degraded verdict fails
+        # closed (never captures), so the answered samples are enough to ask for photos or call a human.
+        outage_only = errors and all(isinstance(e, LLMError) and e.retryable for e in errors)
+        if len(verdicts) < wanted and not (degraded and outage_only and verdicts):
+            raise InvalidVerdict("; ".join(str(e) for e in errors)[:300] or "no verdict")
+        verdict, agreement = aggregate(verdicts)
         if degraded and not self.vision_fallback:
             raise InvalidVerdict("vision fallback disabled (LLM_VISION_FALLBACK=false): backup answered")
         if degraded:
