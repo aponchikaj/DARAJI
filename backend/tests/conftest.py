@@ -32,8 +32,23 @@ if not is_local_db(TEST_DATABASE_URL) and os.environ.get("ALLOW_REMOTE_TEST_DB")
     )
 
 
+@pytest.fixture(scope="session")
+def _migrations_applied():
+    """Every DB test needs supabase/migrations applied (daraji_admin.install_schema)."""
+    import psycopg
+
+    try:
+        conn = psycopg.connect(TEST_DATABASE_URL, autocommit=True, connect_timeout=3)
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"Postgres მიუწვდომელია ({TEST_DATABASE_URL}): {exc}")
+    ok = conn.execute("SELECT to_regprocedure('daraji_admin.install_schema(text)') IS NOT NULL").fetchone()[0]
+    conn.close()
+    if not ok:
+        pytest.exit("Local DB has no DARAJI migrations. Run `supabase db reset` from the repo root.", returncode=2)
+
+
 @pytest.fixture
-def pg_schema():
+def pg_schema(_migrations_applied):
     """A separate schema per test, dropped afterwards. Without Postgres the test is skipped."""
     import psycopg
 
