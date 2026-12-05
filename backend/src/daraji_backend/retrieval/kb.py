@@ -211,13 +211,19 @@ def detect_lang(text: str) -> Lang:
 
 
 class KnowledgeBase:
-    def __init__(self, chunks: list[KbChunk], db: Any = None, embedder: Embedder | None = None):
+    def __init__(
+        self,
+        chunks: list[KbChunk],
+        db: Any = None,
+        embedder: Embedder | None = None,
+        lexical: LexicalIndex | None = None,
+    ):
         self.chunks = chunks
         self.by_id = {c.chunk_id: c for c in chunks}
         self.by_topic: dict[str, dict[str, KbChunk]] = {}
         for c in chunks:
             self.by_topic.setdefault(c.topic, {})[c.lang] = c
-        self.lexical = LexicalIndex(chunks)
+        self.lexical = lexical if lexical is not None and lexical.chunks == chunks else LexicalIndex(chunks)
         self.db, self.embedder = db, embedder
         self.timeout_s = 3.0
 
@@ -272,8 +278,14 @@ def _default_chunks() -> tuple[KbChunk, ...]:
 _state: dict[str, Any] = {"db": None, "embedder": None}
 
 
+@lru_cache(maxsize=1)
+def _default_lexical() -> LexicalIndex:
+    return LexicalIndex(list(_default_chunks()))
+
+
 def default_kb() -> KnowledgeBase:
-    return KnowledgeBase(list(_default_chunks()), _state["db"], _state["embedder"])
+    """The docs/kb knowledge base; the lexical index is built once per process, not once per question."""
+    return KnowledgeBase(list(_default_chunks()), _state["db"], _state["embedder"], _default_lexical())
 
 
 def configure(db: Any = None, embedder: Embedder | None = None) -> None:
@@ -295,7 +307,8 @@ async def answer_context(query: str, lang: str | None = None, k: int = 3) -> dic
     chunks = await search(query, k, lang)
     out: dict[str, Any] = {"ok": True, "source": "kb", "chunks": chunks}
     if not chunks:
-        out["say"] = DECLINE_KA if (lang or detect_lang(query)) == "ka" else DECLINE_EN
+        want = lang if lang in ("ka", "en") else detect_lang(query)  # the same rule _pick uses for chunks
+        out["say"] = DECLINE_KA if want == "ka" else DECLINE_EN
     elif any(not c["verified"] for c in chunks):
         out["note"] = "verified=false chunks are not checked against the primary source: say so, no legal advice"
     return out

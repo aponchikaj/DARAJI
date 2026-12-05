@@ -57,6 +57,9 @@ _KA_SUFFIXES = sorted(
     reverse=True,
 )  # fmt: skip
 _MIN_STEM = 3
+MAX_QUERY_WORDS = 32  # distinct query words scored; a huge query must not cost seconds per search
+MAX_RESERVE_QTY = 10
+MAX_TTL_MINUTES = 60
 _KA = re.compile(r"[\u10a0-\u10ff\u1c90-\u1cbf]")
 _TOKEN = re.compile(r"\w+")
 
@@ -176,6 +179,7 @@ class MerchantCore:
         self.promos: dict[str, dict] = {p["promo_id"]: p for p in data.get("promos", [])}
         self.reservations: dict[str, dict] = {}
         self.checkouts: dict[str, str] = {}  # checkout_id -> jwt
+        self.checkout_reservation: dict[str, str] = {}  # checkout_id -> reservation_id
         self.orders: dict[str, dict] = {}
         self._term_cache: dict[str, dict[str, set[str]]] = {}
 
@@ -213,14 +217,18 @@ class MerchantCore:
         Rank: query words matched, then score (name > tags > category > color/model), then price.
         Empty query = every product. category / color are hard filters (aliases allowed: "შავი" == "black").
         """
-        qwords = [t for w in _TOKEN.findall(_norm(query)) if (t := _terms(w))]
+        words = list(dict.fromkeys(_TOKEN.findall(_norm(query))))[:MAX_QUERY_WORDS]
+        qwords = [t for w in words if (t := _terms(w))]
         want_cat = _resolve_category(category) if category else None
         want_color = _terms(color) if color else None
         if category and not want_cat:
             return []
         ranked = []
         for p in self.catalog.values():
-            if max_price is not None and p["price"] > max_price:
+            price = p.get("price")
+            if isinstance(price, bool) or not isinstance(price, int | float):
+                continue  # a row without a numeric price is not for sale (and must not break the sort)
+            if max_price is not None and price > max_price:
                 continue
             f = self._fields(p)
             if want_cat and p.get("category") != want_cat:
@@ -280,15 +288,28 @@ class MerchantCore:
             return None
         return r
 
+    def _expire_reservations(self) -> None:
+        """Return the stock of every lapsed reservation (not only the ones someone asks about again)."""
+        for rid, r in self.reservations.items():
+            if r["status"] == "active" and time.time() > r["expires_ts"]:
+                self._active_reservation(rid)
+
     def reserve(self, product_id: str, qty: int = 1, ttl_minutes: int = 15) -> dict:
         product = self.catalog.get(product_id)
         if not product:
             return {"ok": False, "error": "NOT_FOUND"}
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= MAX_RESERVE_QTY:
+            return {"ok": False, "error": "BAD_QTY"}  # 0 or negative qty would add stock
+        ttl = ttl_minutes if isinstance(ttl_minutes, int | float) and not isinstance(ttl_minutes, bool) else 15
+        ttl = min(max(ttl, 1), MAX_TTL_MINUTES)
+        self._expire_reservations()  # abandoned reservations must not show up as a fake OUT_OF_STOCK
         if product["real_stock"] < qty:
             return {"ok": False, "error": "OUT_OF_STOCK"}
         product["real_stock"] -= qty
         rid = f"R-{self.merchant_id[-1].upper()}-{secrets.token_hex(3)}"
-        expires = time.time() + ttl_minutes * 60
+        while rid in self.reservations:
+            rid = f"R-{self.merchant_id[-1].upper()}-{secrets.token_hex(3)}"
+        expires = time.time() + ttl * 60
         self.reservations[rid] = {"product_id": product_id, "qty": qty, "status": "active", "expires_ts": expires}
         return {
             "ok": True,
@@ -336,6 +357,7 @@ class MerchantCore:
         }
         token = mandates.sign(self.merchant_id, claims, ttl_seconds=15 * 60)
         self.checkouts[checkout_id] = token
+        self.checkout_reservation[checkout_id] = reservation_id
         return {"ok": True, "checkout_id": checkout_id, "checkout_jwt": token}
 
     # --- orders ------------------------------------------------------------------
@@ -352,7 +374,18 @@ class MerchantCore:
                 return {"ok": True, "order_id": order_id}  # idempotent
         order_id = f"MO-{self.merchant_id[-1].upper()}-{len(self.orders) + 1:03d}"
         self.orders[order_id] = {"checkout_id": checkout_id, "status": "preparing", "damaged": False}
+        self._consume_reservation(self.checkout_reservation.get(checkout_id))
         return {"ok": True, "order_id": order_id}
+
+    def _consume_reservation(self, reservation_id: str | None) -> None:
+        """The ordered units are sold: the reservation never returns its stock (not on expiry, not on release)."""
+        r = self.reservations.get(reservation_id or "")
+        if not r or r["status"] == "ordered":
+            return
+        if r["status"] != "active":  # lapsed or released before the order: its stock went back, take it again
+            p = self.catalog[r["product_id"]]
+            p["real_stock"] = max(0, p["real_stock"] - r["qty"])
+        r["status"] = "ordered"
 
     def get_order_status(self, order_id: str) -> dict:
         o = self.orders.get(order_id)

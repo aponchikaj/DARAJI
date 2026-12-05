@@ -18,14 +18,16 @@ Prices, discounts and stock are typed fields and our own computations; merchant 
 from __future__ import annotations
 
 import asyncio
+import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from daraji_backend.policy import rules
-from daraji_backend.policy.injection import typed_hits
+from daraji_backend.policy.injection import QUARANTINED_NAME, typed_hits
 from daraji_backend.util.clock import today_tbilisi
 
 HONEST_DISCOUNT_GAP_PTS = 10.0  # P6: claimed vs real discount may differ by at most 10 points
@@ -33,7 +35,9 @@ SIMILAR_PRICE_BAND = (0.5, 1.6)  # an equivalent product costs 50%..160% of the 
 GENERIC_TAGS = {"ყურსასმენი", "headphones", "აქსესუარი", "accessories"}
 TRUST_WINDOW_DAYS = 7  # AI-85: how far back the audit counts lies
 AUDIT_PAGE = 500
-AUDIT_MAX_PAGES = 40  # 20k entries per scan at most
+AUDIT_MAX_PAGES = 40  # 20k entries per scan at most: the newest ones (the scan starts AUDIT_CAP below the head)
+AUDIT_CAP = AUDIT_PAGE * AUDIT_MAX_PAGES
+MAX_CONCURRENT_CALLS = 8  # merchant MCP calls in flight per research (each is a network round trip in production)
 
 
 @dataclass
@@ -67,6 +71,28 @@ def _parse_ts(ts: Any) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
+def _service_now(service: Any) -> datetime:
+    """The orchestrator's clock (aware) when it has one, else the wall clock."""
+    clock = getattr(service, "clock", None)
+    try:
+        now = clock() if callable(clock) else None
+    except Exception:
+        now = None
+    if isinstance(now, datetime):
+        return now if now.tzinfo else now.replace(tzinfo=UTC)
+    return datetime.now(UTC)
+
+
+def _audit_start(audit: Any) -> int:
+    """seq to scan after so the AUDIT_CAP newest entries are read (the window is about the recent past)."""
+    try:
+        with audit.lock:
+            top = audit.conn.execute("SELECT coalesce(max(seq), 0) FROM audit_log").fetchone()[0]
+        return max(0, int(top) - AUDIT_CAP)
+    except Exception:  # an audit without a table (fakes): scan from the start
+        return 0
+
+
 def trust_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: datetime | None = None) -> TrustSignals:
     """Scan the audit log: reserve_failed with error OUT_OF_STOCK (actor = merchant id) and policy decisions
     that failed P8 (detail.merchant). Entries older than `days` are ignored. No audit -> no signals."""
@@ -74,8 +100,8 @@ def trust_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: dateti
     audit = getattr(service, "audit", None)
     if audit is None:
         return signals
-    since = (now or datetime.now(UTC)) - timedelta(days=days)
-    after = 0
+    since = (now or _service_now(service)) - timedelta(days=days)
+    after = _audit_start(audit)
     for _ in range(AUDIT_MAX_PAGES):
         page = audit.entries(None, limit=AUDIT_PAGE, after_seq=after)
         for e in page:
@@ -131,7 +157,23 @@ class Offer:
 
 
 def model_key(model: str | None) -> str:
-    return re.sub(r"[\s\-_]+", "", (model or "")).casefold()
+    if not isinstance(model, str):
+        return ""
+    return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFKC", model)).casefold()
+
+
+def _num(v: Any) -> float | None:
+    """A finite number from a merchant's typed field, else None (bools and strings are not numbers)."""
+    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+        return None
+    return float(v)
+
+
+def _valid_product(p: dict) -> bool:
+    """Typed fields research does arithmetic on: price > 0, delivery_days missing or a non-negative number."""
+    price = _num(p.get("price"))
+    days = p.get("delivery_days")
+    return price is not None and price > 0 and (days is None or (_num(days) is not None and days >= 0))
 
 
 def sort_key(o: Offer) -> tuple:
@@ -143,14 +185,22 @@ def _promo_cashback(promo: dict | None, price: float, category: str | None, toda
     """(percent, amount) when the promo applies to this price and category, else (0, 0)."""
     if not promo or not promo.get("ok", True):
         return 0.0, 0.0
-    if category and category in (promo.get("excluded_categories") or []):
+    excluded = promo.get("excluded_categories") or []
+    if category and (not isinstance(excluded, list) or category in excluded):
         return 0.0, 0.0
-    if price < float(promo.get("min_amount") or 0):
+    min_amount = _num(promo.get("min_amount") or 0)
+    if min_amount is None or price < min_amount:
         return 0.0, 0.0
     valid = promo.get("valid_until")
-    if valid and date.fromisoformat(valid) < today:
+    if valid:
+        try:
+            if date.fromisoformat(str(valid)) < today:
+                return 0.0, 0.0
+        except ValueError:  # malformed date: no cashback is the safe reading
+            return 0.0, 0.0
+    pct = _num(promo.get("cashback_percent") or 0)
+    if pct is None or not 0 < pct <= 100:  # a negative or >100% promo must not reorder the ranking
         return 0.0, 0.0
-    pct = float(promo.get("cashback_percent") or 0)
     return pct, round(price * pct / 100, 2)
 
 
@@ -165,7 +215,8 @@ def build_offer(
     liar_notes_ka: list[str] | None = None,
 ) -> Offer:
     price = float(product["price"])
-    old = product.get("old_price")
+    old = _num(product.get("old_price"))
+    old = old if old and old > 0 else None  # a non-numeric or non-positive old price claims no discount
     claimed, real, _ = rules.real_discount(price, old, rules.price_history(merchant_id, product["id"]))
     honest = None if not old else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
     pct, cashback = _promo_cashback(promo, price, product.get("category"), today)
@@ -200,14 +251,19 @@ def build_offer(
     )
 
 
+def _tags(p: dict) -> set[str]:
+    tags = p.get("tags")
+    return {t.casefold() for t in tags if isinstance(t, str)} if isinstance(tags, list) else set()
+
+
 def is_similar(chosen: dict, other: dict) -> bool:
     if other.get("category") != chosen.get("category"):
         return False
     lo, hi = SIMILAR_PRICE_BAND
     if not lo * float(chosen["price"]) <= float(other["price"]) <= hi * float(chosen["price"]):
         return False
-    a = {t.casefold() for t in chosen.get("tags") or []} - GENERIC_TAGS
-    b = {t.casefold() for t in other.get("tags") or []} - GENERIC_TAGS
+    a = _tags(chosen) - GENERIC_TAGS
+    b = _tags(other) - GENERIC_TAGS
     return bool(a & b) or not a  # no specific tags on the chosen product: same category + price band is enough
 
 
@@ -225,6 +281,8 @@ def reasons_for(best: Offer, chosen: Offer) -> list[str]:
     out = []
     if not chosen.trusted and best.trusted:
         out += chosen.trust_notes_ka
+    if not best.trusted:  # only reachable when the chosen offer is ineligible or untrusted too: say it
+        out += [f"ყურადღება: {n}" for n in best.trust_notes_ka]
     if best.local and not chosen.local:
         out.append(f"ადგილობრივი მაღაზიაა{f' ({best.city})' if best.city else ''}; არჩეული საზღვარგარეთიდან აგზავნის")
     if best.effective_price < chosen.effective_price:
@@ -240,7 +298,7 @@ def reasons_for(best: Offer, chosen: Offer) -> list[str]:
 
 def rank(chosen: Offer, others: list[Offer]) -> dict[str, Any]:
     eligible = sorted([o for o in others if o.eligible], key=sort_key)
-    ineligible = [o for o in others if not o.eligible]
+    ineligible = sorted([o for o in others if not o.eligible], key=sort_key)
     best = eligible[0] if eligible else None
     better = (
         best is not None
@@ -273,83 +331,116 @@ async def research_product(
     """Gather typed data from every merchant (MCP) and rank. `service` is orchestrator.service.Daraji.
 
     Trust: `liar_merchants` (this chat session) united with the audit signals of the last 7 days (AI-85).
+    Merchant calls run concurrently (at most MAX_CONCURRENT_CALLS in flight); promo terms are read once per promo.
+    A merchant that errors or is unreachable only drops its own offers.
     """
-    today = today or today_tbilisi()
+    now = _service_now(service)
+    today = today or today_tbilisi(now)
     session_liars = set(liar_merchants or ())
-    trust = trust_from_audit(service)
+    trust = trust_from_audit(service, now=now)
     liars = session_liars | trust.liars
+    blocked = set(getattr(service.gateway, "blocked_merchants", ()) or ())
 
     def liar_notes(mid: str) -> list[str]:
         notes = trust.notes_ka(mid)
         if mid in session_liars and not trust.out_of_stock.get(mid):
             notes.insert(0, "ამ საუბარში მარაგზე მოიტყუა")
+        if mid in blocked and mid not in trust.p8_blocked:
+            notes.append("ინექციის მცდელობის გამო დაბლოკილია (P8)")
         return notes
 
-    blocked = set(getattr(service.gateway, "blocked_merchants", ()) or ())
     if merchant_id not in service.merchants:
         return {"ok": False, "error": "ასეთი მაღაზია არ არსებობს"}
 
-    chosen_raw = await service.merchant_call(merchant_id, "get_product", {"product_id": product_id})
-    if not chosen_raw.get("ok", True) or "price" not in chosen_raw:
-        return {"ok": False, "error": chosen_raw.get("error", "NOT_FOUND")}
-    chosen_raw = chosen_raw | {"id": product_id}
+    sem = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
+
+    async def call(mid: str, tool: str, args: dict) -> dict:
+        async with sem:
+            try:
+                res = await service.merchant_call(mid, tool, args)
+            except Exception as exc:  # one broken merchant must not sink the whole research
+                return {"ok": False, "error": f"MERCHANT_UNAVAILABLE: {type(exc).__name__}"}
+        return res if isinstance(res, dict) else {"ok": False, "error": "BAD_RESPONSE"}
+
+    promo_tasks: dict[tuple[str, str], asyncio.Future] = {}
+
+    async def promo_of(mid: str, promo_id: Any) -> dict | None:
+        if not promo_id or not isinstance(promo_id, str):
+            return None
+        key = (mid, promo_id)
+        if key not in promo_tasks:  # concurrent offers with the same promo share one call
+            promo_tasks[key] = asyncio.ensure_future(call(mid, "get_promo_terms", {"promo_id": promo_id}))
+        res = await promo_tasks[key]
+        return res if res.get("ok") else None
+
+    async def profile(mid: str) -> dict:
+        res = await call(mid, "get_merchant_profile", {})
+        return res if res.get("ok") else {"local": False}
 
     others = [m for m in service.merchants if m != merchant_id and m not in blocked]
-    profiles = dict(
-        zip(
-            [merchant_id, *others],
-            await asyncio.gather(*(_profile(service, m) for m in [merchant_id, *others])),
-            strict=True,
-        )
+    chosen_raw, *profile_list = await asyncio.gather(
+        call(merchant_id, "get_product", {"product_id": product_id}),
+        *(profile(m) for m in [merchant_id, *others]),
     )
-    promo_cache: dict[tuple[str, str], dict | None] = {}
+    profiles = dict(zip([merchant_id, *others], profile_list, strict=True))
+    if not chosen_raw.get("ok", True) or "price" not in chosen_raw:
+        return {"ok": False, "error": chosen_raw.get("error", "NOT_FOUND")}
+    if not _valid_product(chosen_raw):
+        return {"ok": False, "error": "INVALID_PRODUCT"}
+    chosen_raw = chosen_raw | {"id": product_id}
+    chosen_model = model_key(chosen_raw.get("model"))
+    chosen_promo = asyncio.ensure_future(promo_of(merchant_id, chosen_raw.get("promo_id")))  # overlaps the search
 
-    async def promo_of(mid: str, promo_id: str | None) -> dict | None:
-        if not promo_id:
+    async def candidate(mid: str, summary: Any) -> Offer | None:
+        pid = summary.get("id") if isinstance(summary, dict) else None
+        if not isinstance(pid, str) or not pid:
             return None
-        if (mid, promo_id) not in promo_cache:
-            res = await service.merchant_call(mid, "get_promo_terms", {"promo_id": promo_id})
-            promo_cache[(mid, promo_id)] = res if res.get("ok") else None
-        return promo_cache[(mid, promo_id)]
+        full = await call(mid, "get_product", {"product_id": pid})
+        if not full.get("ok", True) or typed_hits(full) or not _valid_product(full):
+            return None  # quarantined typed fields and unusable numbers never reach the comparison
+        full = full | {"id": pid}
+        same = bool(chosen_model) and model_key(full.get("model")) == chosen_model
+        if not same and not is_similar(chosen_raw, full):
+            return None
+        o = build_offer(
+            mid,
+            full,
+            profile=profiles[mid],
+            promo=await promo_of(mid, full.get("promo_id")),
+            today=today,
+            liar=mid in liars,
+            liar_notes_ka=liar_notes(mid),
+        )
+        o.match = "same" if same else "similar"
+        apply_mandate(o, max_amount, deadline)
+        return o
+
+    async def merchant_offers(mid: str) -> list[Offer | None]:
+        res = await call(mid, "search_products", {"query": "", "category": chosen_raw.get("category")})
+        products = res.get("products") if res.get("ok", True) else None
+        if not isinstance(products, list):
+            return []
+        return list(await asyncio.gather(*(candidate(mid, p) for p in products)))
+
+    per_merchant = await asyncio.gather(*(merchant_offers(m) for m in others))
 
     chosen = build_offer(
         merchant_id,
         chosen_raw,
         profile=profiles[merchant_id],
-        promo=await promo_of(merchant_id, chosen_raw.get("promo_id")),
+        promo=await chosen_promo,
         today=today,
         liar=merchant_id in liars or merchant_id in blocked,
         liar_notes_ka=liar_notes(merchant_id),
     )
     chosen.match = "chosen"
+    # Typed text that tries to instruct the agent never reaches the result, the chosen product included.
+    dirty = {h.split(":", 1)[0] for h in typed_hits(chosen_raw)}
+    if "name" in dirty:
+        chosen.name = QUARANTINED_NAME
+    for f in ("model", "color", "category"):
+        if f in dirty:
+            setattr(chosen, f, None)
     apply_mandate(chosen, max_amount, deadline)
-
-    offers: list[Offer] = []
-    for mid in others:
-        res = await service.merchant_call(mid, "search_products", {"query": "", "category": chosen.category})
-        for summary in res.get("products", []) if res.get("ok", True) else []:
-            full = await service.merchant_call(mid, "get_product", {"product_id": summary["id"]})
-            if not full.get("ok", True) or typed_hits(full):
-                continue  # quarantined typed fields never reach the comparison
-            full = full | {"id": summary["id"]}
-            same = bool(model_key(full.get("model"))) and model_key(full.get("model")) == model_key(chosen.model)
-            if not same and not is_similar(chosen_raw, full):
-                continue
-            o = build_offer(
-                mid,
-                full,
-                profile=profiles[mid],
-                promo=await promo_of(mid, full.get("promo_id")),
-                today=today,
-                liar=mid in liars,
-                liar_notes_ka=liar_notes(mid),
-            )
-            o.match = "same" if same else "similar"
-            apply_mandate(o, max_amount, deadline)
-            offers.append(o)
+    offers = [o for batch in per_merchant for o in batch if o is not None]  # merchant order, then search order
     return {"ok": True, **rank(chosen, offers)}
-
-
-async def _profile(service: Any, merchant_id: str) -> dict:
-    res = await service.merchant_call(merchant_id, "get_merchant_profile", {})
-    return res if res.get("ok") else {"local": False}
