@@ -1,109 +1,38 @@
-# F02 Georgian text Implementation Plan
+# F02 Georgian text Implementation Plan (DONE)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** this task is implemented. The file records what was built and how it was verified.
 
-**Goal:** Every Georgian string renders as uppercase Mtavruli in Google Sans, from one dictionary, with `lang="ka"`.
+**Goal:** Every Georgian string renders as Mkhedruli in Google Sans, comes from one dictionary, and carries `lang="ka"`.
 
-**Architecture:** Strings live as Mkhedruli in `src/lib/strings.ts`. `mtavruli()` converts with `toUpperCase()` (Unicode maps U+10D0-10FA to U+1C90-1CBA). `<Ka>` renders a span with `lang="ka"` and the `.ka` class (font + letter-spacing). Backend Georgian text (`reasons_ka`, `findings_ka`, errors) goes through the same `<Ka>`.
+**Decision (2026-12-05, Lazare):** Georgian stays Mkhedruli (ა-ჰ); no Mtavruli conversion. Font is Google Sans. There is no "Google Sans Mkhedruli" family on Google Fonts; plain Google Sans serves a `georgian` subset (`unicode-range: U+0589, U+10A0-10FF, U+1C90-1CBA, U+1CBD-1CBF, U+205A, U+2D00-2D2F, U+2E31`, checked against fonts.googleapis.com).
 
-**Tech Stack:** Google Fonts CSS API, Vitest.
+**Architecture:** `index.html` loads Google Sans from the Google Fonts CSS API. `index.css` defines `--font-ka` and applies it with `:lang(ka)`, so any element with `lang="ka"` (and its children) uses Google Sans while English keeps Geist. `<Ka>` renders text with `lang="ka"`. Strings live in `src/lib/strings.ts`.
 
-**Spec:** `CLAUDE.md` "Georgian UI text"; ClickUp F02.
+**Spec:** `CLAUDE.md` "Georgian UI text" (updated with this decision); ClickUp F02.
 
-## Global Constraints
+## Files
 
-- CSS `text-transform: uppercase` does not convert Mkhedruli: never rely on it.
-- English keeps the project font (Geist).
+| File | Responsibility |
+| --- | --- |
+| `frontend/index.html` | Google Sans `<link>` (wght 400..700), preconnects, title `DARAJI`. `<html lang="en">` stays: Georgian nodes are marked one by one. |
+| `frontend/src/index.css` | `--font-ka: 'Google Sans', var(--font-sans)` in `@theme inline`; `@layer base { :lang(ka) { font-family: var(--font-ka) } }`. |
+| `frontend/src/components/ka.tsx` | `<Ka as? className?>{string}</Ka>`: tag of choice (`span`, `p`, `h1-h3`, `label`, `div`) with `lang="ka"`. |
+| `frontend/src/lib/ka.ts` | `hasGeorgian(text)`. |
+| `frontend/src/lib/strings.ts` | `S`: app name/tagline, nav, backend status, page titles/leads, 12 order state labels (`satisfies Record<OrderState, string>`), P1-P10 rule names. Final copy comes from DS10. |
+| `frontend/src/lib/ka.test.ts`, `strings.test.ts` | `hasGeorgian`; every rule code P1-P10 named; dictionary has no Mtavruli capitals. |
 
----
-
-### Task 1: `mtavruli()` helper
-
-**Files:**
-- Create: `frontend/src/lib/ka.ts`, `frontend/src/lib/ka.test.ts`
-
-- [ ] **Step 1: Failing test**
-
-```ts
-// frontend/src/lib/ka.test.ts
-import { describe, expect, it } from "vitest";
-import { mtavruli } from "./ka";
-
-describe("mtavruli", () => {
-  it("maps Mkhedruli to Mtavruli", () => expect(mtavruli("დარაჯი")).toBe("ᲓᲐᲠᲐᲯᲘ"));
-  it("leaves Latin, digits and punctuation", () => expect(mtavruli("TBC 189 ₾, ok")).toBe("TBC 189 ₾, OK"));
-  it("is idempotent", () => expect(mtavruli(mtavruli("ფასი"))).toBe("ᲤᲐᲡᲘ"));
-});
-```
-
-- [ ] **Step 2:** `cd frontend && npx vitest run src/lib/ka.test.ts` -> FAIL (module not found).
-- [ ] **Step 3: Implement**
-
-```ts
-// frontend/src/lib/ka.ts
-/** Mkhedruli -> Mtavruli. The only conversion path (CSS text-transform does not convert Georgian). */
-export function mtavruli(text: string): string {
-  return text.toUpperCase();
-}
-
-/** True when the string has Georgian letters (Mkhedruli or Mtavruli). */
-export function hasGeorgian(text: string): boolean {
-  return /[Ⴀ-ჿᲐ-Ჿ]/.test(text);
-}
-```
-
-Note: `toUpperCase()` also upper-cases Latin. Keep Latin product names out of `mtavruli()` (render them in their own span) unless upper case is wanted.
-
-- [ ] **Step 4:** rerun -> PASS. Commit.
-
-### Task 2: Font, `.ka` class, `<Ka>` component, string dictionary
-
-**Files:**
-- Modify: `frontend/index.html` (font link), `frontend/src/index.css`
-- Create: `frontend/src/components/ka.tsx`, `frontend/src/lib/strings.ts`
-
-- [ ] **Step 1: Font link** in `index.html` `<head>`:
-
-```html
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&display=swap" rel="stylesheet" />
-```
-
-Set `<html lang="ka">` only if most text is Georgian; otherwise keep `en` and mark nodes.
-
-- [ ] **Step 2: CSS** in `index.css`:
-
-```css
-@theme inline {
-  --font-ka: "Google Sans", var(--font-sans);
-}
-.ka {
-  font-family: var(--font-ka);
-  letter-spacing: 0.04em;
-}
-```
-
-- [ ] **Step 3: Component**
+## Interfaces later tasks rely on
 
 ```tsx
-// frontend/src/components/ka.tsx
-import type { ComponentProps } from "react";
-import { mtavruli } from "@/lib/ka";
-import { cn } from "@/lib/utils";
-
-type Props = Omit<ComponentProps<"span">, "children"> & { children: string; as?: "span" | "p" | "h1" | "h2" | "h3" | "label" };
-
-export function Ka({ children, as: Tag = "span", className, ...rest }: Props) {
-  return (
-    <Tag lang="ka" className={cn("ka", className)} {...rest}>
-      {mtavruli(children)}
-    </Tag>
-  );
-}
+import { Ka } from "@/components/ka";
+import { S } from "@/lib/strings";
+<Ka as="h2">{S.state[order.state]}</Ka>
+<Ka>{rule.reason_ka}</Ka>           // backend Georgian text too
 ```
 
-- [ ] **Step 4: Dictionary** `src/lib/strings.ts`: `export const S = { nav: { agent: "აგენტი", review: "განხილვა", audit: "აუდიტი" }, state: { HELD: "თანხა დაბლოკილია", ... all 12 OrderState values }, rule: { P1: "თანხის ლიმიტი", ..., P10: "ერთი აქტიური გადახდა" }, ... } as const`. State labels are used by F09, rule labels by F07. Copy comes from DS10; fill the keys now with working text.
-- [ ] **Step 5:** Swap F01 nav labels to `<Ka>{S.nav.agent}</Ka>`.
-- [ ] **Step 6: Browser check** `npm run dev`; DevTools > Rendered Fonts on a `<Ka>` node shows "Google Sans", no tofu boxes; screenshot for DS04.
-- [ ] **Step 7:** build + lint + test, commit `Frontend: Mtavruli helper, Google Sans Georgian, string dictionary`.
+Latin product names, amounts and codes go outside `<Ka>` (they keep Geist).
+
+## Verification (2026-12-05)
+
+- [x] `npm test`: Georgian tests pass (5); build + lint green.
+- [x] Browser (Playwright, 375 px and 1280 px): `<h1 lang="ka">` computed `font-family` is `"Google Sans", "Geist Variable", sans-serif`; `document.fonts.check('16px "Google Sans"', 'დარაჯი')` is true; the Georgian subset face is loaded; no fallback boxes in screenshots.

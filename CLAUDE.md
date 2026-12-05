@@ -131,9 +131,9 @@ Env vars: `backend/.env.example` (app, `DATABASE_URL`, `SUPABASE_*`, `LLM_*` (ne
 - Must pass `npm run build` and `npm run lint` before handing off.
 
 ## Georgian UI text
-- Store normal Mkhedruli (ა-ჰ) in dictionaries, DB and API. Render as uppercase Mtavruli (Ა-Ჿ) with one `mtavruli()` helper built on `toUpperCase()`. CSS `text-transform: uppercase` does NOT convert Mkhedruli; do not rely on it.
-- Font: Google Sans with the `georgian` subset (Google Fonts CSS API). English text keeps the project font. Check Mtavruli renders without fallback boxes.
-- Mark Georgian content `lang="ka"` and add slight letter-spacing on Mtavruli.
+- Georgian is stored and rendered as normal Mkhedruli (ა-ჰ). No Mtavruli conversion (team decision 2026-12-05).
+- Font: Google Sans (Google Fonts CSS API; its `georgian` subset covers U+10A0-10FF). English text keeps the project font (Geist).
+- Mark Georgian content `lang="ka"` (use `<Ka>` in the frontend); the `:lang(ka)` CSS rule applies Google Sans. Check it renders without fallback boxes.
 
 ## Working style
 - Read before writing; verify APIs, flags and versions from code or docs, not memory.

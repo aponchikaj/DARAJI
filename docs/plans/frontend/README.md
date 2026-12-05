@@ -72,8 +72,8 @@ Design gates visual work (global design workflow: grill -> 3 prototype direction
 | Order | Task | Needs | Checkpoint |
 | --- | --- | --- | --- |
 | 1 | F03 API layer | - | **done** |
-| 2 | F01 App shell | F03 | A |
-| 3 | F02 Georgian text | F01 | A |
+| 2 | F01 App shell | F03 | **done** |
+| 3 | F02 Georgian text | F01 | **done** |
 | 4 | F04 Mandate | F01-F03 | A |
 | 5 | F05 Chat + live steps | F04 | A |
 | 6 | F07 Policy panel | F03 | A (never cut) |
@@ -95,7 +95,7 @@ Cut order if late: F14 motion, F06 fancy layout (keep the table), F13 scenario p
 - Call `/api/...` only through `src/api` (never `fetch` in components). No Supabase client, no secrets in the bundle.
 - shadcn components first (`@/components/ui`), then compose. Tailwind tokens from `src/index.css`, no raw hex in components.
 - Server state: TanStack Query hooks from `src/api/hooks.ts`. UI-only state: `useUi` (`src/store/ui.ts`). Forms: React Hook Form + Zod resolver.
-- Georgian copy: stored as Mkhedruli in `src/lib/strings.ts`, rendered with `mtavruli()` (F02), `lang="ka"`, slight letter-spacing. CSS `text-transform` does not convert Mkhedruli.
+- Georgian copy: Mkhedruli in `src/lib/strings.ts`, rendered as-is with `<Ka>` (`lang="ka"` -> Google Sans). No Mtavruli (team decision 2026-12-05).
 - GSAP only through `useGSAP` with scope; reduced motion respected.
 - Before every merge into `main`: `npm run build`, `npm run lint`, `npm test` green.
 - Commits unsigned: `git -c commit.gpgsign=false commit`.

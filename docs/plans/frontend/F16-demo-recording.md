@@ -11,7 +11,7 @@
 ## Checklist
 
 - [ ] Rehearse with a stopwatch: step 1 mandate (20 s), step 2 liar merchant (40 s: fake stock / fake discount / injection blocked), step 3 honest merchant + approval + TBC hold page (30 s), step 4 cracked item photo -> release (20 s), step 6 audit chain verified (10 s).
-- [ ] Record at 1920x1080, browser zoom so Georgian Mtavruli is readable; hide bookmarks bar; demo toolbar visible only when used.
+- [ ] Record at 1920x1080, browser zoom so Georgian text is readable; hide bookmarks bar; demo toolbar visible only when used.
 - [ ] Backup take with `LLM_PROVIDER=mock` (mandate form + comparison buy buttons) in case the LLM is slow.
 - [ ] Screenshots for README: chat with live steps, comparison (-43% vs -5%), policy panel with red rule, order timeline HELD, verdict + offer, human console, audit with chain badge. Save to `docs/screenshots/` (no secrets, no real card data visible).
 - [ ] State in README which steps ran on the TBC sandbox vs the emulator.

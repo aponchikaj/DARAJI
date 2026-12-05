@@ -1,4 +1,6 @@
-# F01 App shell Implementation Plan
+# F01 App shell Implementation Plan (DONE)
+
+> **Status 2026-12-05:** implemented as below, with three changes: (1) no next-themes `ThemeProvider` for now: under React 19 it injects a `<script>` and logs a console error; dark mode returns with the DS03 tokens. (2) Added a `*` route (`NotFoundPage`) and a shared `PageHeader`. (3) Nav and titles use `<Ka>` + `S` from F02. Verified in Playwright at 375 px and 1280 px: no horizontal scroll, active nav highlight, status badge `emulator · mock` with backend up and "სერვერი მიუწვდომელია" with it down, no console errors besides the expected 502 when the backend is stopped.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -149,7 +151,7 @@ export function AppLayout() {
 }
 ```
 
-F02 swaps the nav labels to `t()`/`mtavruli()`; keep the labels here as plain strings until then.
+Labels render through `<Ka>` from F02.
 
 - [ ] **Step 2: Backend status badge** (uses `Badge`; `variant="destructive"` when `isError`; text `payment_mode · llm`; tooltip with `tbc_base_url`).
 - [ ] **Step 3: Page stubs** each return `<section aria-labelledby=...><h1 ...>…</h1></section>`.
