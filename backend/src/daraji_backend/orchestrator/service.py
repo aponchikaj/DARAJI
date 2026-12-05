@@ -188,6 +188,8 @@ class Daraji:
                 {"mandate_id": mandate_id, "checkout_hash": mandates.checkout_hash(checkout_jwt)},
             )
             spent_hour, spent_day = self._recent_spend()
+            intent = rules.intent_keywords(mandate.terms.description_ka)
+            cheapest = await self._cheapest_matching_price(mandate, intent, checkout_jwt, order_id)
             decision, claims = await self.gateway.evaluate(
                 mandate,
                 checkout_jwt,
@@ -198,6 +200,8 @@ class Daraji:
                 spent_last_day=spent_day,
                 max_spend_per_hour=self.s.MAX_SPEND_PER_HOUR,
                 max_spend_per_day=self.s.MAX_SPEND_PER_DAY,
+                intent_keywords=intent or None,
+                cheapest_matching_price=cheapest,
             )
             now = self.clock()
             order = Order(
@@ -223,6 +227,39 @@ class Daraji:
             else:
                 await self._create_hold(order, mandate)
             return order
+
+    async def _cheapest_matching_price(
+        self, mandate: OpenMandate, intent: frozenset[str], checkout_jwt: str, order_id: str
+    ) -> float | None:
+        """P12 input: the lowest price among in-mandate items that carry every specific intent keyword.
+
+        Only when the request names a model (P12 compares prices only then). Candidates: both merchants'
+        typed data via compare_products (blocked merchants and quarantined names already out), in a mandate
+        category, claimed in stock, no proven fake discount; only items cheaper than this checkout are read.
+        A failed lookup gives None (no price evidence) and an audit entry: it never blocks or approves.
+        """
+        want = rules.specific(intent)
+        if not any(k.startswith("m:") for k in want):
+            return None
+        try:
+            claims = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
+            total = float(claims.get("total") or 0)
+            found = await self.compare_products("", mandate.terms.max_amount)
+            for it in found["items"]:  # sorted by price
+                if total and it["price"] >= total:
+                    break
+                if it.get("category") not in mandate.terms.categories:
+                    continue
+                if it.get("in_stock_claimed") is False or it.get("discount_honest") is False:
+                    continue
+                product = await self.merchant_call(it["merchant_id"], "get_product", {"product_id": it["product_id"]})
+                if product.get("ok") is False:
+                    continue
+                if want <= rules.item_keywords(product):
+                    return float(it["price"])
+        except Exception as exc:  # noqa: BLE001 - lookup is advisory; the rule passes without it
+            self.audit.append(order_id, "policy", "intent_lookup_failed", {"error": type(exc).__name__})
+        return None
 
     def _recent_spend(self) -> tuple[float, float]:
         """V1 input: order totals with a payment created in the last hour and the last 24 hours, all mandates."""

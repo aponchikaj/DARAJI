@@ -65,10 +65,13 @@ class PolicyGateway:
         spent_last_day: float = 0.0,
         max_spend_per_hour: float | None = None,
         max_spend_per_day: float | None = None,
+        intent_keywords: frozenset[str] | None = None,
+        cheapest_matching_price: float | None = None,
     ) -> tuple[Decision, CheckoutClaims | None]:
-        """K1, P1-P10, V1. The checkout payload is not trusted before its signature is checked.
+        """K1, P1-P10, V1, P12. The checkout payload is not trusted before its signature is checked.
 
-        Spend sums come from the orchestrator (it owns the orders); caps default to the settings.
+        Spend sums, the request's intent keywords and the cheapest matching alternative come from the
+        orchestrator (it owns the orders and the merchant search); caps default to the settings.
         """
         enabled = self.payments_enabled(payments_enabled)
         if not enabled:
@@ -120,6 +123,14 @@ class PolicyGateway:
             if max_spend_per_hour is not None
             else self.settings.MAX_SPEND_PER_HOUR,
             max_spend_per_day=max_spend_per_day if max_spend_per_day is not None else self.settings.MAX_SPEND_PER_DAY,
+            intent_keywords=intent_keywords or None,
+            # typed fields only (name, model, color, tags, category); the checkout line covers a failed lookup
+            item_keywords=rules.item_keywords(product if product.get("ok") is not False else {})
+            | rules.item_keywords({"name": item.name, "category": item.category}),
+            cheapest_matching_price=cheapest_matching_price,
+            intent_price_tolerance_pct=float(
+                getattr(self.settings, "INTENT_PRICE_TOLERANCE_PCT", rules.INTENT_PRICE_TOLERANCE_PCT)
+            ),
         )
         decision = rules.evaluate_purchase(mandate.terms, claims, ev)
         if "P8" in decision.failed_rules:
@@ -143,6 +154,8 @@ class PolicyGateway:
                 "payments_enabled": enabled,
                 "spent_last_hour": spent_last_hour,
                 "spent_last_day": spent_last_day,
+                "intent_keywords": sorted(intent_keywords or ()),
+                "cheapest_matching_price": cheapest_matching_price,
             },
         )
         return decision, claims

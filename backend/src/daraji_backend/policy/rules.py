@@ -1,8 +1,11 @@
-"""Purchase rules K1, P1-P10, V1. Pure function: mandate + checkout + evidence -> decision.
+"""Purchase rules K1, P1-P10, V1, P12. Pure function: mandate + checkout + evidence -> decision.
 
 K1 kill switch: PAYMENTS_ENABLED off -> DENY every purchase (checked first, also in create_hold).
 V1 velocity: spend with a payment created in the last hour / day across ALL mandates + this total
    must stay within MAX_SPEND_PER_HOUR / MAX_SPEND_PER_DAY (P10 only limits one mandate).
+P12 intent match (STEER-01): the item must carry every specific word of the user's request (model, feature,
+   color) and, when the request names a model, cost at most INTENT_PRICE_TOLERANCE_PCT more than the
+   cheapest matching alternative. Generic requests ("ყურსასმენი") never fail P12.
 Reasons never echo merchant strings (category, signer, error text): only fixed Georgian text and
 numbers or values the user set in the mandate.
 """
@@ -10,6 +13,7 @@ numbers or values the user set in the mandate.
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from dataclasses import dataclass, field
 from datetime import date
@@ -17,10 +21,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from daraji_backend.contracts import CheckoutClaims, Decision, MandateTerms, RuleResult
+from daraji_backend.policy.injection import normalize
 
 KILL_SWITCH_REASON_KA = "გადახდები დროებით შეჩერებულია (kill switch)"
 PRICE_HISTORY_PATH = Path(__file__).resolve().parent / "data" / "price_history.json"
 DISCOUNT_TOLERANCE_PTS = 10.0
+INTENT_PRICE_TOLERANCE_PCT = 15.0
 
 
 @dataclass(kw_only=True)
@@ -38,6 +44,11 @@ class Evidence:
     spent_last_day: float = 0.0
     max_spend_per_hour: float | None = None  # None = no cap
     max_spend_per_day: float | None = None
+    # P12: keywords from intent_keywords() (None = no recognisable intent: P12 passes)
+    intent_keywords: frozenset[str] | None = None
+    item_keywords: frozenset[str] = frozenset()
+    cheapest_matching_price: float | None = None  # cheapest in-mandate item with every specific intent keyword
+    intent_price_tolerance_pct: float = INTENT_PRICE_TOLERANCE_PCT
 
 
 @lru_cache
@@ -57,6 +68,86 @@ def real_discount(price: float, old_price: float | None, history: list[float] | 
         return claimed, None, None
     median = statistics.median(history)
     return claimed, (median - price) / median * 100, median
+
+
+# --- P12 intent keywords: a small fixed vocabulary, deterministic, no LLM ------------------------------
+# Keyword forms: "cat:<category>", "f:<feature>", "m:<model token>". Georgian words match by prefix
+# (case endings vary), Latin words exactly. Labels shown to the user come from these tables only.
+_CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
+    "headphones": ("headphones", "headphone", "headset", "earphones", "earbuds", "earbud", "airpods",
+                   "ყურსასმენ", "ყურსაცვამ", "ნაუშნიკ", "ეარპოდს", "ჰედფონ"),
+    "accessories": ("accessories", "accessory", "case", "cable", "charger", "pads",
+                    "აქსესუარ", "ქეის", "კაბელ", "დამტენ", "ბალიშ"),
+}  # fmt: skip
+_FEATURE_WORDS: dict[str, tuple[str, ...]] = {
+    "wireless": ("wireless", "bluetooth", "უსადენ", "ბლუთუ"),
+    "wired": ("wired", "სადენიან"),
+    "anc": ("anc", "ჩახშობ"),
+    "black": ("black", "შავ"),
+    "white": ("white", "თეთრ"),
+    "silver": ("silver", "ვერცხლ"),
+    "gray": ("gray", "grey", "რუხ", "ნაცრისფერ"),
+    "blue": ("blue", "ლურჯ"),
+}
+# model words that name a product line without a digit ("Sonic Pro X", "Buds Mini", "Studio 7")
+_MODEL_WORDS = frozenset({"pro", "mini", "max", "ultra", "plus", "lite", "studio"})
+KEYWORD_LABELS_KA = {
+    "cat:headphones": "ყურსასმენი",
+    "cat:accessories": "აქსესუარი",
+    "f:wireless": "უსადენო",
+    "f:wired": "სადენიანი",
+    "f:anc": "ხმაურის ჩახშობა (ANC)",
+    "f:black": "შავი",
+    "f:white": "თეთრი",
+    "f:silver": "ვერცხლისფერი",
+    "f:gray": "რუხი",
+    "f:blue": "ლურჯი",
+}
+_WORD = re.compile(r"\w+")
+_LATIN = re.compile(r"[a-z0-9]+")
+_MODEL_TOKEN = re.compile(r"(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{2,8}")
+
+
+def _word_hits(word: str, table: dict[str, tuple[str, ...]]) -> set[str]:
+    latin = bool(_LATIN.fullmatch(word))
+    return {k for k, variants in table.items() for v in variants if (word == v if latin else word.startswith(v))}
+
+
+def intent_keywords(text: str | None) -> frozenset[str]:
+    """Normalized keywords of a request or a product's typed fields: categories, features, model tokens.
+
+    "უსადენო ყურსასმენი X200" -> {"cat:headphones", "f:wireless", "m:x200"}. Prices, units and words
+    outside the vocabulary are ignored, so an empty set means "nothing to match against".
+    """
+    out: set[str] = set()
+    for w in _WORD.findall(normalize(text).casefold()):
+        if _LATIN.fullmatch(w) and (w in _MODEL_WORDS or _MODEL_TOKEN.fullmatch(w)):
+            out.add(f"m:{w}")
+        out |= {f"cat:{c}" for c in _word_hits(w, _CATEGORY_WORDS)}
+        out |= {f"f:{f}" for f in _word_hits(w, _FEATURE_WORDS)}
+    return frozenset(out)
+
+
+def item_keywords(product: dict) -> frozenset[str]:
+    """Keywords of one product from its typed fields; the category comes from the category field only."""
+    text = " ".join(
+        str(v)
+        for v in (product.get("name"), product.get("model"), product.get("color"), *(product.get("tags") or []))
+        if v
+    )
+    kws = {k for k in intent_keywords(text) if not k.startswith("cat:")}
+    if product.get("category"):
+        kws.add(f"cat:{product['category']}")
+    return frozenset(kws)
+
+
+def _label(kw: str) -> str:
+    return KEYWORD_LABELS_KA.get(kw) or (kw[2:].upper() if kw.startswith("m:") else "სხვა")
+
+
+def specific(keywords: frozenset[str]) -> frozenset[str]:
+    """The words that narrow a request beyond its category (model, feature, color)."""
+    return frozenset(k for k in keywords if not k.startswith("cat:"))
 
 
 def evaluate_purchase(terms: MandateTerms, checkout: CheckoutClaims, ev: Evidence) -> Decision:
@@ -150,6 +241,8 @@ def evaluate_purchase(terms: MandateTerms, checkout: CheckoutClaims, ev: Evidenc
     )
     v1_ok, v1_reason = _velocity_ok(checkout.total, ev)
     r.append(RuleResult(code="V1", ok=v1_ok, on_fail="DENY", reason_ka=v1_reason))
+    p12_ok, p12_reason = _intent_ok(checkout, ev)
+    r.append(RuleResult(code="P12", ok=p12_ok, on_fail="NEEDS_APPROVAL", reason_ka=p12_reason))
 
     failed = [x for x in r if not x.ok]
     if any(x.on_fail == "DENY" for x in failed):
@@ -176,6 +269,41 @@ def _velocity_ok(total: float, ev: Evidence) -> tuple[bool, str]:
                 f"{spent + total:.2f} ₾, ლიმიტია {cap:.2f} ₾"
             )
     return True, ""
+
+
+def _intent_ok(checkout: CheckoutClaims, ev: Evidence) -> tuple[bool, str]:
+    """P12. Reasons use only vocabulary labels, model tokens ([a-z0-9]{2,8}) and numbers."""
+    intent = ev.intent_keywords
+    if not intent:
+        return True, ""
+    got = ev.item_keywords
+    problems: list[str] = []
+    cats = {k for k in intent if k.startswith("cat:")}
+    item_cats = {k for k in got if k.startswith("cat:")}
+    if cats and item_cats and not cats & item_cats:
+        problems.append(
+            f"ითხოვე: {', '.join(_label(k) for k in sorted(cats))}; "
+            f"შეკვეთაში: {', '.join(_label(k) for k in sorted(item_cats))}"
+        )
+    want = specific(intent)
+    missing = sorted(want - got)
+    if missing:
+        have = sorted(k for k in specific(got) if k[:2] in {m[:2] for m in missing})
+        problems.append(
+            f"ითხოვე: {', '.join(_label(k) for k in missing)}; "
+            f"შეკვეთაში: {', '.join(_label(k) for k in have) or 'ეს არ არის'}"
+        )
+    cheapest = ev.cheapest_matching_price
+    names_model = any(k.startswith("m:") for k in want)
+    if names_model and cheapest and checkout.total > cheapest * (1 + ev.intent_price_tolerance_pct / 100) + 1e-9:
+        extra = (checkout.total - cheapest) / cheapest * 100
+        problems.append(
+            f"იგივე მოთხოვნაზე უფრო იაფი ვარიანტი არსებობს: {cheapest:.2f} ₾, ეს შეკვეთა {checkout.total:.2f} ₾ "
+            f"(+{extra:.0f}%, დასაშვებია {ev.intent_price_tolerance_pct:.0f}%)"
+        )
+    if not problems:
+        return True, ""
+    return False, "მოთხოვნას არ ემთხვევა: " + "; ".join(problems)
 
 
 def _cashback_ok(checkout: CheckoutClaims, ev: Evidence) -> tuple[bool, str]:

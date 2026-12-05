@@ -567,11 +567,15 @@ class GeminiLLM:
     async def chat(self, *, system: str, messages: list[dict], tools: list[dict], max_tokens: int = 16000) -> Any:
         from google.genai import types
 
+        # AI-19: tool-loop steps need little reasoning; LLM_CHAT_THINKING (minimal|low|medium|high) sets the
+        # level, empty = not sent (model default). Read per call, so the setting applies without a new client.
+        level = str(getattr(settings, "LLM_CHAT_THINKING", "low") or "").strip().upper()
         config = types.GenerateContentConfig(
             system_instruction=system,
             tools=self.to_gemini_tools(tools),
             max_output_tokens=max_tokens,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel(level)) if level else None,
         )
         with usage.meter(self.provider, self.model, "chat") as m:
             response = await self._generate(self.to_gemini_contents(messages), config)
