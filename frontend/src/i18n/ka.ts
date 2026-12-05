@@ -129,6 +129,7 @@ export const ka = {
     real: "რეალურად",
     stock: "მარაგი",
     delivery: "მიწოდება",
+    day: "დღე",
     days: "დღე",
     inStock: "აქვს",
     outOfStock: "არ აქვს",

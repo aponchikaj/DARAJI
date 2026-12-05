@@ -85,7 +85,8 @@ function Row({
           {item.delivery_days != null && (
             <span className="ml-2 inline-flex items-center gap-1">
               <Truck className="size-3" aria-hidden />
-              {item.delivery_days} <T>{t.compare.days}</T>
+              {item.delivery_days}{" "}
+              <T>{item.delivery_days === 1 ? t.compare.day : t.compare.days}</T>
             </span>
           )}
         </p>

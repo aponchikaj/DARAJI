@@ -108,7 +108,10 @@ export function ProductDetails({ item }: { item: CompareItem }) {
                     "-"
                   ) : (
                     <>
-                      {p.delivery_days} <T>{t.compare.days}</T>
+                      {p.delivery_days}{" "}
+                      <T>
+                        {p.delivery_days === 1 ? t.compare.day : t.compare.days}
+                      </T>
                     </>
                   )}
                 </Field>

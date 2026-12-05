@@ -309,7 +309,11 @@ export function ChatPanel() {
     health.data?.llm === "mock" ||
     (chat.error instanceof ApiError && chat.error.status === 503);
   // AI-68: after a reload with an empty local transcript, show the server's one (never a shorter one)
-  const history = useChatHistory(sessionId, !agentOff && turns.length === 0);
+  // wait for health: in mock mode the history route is 503, so never ask before we know the agent is on
+  const history = useChatHistory(
+    sessionId,
+    !!health.data && !agentOff && turns.length === 0,
+  );
   const reset = useChatReset();
   const cost = useChatCost(sessionId, !agentOff && turns.length > 0);
 

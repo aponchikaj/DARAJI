@@ -130,6 +130,7 @@ export const en: Dict = {
     real: "Real",
     stock: "Stock",
     delivery: "Delivery",
+    day: "day",
     days: "days",
     inStock: "In stock",
     outOfStock: "Out of stock",
