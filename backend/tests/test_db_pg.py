@@ -134,8 +134,9 @@ def test_invalid_state_rejected_by_database(db):
 
 def test_photos(db):
     mandate(db)
+    mandate(db, "MND-2")
     db.save_order(order("ORD-1", pay_id="p1"))
-    db.save_order(order("ORD-2", pay_id="p2"))
+    db.save_order(order("ORD-2", pay_id="p2", mandate_id="MND-2"))
     db.add_photo("ORD-1", "abc", "/p/1.jpg", NOW.isoformat())
     db.add_photo("ORD-2", "abc", "/p/2.jpg", NOW.isoformat())
     db.add_photo("ORD-2", "def", "/p/3.jpg", NOW.isoformat())

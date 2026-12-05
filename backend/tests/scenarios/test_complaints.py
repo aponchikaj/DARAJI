@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 
 from daraji_backend.contracts import OrderState as S
@@ -26,10 +27,15 @@ async def test_second_complaint_on_same_order_goes_to_human(h):
     order = await h.held()
     await h.service.demo_deliver(order.order_id)
     await upload(h, order.order_id, "blurry", b"1")
-    # state was put back to HELD from outside (manual DB edit or a future bug)
+    # state put back to HELD from outside: the database refuses it through the app (D05) ...
     o = h.service.db.get_order(order.order_id)
     o.state = S.HELD
+    with pytest.raises(psycopg.errors.CheckViolation, match="not an allowed transition"):
+        h.service.db.save_order(o)
+    # ... so simulate a superuser editing the table by hand with the guard switched off
+    h.service.db.conn.execute("ALTER TABLE orders DISABLE TRIGGER orders_transition")
     h.service.db.save_order(o)
+    h.service.db.conn.execute("ALTER TABLE orders ENABLE TRIGGER orders_transition")
     res = await upload(h, order.order_id, "broken", b"2")
     assert "repeat_complaint" in res["order"].fraud_signals
     assert res["order"].state == S.HUMAN_REVIEW

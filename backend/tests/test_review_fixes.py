@@ -500,8 +500,9 @@ async def test_A_retry_with_another_amount_after_unknown_refund_does_not_refund_
 async def _review_order(h):
     order = await h.held()
     o = h.service.db.get_order(order.order_id)
-    o.state = S.HUMAN_REVIEW
-    h.service.db.save_order(o)
+    for step in (S.INSPECTING, S.HUMAN_REVIEW):  # the legal path; the DB refuses HELD -> HUMAN_REVIEW (D05)
+        o.state = step
+        h.service.db.save_order(o)
     return o
 
 
