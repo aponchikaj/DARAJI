@@ -72,6 +72,15 @@ def critical_path() -> list[dict]:
     return [crit[i] for i in done]
 
 
+PLANS_DIR = HERE.parent.parent / "plans" / "ai" / "tasks"
+
+
+def plan_link(t: dict) -> str:
+    """Relative link to the per-task plan in docs/plans/ai/tasks/, if one exists."""
+    found = sorted(PLANS_DIR.glob(f"{t['id']}-*.md")) if PLANS_DIR.exists() else []
+    return f"[plan](../../plans/ai/tasks/{found[0].name})" if found else "-"
+
+
 def task_markdown(t: dict, *, for_clickup: bool = False) -> str:
     ep = epics()[t["epic"]]
     lines = []
@@ -79,6 +88,7 @@ def task_markdown(t: dict, *, for_clickup: bool = False) -> str:
         lines += [f"**{t['id']}** · {DATA['meta']['tiers'][t['tier']]}", ""]
     lines += [
         f"**Epic:** {ep['name']}  ",
+        f"**Status:** {t.get('status', 'todo')}{' (' + t['status_note'] + ')' if t.get('status_note') else ''} · "
         f"**Tier:** {t['tier']} · **Effort:** {t['effort']} · **Area:** {t['area']}  ",
         f"**Research ids:** {', '.join(t['src'])}  ",
         f"**Depends on:** {', '.join(t['depends']) or 'none'}",
@@ -143,11 +153,11 @@ def render() -> Path:
         "",
         "## All tasks",
         "",
-        "| ID | Tier | Epic | Title | Effort | Area | Depends |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| ID | Status | Tier | Epic | Title | Effort | Area | Depends | Plan |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         *[
-            f"| {t['id']} | {t['tier']} | {t['epic']} | {t['title']} | {t['effort']} | {t['area']} | "
-            f"{', '.join(t['depends']) or '-'} |"
+            f"| {t['id']} | {t.get('status', 'todo')} | {t['tier']} | {t['epic']} | {t['title']} | {t['effort']} | "
+            f"{t['area']} | {', '.join(t['depends']) or '-'} | {plan_link(t)} |"
             for t in ts
         ],
         "",

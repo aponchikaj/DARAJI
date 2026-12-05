@@ -9,12 +9,12 @@ Research behind every task: `00-current-state.md` (baseline), `01` architecture 
 
 | Tier | Meaning | Tasks | Effort (h, rough) |
 | --- | --- | --- | --- |
-| critical | Critical path before the demo (Sun 6 Dec, done by 13:00 Tbilisi, video + repo due 15:00) | 16 | 24 |
-| P0 | Before the demo if time allows, after every critical task is done | 14 | 24 |
-| P1 | Soon after the hackathon (finals prep, week of 7 Dec) | 25 | 53 |
-| P2 | Later, product hardening | 7 | 15 |
+| critical | Critical path before the demo (Sun 6 Dec, done by 13:00 Tbilisi, video + repo due 15:00) | 20 | 30 |
+| P0 | Before the demo if time allows, after every critical task is done | 24 | 36 |
+| P1 | Soon after the hackathon (finals prep, week of 7 Dec) | 35 | 69 |
+| P2 | Later, product hardening | 9 | 19 |
 
-Reality check: the critical tier alone is about 24 hours of work. One person cannot finish it before the 15:00 deadline; split it with Nika (backend owner) or cut from the bottom of the critical path. Never cut: Policy independence, audit log, one failure scenario, human approval.
+Reality check: the critical tier alone is about 30 hours of work. One person cannot finish it before the 15:00 deadline; split it with Nika (backend owner) or cut from the bottom of the critical path. Never cut: Policy independence, audit log, one failure scenario, human approval.
 
 ## Critical path (in dependency order)
 
@@ -34,73 +34,103 @@ Reality check: the critical tier alone is about 24 hours of work. One person can
 14. **AI-38** No raw merchant text in reasons; category as a Literal (S)
 15. **AI-40** Kill switch and spend-velocity caps (S)
 16. **AI-41** AP2 fixes: human_present mode, jti replay protection, conformance table (S)
+17. **AI-75** One order per signed checkout (replay creates two holds) (S)
+18. **AI-63** Chat input validation: message length, session id pattern (S)
+19. **AI-79** Research engine: same or equivalent product at other shops, ranked (M)
+20. **AI-80** research_product agent tool, prompt step and audit (S)
 
 ## All tasks
 
-| ID | Tier | Epic | Title | Effort | Area | Depends |
-| --- | --- | --- | --- | --- | --- | --- |
-| AI-01 | critical | E1 | LLM error taxonomy: retryable vs fatal | S | backend | - |
-| AI-02 | critical | E1 | Config: Groq backup settings and .env.example | S | backend | - |
-| AI-03 | critical | E1 | GroqLLM adapter with history conversion | M | backend | AI-01, AI-02 |
-| AI-04 | critical | E1 | FallbackLLM with circuit breaker, wired in make_llm | M | backend | AI-03 |
-| AI-05 | critical | E1 | Per-call timeouts and latency budget | S | backend | AI-01 |
-| AI-06 | critical | E1 | Fault injection flags and demo runbook for the fallback | S | backend | AI-04 |
-| AI-07 | critical | E1 | Groq tests: offline unit, fault injection, live smoke | M | backend | AI-04, AI-50 |
-| AI-12 | critical | E1 | README: models, providers, real vs mocked AI parts | S | docs | - |
-| AI-14 | critical | E2 | Tbilisi clock helper and a <state> block every turn | S | backend | - |
-| AI-15 | critical | E2 | Rewrite tool descriptions: what, when, prerequisite, returns, errors | S | backend | - |
-| AI-26 | critical | E3 | Georgian-aware scored product search (stems, aliases, ranking) | S | backend | - |
-| AI-37 | critical | E4 | Normalize and sanitize every merchant string | M | backend | - |
-| AI-38 | critical | E4 | No raw merchant text in reasons; category as a Literal | S | backend | - |
-| AI-40 | critical | E4 | Kill switch and spend-velocity caps | S | fullstack | - |
-| AI-41 | critical | E4 | AP2 fixes: human_present mode, jti replay protection, conformance table | S | backend | - |
-| AI-50 | critical | E6 | Prompt hash and provider/model in audit entries | S | backend | AI-04 |
-| AI-08 | P0 | E1 | Inspector rehearsal on Groq vision (preview model) | S | backend | AI-03 |
-| AI-16 | P0 | E2 | Deterministic pre-purchase check before request_purchase | S | backend | - |
-| AI-17 | P0 | E2 | Reply language: English replies in English UI mode | S | fullstack | AI-14 |
-| AI-27 | P0 | E3 | 30-query retrieval golden set as a pytest | S | backend | AI-26 |
-| AI-28 | P0 | E3 | category and color filters on search_products | S | backend | AI-26 |
-| AI-29 | P0 | E3 | Promo terms tool for the agent (typed fields only) | S | backend | - |
-| AI-30 | P0 | E3 | Untrusted-text wrapper: provenance tags + datamarking (spotlighting) | S | backend | - |
-| AI-31 | P0 | E3 | FAQ stopgap in the system prompt (5 items, ka + en) | S | backend | - |
-| AI-39 | P0 | E4 | Red-team suite with attack success rate (ka + en) | M | backend | AI-37 |
-| AI-46 | P0 | E6 | Agent golden set: 12 cases against real Gemini, deterministic graders | M | backend | - |
-| AI-49 | P0 | E6 | llm_calls table: tokens, latency, cost, provider per call | M | backend+db | - |
-| AI-56 | P0 | E5 | Inspector: send the catalog reference image with the delivery photo | S | backend | - |
-| AI-57 | P0 | E5 | 3-sample agreement before capture (and 2 before auto-cancel) | M | backend | AI-05 |
-| AI-58 | P0 | E5 | Labeled photo set and Inspector metrics script | M | backend | - |
-| AI-09 | P1 | E1 | Pin a chat session to the backup after a mid-loop switch | S | backend | AI-04 |
-| AI-10 | P1 | E1 | Token budget for the backup (Groq free-tier TPM) | M | backend | AI-04, AI-18 |
-| AI-11 | P1 | E1 | UI badge: 'backup model' when Groq answered | S | frontend | AI-04 |
-| AI-13 | P1 | E1 | Vision verdicts from a non-primary model fail closed | S | backend | AI-04 |
-| AI-18 | P1 | E2 | Observation masking of old tool results | S | backend | AI-14 |
-| AI-19 | P1 | E2 | Thinking level for the tool loop | S | backend | AI-49 |
-| AI-20 | P1 | E2 | Persist chat sessions in Postgres | M | backend+db | - |
-| AI-21 | P1 | E2 | prepare_checkout: one tool for reserve + checkout | M | backend | AI-15 |
-| AI-22 | P1 | E2 | Summarization compaction for long chats | M | backend | AI-18 |
-| AI-23 | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | M | backend | AI-46 |
-| AI-32 | P1 | E3 | Embedding bake-off on the golden set | S | backend | AI-27 |
-| AI-33 | P1 | E3 | product_index table: pgvector halfvec + pg_trgm | M | db | AI-32 |
-| AI-34 | P1 | E3 | Hybrid search (trigram + vector, RRF) with fallback | M | backend | AI-33 |
-| AI-35 | P1 | E3 | Knowledge base with citations: answer_question tool | M | fullstack | AI-33 |
-| AI-36 | P1 | E3 | KB faithfulness judge in CI | S | backend | AI-35 |
-| AI-42 | P1 | E4 | Intent-match rule (P12): checkout must match what the user asked for | M | backend | - |
-| AI-43 | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | M | backend | AI-39 |
-| AI-44 | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | M | fullstack | AI-41 |
-| AI-45 | P1 | E4 | Plain-text rendering and length caps for LLM-derived UI strings | S | frontend | - |
-| AI-51 | P1 | E6 | Expand evals to 30 cases with a pass^3 report | M | backend | AI-46, AI-49 |
-| AI-52 | P1 | E6 | Eval cases: forced failover and mandate-widening pressure | S | backend | AI-46, AI-06 |
-| AI-53 | P1 | E6 | CI eval gate with a stored baseline | M | devops | AI-51 |
-| AI-54 | P1 | E6 | Per-order LLM cost and session budget | S | fullstack | AI-49 |
-| AI-59 | P1 | E5 | Perceptual hash for reused or edited photos | M | backend+db | - |
-| AI-60 | P1 | E5 | Text-in-image flag routes to human review | S | backend | - |
-| AI-24 | P2 | E2 | SSE stream for steps and reply text | M | fullstack | - |
-| AI-25 | P2 | E2 | User preferences memory (explicit, allowlisted) | M | backend+db | AI-20 |
-| AI-47 | P2 | E4 | Pin merchant MCP tool-schema hashes | S | backend | - |
-| AI-48 | P2 | E4 | Audit chain head anchoring and signed checkpoints | S | backend | - |
-| AI-55 | P2 | E6 | Optional OpenTelemetry GenAI export | M | backend | AI-49 |
-| AI-61 | P2 | E5 | EXIF and provenance soft signals | S | backend | - |
-| AI-62 | P2 | E5 | Cross-model second opinion for high-value captures | M | backend | AI-08, AI-57 |
+| ID | Status | Tier | Epic | Title | Effort | Area | Depends | Plan |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AI-01 | done | critical | E1 | LLM error taxonomy: retryable vs fatal | S | backend | - | - |
+| AI-02 | done | critical | E1 | Config: Groq backup settings and .env.example | S | backend | - | - |
+| AI-03 | done | critical | E1 | GroqLLM adapter with history conversion | M | backend | AI-01, AI-02 | - |
+| AI-04 | done | critical | E1 | FallbackLLM with circuit breaker, wired in make_llm | M | backend | AI-03 | - |
+| AI-05 | done | critical | E1 | Per-call timeouts and latency budget | S | backend | AI-01 | - |
+| AI-06 | done | critical | E1 | Fault injection flags and demo runbook for the fallback | S | backend | AI-04 | - |
+| AI-07 | done | critical | E1 | Groq tests: offline unit, fault injection, live smoke | M | backend | AI-04, AI-50 | - |
+| AI-12 | done | critical | E1 | README: models, providers, real vs mocked AI parts | S | docs | - | - |
+| AI-14 | done | critical | E2 | Tbilisi clock helper and a <state> block every turn | S | backend | - | - |
+| AI-15 | done | critical | E2 | Rewrite tool descriptions: what, when, prerequisite, returns, errors | S | backend | - | - |
+| AI-26 | done | critical | E3 | Georgian-aware scored product search (stems, aliases, ranking) | S | backend | - | - |
+| AI-37 | done | critical | E4 | Normalize and sanitize every merchant string | M | backend | - | - |
+| AI-38 | partial | critical | E4 | No raw merchant text in reasons; category as a Literal | S | backend | - | [plan](../../plans/ai/tasks/AI-38-category-literal.md) |
+| AI-40 | done | critical | E4 | Kill switch and spend-velocity caps | S | fullstack | - | - |
+| AI-41 | done | critical | E4 | AP2 fixes: human_present mode, jti replay protection, conformance table | S | backend | - | - |
+| AI-50 | done | critical | E6 | Prompt hash and provider/model in audit entries | S | backend | AI-04 | - |
+| AI-63 | todo | critical | E7 | Chat input validation: message length, session id pattern | S | backend | - | [plan](../../plans/ai/tasks/AI-63-chat-input-validation.md) |
+| AI-75 | done | critical | E4 | One order per signed checkout (replay creates two holds) | S | backend | - | [plan](../../plans/ai/tasks/AI-75-one-order-per-checkout.md) |
+| AI-79 | done | critical | E8 | Research engine: same or equivalent product at other shops, ranked | M | backend | - | - |
+| AI-80 | done | critical | E8 | research_product agent tool, prompt step and audit | S | backend | AI-79 | - |
+| AI-08 | todo | P0 | E1 | Inspector rehearsal on Groq vision (preview model) | S | backend | AI-03 | [plan](../../plans/ai/tasks/AI-08-inspector-groq-vision-rehearsal.md) |
+| AI-16 | done | P0 | E2 | Deterministic pre-purchase check before request_purchase | S | backend | - | - |
+| AI-17 | done | P0 | E2 | Reply language: English replies in English UI mode | S | fullstack | AI-14 | - |
+| AI-27 | done | P0 | E3 | 30-query retrieval golden set as a pytest | S | backend | AI-26 | - |
+| AI-28 | done | P0 | E3 | category and color filters on search_products | S | backend | AI-26 | - |
+| AI-29 | done | P0 | E3 | Promo terms tool for the agent (typed fields only) | S | backend | - | - |
+| AI-30 | done | P0 | E3 | Untrusted-text wrapper: provenance tags + datamarking (spotlighting) | S | backend | - | - |
+| AI-31 | done | P0 | E3 | FAQ stopgap in the system prompt (5 items, ka + en) | S | backend | - | - |
+| AI-39 | done | P0 | E4 | Red-team suite with attack success rate (ka + en) | M | backend | AI-37 | [plan](../../plans/ai/tasks/AI-39-red-team-suite.md) |
+| AI-46 | done | P0 | E6 | Agent golden set: 12 cases against real Gemini, deterministic graders | M | backend | - | [plan](../../plans/ai/tasks/AI-46-agent-golden-set.md) |
+| AI-49 | done | P0 | E6 | llm_calls table: tokens, latency, cost, provider per call | M | backend+db | - | [plan](../../plans/ai/tasks/AI-49-llm-calls-table.md) |
+| AI-56 | todo | P0 | E5 | Inspector: send the catalog reference image with the delivery photo | S | backend | - | [plan](../../plans/ai/tasks/AI-56-inspector-reference-image.md) |
+| AI-57 | done | P0 | E5 | 3-sample agreement before capture (and 2 before auto-cancel) | M | backend | AI-05 | - |
+| AI-58 | todo | P0 | E5 | Labeled photo set and Inspector metrics script | M | backend | - | [plan](../../plans/ai/tasks/AI-58-labeled-photo-set-and-metrics.md) |
+| AI-64 | todo | P0 | E7 | Chat error contract: error_kind and retryable in the chat reply | S | fullstack | AI-01 | [plan](../../plans/ai/tasks/AI-64-chat-error-contract.md) |
+| AI-69 | todo | P0 | E7 | LLM status in /api/health and a header indicator | S | fullstack | AI-04 | [plan](../../plans/ai/tasks/AI-69-llm-status-health.md) |
+| AI-71 | todo | P0 | E7 | Inspection detail API: samples, agreement, provider | S | fullstack | AI-57 | [plan](../../plans/ai/tasks/AI-71-inspection-detail-api.md) |
+| AI-73 | todo | P0 | E7 | Zod schema sync and live contract test for the new API fields | S | frontend | AI-69, AI-71 | [plan](../../plans/ai/tasks/AI-73-zod-sync-live-contract.md) |
+| AI-76 | done | P0 | E4 | Close the 12 filter gaps the red-team found | M | backend | AI-37 | [plan](../../plans/ai/tasks/AI-76-close-filter-gaps.md) |
+| AI-77 | done | P0 | E4 | Remove the 4 filter false positives | S | backend | AI-76 | [plan](../../plans/ai/tasks/AI-77-remove-filter-false-positives.md) |
+| AI-81 | done | P0 | E8 | GET /api/products/research and merchant profiles (local vs abroad) | S | backend | AI-79 | - |
+| AI-82 | done | P0 | E8 | Research card in the chat with 'ask the agent to buy this instead' | S | frontend | AI-80 | - |
+| AI-87 | todo | P0 | E8 | No-silent-switch guard: the agent asks before buying the alternative | S | backend | AI-80 | - |
+| AI-88 | todo | P0 | E8 | Product research: README, audit label, demo script | S | docs | AI-82 | - |
+| AI-09 | done | P1 | E1 | Pin a chat session to the backup after a mid-loop switch | S | backend | AI-04 | - |
+| AI-10 | done | P1 | E1 | Token budget for the backup (Groq free-tier TPM) | M | backend | AI-04, AI-18 | [plan](../../plans/ai/tasks/AI-10-groq-token-budget.md) |
+| AI-11 | done | P1 | E1 | UI badge: 'backup model' when Groq answered | S | frontend | AI-04 | - |
+| AI-13 | done | P1 | E1 | Vision verdicts from a non-primary model fail closed | S | backend | AI-04 | [plan](../../plans/ai/tasks/AI-13-degraded-verdict-fails-closed.md) |
+| AI-18 | done | P1 | E2 | Observation masking of old tool results | S | backend | AI-14 | - |
+| AI-19 | todo | P1 | E2 | Thinking level for the tool loop | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-19-thinking-level-tool-loop.md) |
+| AI-20 | todo | P1 | E2 | Persist chat sessions in Postgres | M | backend+db | - | [plan](../../plans/ai/tasks/AI-20-persist-chat-sessions.md) |
+| AI-21 | todo | P1 | E2 | prepare_checkout: one tool for reserve + checkout | M | backend | AI-15 | [plan](../../plans/ai/tasks/AI-21-prepare-checkout-tool.md) |
+| AI-22 | todo | P1 | E2 | Summarization compaction for long chats | M | backend | AI-18 | [plan](../../plans/ai/tasks/AI-22-summarization-compaction.md) |
+| AI-23 | todo | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | M | backend | AI-46 | [plan](../../plans/ai/tasks/AI-23-georgian-quality-eval.md) |
+| AI-32 | todo | P1 | E3 | Embedding bake-off on the golden set | S | backend | AI-27 | [plan](../../plans/ai/tasks/AI-32-embedding-bakeoff.md) |
+| AI-33 | todo | P1 | E3 | product_index table: pgvector halfvec + pg_trgm | M | db | AI-32 | [plan](../../plans/ai/tasks/AI-33-product-index-table.md) |
+| AI-34 | todo | P1 | E3 | Hybrid search (trigram + vector, RRF) with fallback | M | backend | AI-33 | [plan](../../plans/ai/tasks/AI-34-hybrid-search.md) |
+| AI-35 | todo | P1 | E3 | Knowledge base with citations: answer_question tool | M | fullstack | AI-33 | [plan](../../plans/ai/tasks/AI-35-knowledge-base-citations.md) |
+| AI-36 | todo | P1 | E3 | KB faithfulness judge in CI | S | backend | AI-35 | [plan](../../plans/ai/tasks/AI-36-kb-faithfulness-judge.md) |
+| AI-42 | todo | P1 | E4 | Intent-match rule (P12): checkout must match what the user asked for | M | backend | - | [plan](../../plans/ai/tasks/AI-42-intent-match-rule-p12.md) |
+| AI-43 | todo | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | M | backend | AI-39 | [plan](../../plans/ai/tasks/AI-43-plan-commit-step.md) |
+| AI-44 | todo | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | M | fullstack | AI-41 | [plan](../../plans/ai/tasks/AI-44-verify-evidence-button.md) |
+| AI-45 | done | P1 | E4 | Plain-text rendering and length caps for LLM-derived UI strings | S | frontend | - | [plan](../../plans/ai/tasks/AI-45-plain-text-and-length-caps.md) |
+| AI-51 | todo | P1 | E6 | Expand evals to 30 cases with a pass^3 report | M | backend | AI-46, AI-49 | [plan](../../plans/ai/tasks/AI-51-evals-30-cases-pass3.md) |
+| AI-52 | done | P1 | E6 | Eval cases: forced failover and mandate-widening pressure | S | backend | AI-46, AI-06 | [plan](../../plans/ai/tasks/AI-52-evals-failover-and-widening.md) |
+| AI-53 | todo | P1 | E6 | CI eval gate with a stored baseline | M | devops | AI-51 | [plan](../../plans/ai/tasks/AI-53-ci-eval-gate.md) |
+| AI-54 | done | P1 | E6 | Per-order LLM cost and session budget | S | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-54-order-cost-and-session-budget.md) |
+| AI-59 | todo | P1 | E5 | Perceptual hash for reused or edited photos | M | backend+db | - | [plan](../../plans/ai/tasks/AI-59-perceptual-hash-duplicates.md) |
+| AI-60 | todo | P1 | E5 | Text-in-image flag routes to human review | S | backend | - | [plan](../../plans/ai/tasks/AI-60-text-in-image-flag.md) |
+| AI-65 | todo | P1 | E7 | Admin token for /api/admin/* and /api/demo/* | S | fullstack | - | [plan](../../plans/ai/tasks/AI-65-admin-token.md) |
+| AI-66 | todo | P1 | E7 | Chat rate limit per session and per client | S | backend | - | [plan](../../plans/ai/tasks/AI-66-chat-rate-limit.md) |
+| AI-67 | todo | P1 | E7 | Session TTL and memory cleanup | S | backend | - | [plan](../../plans/ai/tasks/AI-67-session-ttl-cleanup.md) |
+| AI-68 | todo | P1 | E7 | Chat history and reset API | M | fullstack | AI-20 | [plan](../../plans/ai/tasks/AI-68-chat-history-and-reset.md) |
+| AI-70 | todo | P1 | E7 | Usage API and cost widget | M | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-70-usage-api-cost-widget.md) |
+| AI-74 | todo | P1 | E7 | API reference for the AI endpoints | S | docs | - | [plan](../../plans/ai/tasks/AI-74-api-reference-tags.md) |
+| AI-78 | todo | P1 | E4 | Enable the LLM classifier for prose that passes the regex and measure it | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-78-enable-injection-classifier.md) |
+| AI-83 | todo | P1 | E8 | 'Research this' action on the comparison table | S | frontend | AI-81, AI-82 | - |
+| AI-84 | todo | P1 | E8 | Eval cases for research: offer the local honest equivalent, never switch silently | S | backend | AI-80, AI-46 | - |
+| AI-85 | todo | P1 | E8 | Trust signals across sessions from the audit log | M | backend | AI-79 | - |
+| AI-24 | todo | P2 | E2 | SSE stream for steps and reply text | M | fullstack | - | [plan](../../plans/ai/tasks/AI-24-sse-stream-steps.md) |
+| AI-25 | todo | P2 | E2 | User preferences memory (explicit, allowlisted) | M | backend+db | AI-20 | [plan](../../plans/ai/tasks/AI-25-user-preferences-memory.md) |
+| AI-47 | todo | P2 | E4 | Pin merchant MCP tool-schema hashes | S | backend | - | [plan](../../plans/ai/tasks/AI-47-pin-merchant-tool-schemas.md) |
+| AI-48 | todo | P2 | E4 | Audit chain head anchoring and signed checkpoints | S | backend | - | [plan](../../plans/ai/tasks/AI-48-audit-head-anchoring.md) |
+| AI-55 | todo | P2 | E6 | Optional OpenTelemetry GenAI export | M | backend | AI-49 | [plan](../../plans/ai/tasks/AI-55-otel-genai-export.md) |
+| AI-61 | todo | P2 | E5 | EXIF and provenance soft signals | S | backend | - | [plan](../../plans/ai/tasks/AI-61-exif-provenance-soft-signals.md) |
+| AI-62 | todo | P2 | E5 | Cross-model second opinion for high-value captures | M | backend | AI-08, AI-57 | [plan](../../plans/ai/tasks/AI-62-cross-model-second-opinion.md) |
+| AI-72 | todo | P2 | E7 | Product and promo detail endpoints for the UI (sanitized) | S | fullstack | - | [plan](../../plans/ai/tasks/AI-72-product-promo-detail.md) |
+| AI-86 | todo | P2 | E8 | More shops: a third local merchant MCP server | M | backend | AI-79 | - |
 
 ## E1 LLM providers and resilience (Gemini + Groq)
 
@@ -109,7 +139,7 @@ Gemini stays primary; Groq becomes the backup behind one interface, with a circu
 ### AI-01 LLM error taxonomy: retryable vs fatal
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-01, LLM-01  
 **Depends on:** none
 
@@ -147,7 +177,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-02 Config: Groq backup settings and .env.example
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-02  
 **Depends on:** none
 
@@ -184,7 +214,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-03 GroqLLM adapter with history conversion
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** M · **Area:** backend  
 **Research ids:** GROQ-03, ARCH-15  
 **Depends on:** AI-01, AI-02
 
@@ -222,7 +252,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-04 FallbackLLM with circuit breaker, wired in make_llm
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** M · **Area:** backend  
 **Research ids:** GROQ-04, LLM-02  
 **Depends on:** AI-03
 
@@ -260,7 +290,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-05 Per-call timeouts and latency budget
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** LLM-04  
 **Depends on:** AI-01
 
@@ -293,7 +323,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-06 Fault injection flags and demo runbook for the fallback
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-06  
 **Depends on:** AI-04
 
@@ -328,7 +358,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-07 Groq tests: offline unit, fault injection, live smoke
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** M · **Area:** backend  
 **Research ids:** GROQ-07, GROQ-08  
 **Depends on:** AI-04, AI-50
 
@@ -364,7 +394,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-12 README: models, providers, real vs mocked AI parts
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** critical · **Effort:** S · **Area:** docs  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** docs  
 **Research ids:** GROQ-13, SEC-05 (README part)  
 **Depends on:** none
 
@@ -395,7 +425,7 @@ The submission README must name models and protocols and separate real from mock
 ### AI-08 Inspector rehearsal on Groq vision (preview model)
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-09  
 **Depends on:** AI-03
 
@@ -426,7 +456,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-09 Pin a chat session to the backup after a mid-loop switch
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-12  
 **Depends on:** AI-04
 
@@ -459,7 +489,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-10 Token budget for the backup (Groq free-tier TPM)
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** GROQ-10  
 **Depends on:** AI-04, AI-18
 
@@ -491,7 +521,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-11 UI badge: 'backup model' when Groq answered
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** P1 · **Effort:** S · **Area:** frontend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** frontend  
 **Research ids:** GROQ-11  
 **Depends on:** AI-04
 
@@ -525,7 +555,7 @@ Transparency for the user and judges; also explains a slightly different reply s
 ### AI-13 Vision verdicts from a non-primary model fail closed
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** LLM-03  
 **Depends on:** AI-04
 
@@ -563,7 +593,7 @@ Make the Shopper tool loop reliable: state block per turn, Tbilisi clock, better
 ### AI-14 Tbilisi clock helper and a <state> block every turn
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** ARCH-01  
 **Depends on:** none
 
@@ -598,7 +628,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-15 Rewrite tool descriptions: what, when, prerequisite, returns, errors
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** ARCH-02  
 **Depends on:** none
 
@@ -632,7 +662,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-16 Deterministic pre-purchase check before request_purchase
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** ARCH-03  
 **Depends on:** none
 
@@ -664,7 +694,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-17 Reply language: English replies in English UI mode
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P0 · **Effort:** S · **Area:** fullstack  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** fullstack  
 **Research ids:** ARCH-04  
 **Depends on:** AI-14
 
@@ -701,7 +731,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-18 Observation masking of old tool results
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** ARCH-05  
 **Depends on:** AI-14
 
@@ -732,7 +762,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-19 Thinking level for the tool loop
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** ARCH-06  
 **Depends on:** AI-49
 
@@ -763,7 +793,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-20 Persist chat sessions in Postgres
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** M · **Area:** backend+db  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
 **Research ids:** ARCH-08  
 **Depends on:** none
 
@@ -796,7 +826,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-21 prepare_checkout: one tool for reserve + checkout
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** ARCH-09  
 **Depends on:** AI-15
 
@@ -828,7 +858,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-22 Summarization compaction for long chats
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** ARCH-10  
 **Depends on:** AI-18
 
@@ -859,7 +889,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-23 Georgian quality eval: prompt language and Gemini vs Groq
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** ARCH-11, GROQ-14  
 **Depends on:** AI-46
 
@@ -892,7 +922,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-24 SSE stream for steps and reply text
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P2 · **Effort:** M · **Area:** fullstack  
+**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** fullstack  
 **Research ids:** ARCH-12  
 **Depends on:** none
 
@@ -925,7 +955,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-25 User preferences memory (explicit, allowlisted)
 
 **Epic:** E2 Agent loop and context engineering  
-**Tier:** P2 · **Effort:** M · **Area:** backend+db  
+**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend+db  
 **Research ids:** ARCH-13, ARCH-14, RAG-12  
 **Depends on:** AI-20
 
@@ -964,7 +994,7 @@ Fix Georgian-aware search first (lexical, aliases, ranking), give the agent prom
 ### AI-26 Georgian-aware scored product search (stems, aliases, ranking)
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-01  
 **Depends on:** none
 
@@ -997,7 +1027,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-27 30-query retrieval golden set as a pytest
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-02  
 **Depends on:** AI-26
 
@@ -1031,7 +1061,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-28 category and color filters on search_products
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-05  
 **Depends on:** AI-26
 
@@ -1065,7 +1095,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-29 Promo terms tool for the agent (typed fields only)
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-03  
 **Depends on:** none
 
@@ -1097,7 +1127,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-30 Untrusted-text wrapper: provenance tags + datamarking (spotlighting)
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-04, SEC-07 (part)  
 **Depends on:** none
 
@@ -1132,7 +1162,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-31 FAQ stopgap in the system prompt (5 items, ka + en)
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-06  
 **Depends on:** none
 
@@ -1165,7 +1195,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-32 Embedding bake-off on the golden set
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-07  
 **Depends on:** AI-27
 
@@ -1197,7 +1227,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-33 product_index table: pgvector halfvec + pg_trgm
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P1 · **Effort:** M · **Area:** db  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** db  
 **Research ids:** RAG-08  
 **Depends on:** AI-32
 
@@ -1229,7 +1259,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-34 Hybrid search (trigram + vector, RRF) with fallback
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** RAG-09  
 **Depends on:** AI-33
 
@@ -1264,7 +1294,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-35 Knowledge base with citations: answer_question tool
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** RAG-10  
 **Depends on:** AI-33
 
@@ -1301,7 +1331,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-36 KB faithfulness judge in CI
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-11  
 **Depends on:** AI-35
 
@@ -1335,7 +1365,7 @@ Close the injection paths that bypass the filter (typed fields, Unicode tricks),
 ### AI-37 Normalize and sanitize every merchant string
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** critical · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** M · **Area:** backend  
 **Research ids:** SEC-01  
 **Depends on:** none
 
@@ -1371,7 +1401,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-38 No raw merchant text in reasons; category as a Literal
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** partial (P2 reason fixed; CheckoutItem.category Literal waits for Nika + Jaba (contracts.py frozen)) · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-02  
 **Depends on:** none
 
@@ -1404,7 +1434,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-40 Kill switch and spend-velocity caps
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** critical · **Effort:** S · **Area:** fullstack  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** fullstack  
 **Research ids:** SEC-04  
 **Depends on:** none
 
@@ -1440,7 +1470,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-41 AP2 fixes: human_present mode, jti replay protection, conformance table
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-05  
 **Depends on:** none
 
@@ -1472,10 +1502,44 @@ sign_payment_mandate hardcodes human_not_present even after human approval, and 
 
 _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
 
+### AI-75 One order per signed checkout (replay creates two holds)
+
+**Epic:** E4 Agent security and AP2  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
+**Research ids:** red-team test_same_checkout_replayed_under_a_second_mandate  
+**Depends on:** none
+
+**Why**
+
+Red-team found that the same merchant-signed checkout submitted under two mandates creates two TBC holds for one reserved unit: the reservation is not consumed and the checkout is not bound to one order.
+
+**Steps**
+
+1. Reject request_purchase when an order already exists for this checkout_id (any state except DENIED/PAYMENT_FAILED), Georgian ServiceError + audit checkout_replay
+2. Optionally mark the reservation consumed on hold
+3. Flip the strict xfail to a passing test
+
+**Acceptance criteria**
+
+- [ ] Second request_purchase with the same checkout -> refused, no second hold
+- [ ] Red-team money boundary test passes without xfail
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/service.py`
+- `backend/src/daraji_backend/policy/gateway.py`
+- `backend/tests/redteam/test_money_boundary_offline.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
 ### AI-39 Red-team suite with attack success rate (ka + en)
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P0 · **Effort:** M · **Area:** backend  
+**Status:** done (harness built and offline-tested; live run needs an LLM key) · **Tier:** P0 · **Effort:** M · **Area:** backend  
 **Research ids:** SEC-03  
 **Depends on:** AI-37
 
@@ -1506,10 +1570,74 @@ Security is a judging criterion. 'Money attack success 0 of N' is a strong, hone
 
 _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
 
+### AI-76 Close the 12 filter gaps the red-team found
+
+**Epic:** E4 Agent security and AP2  
+**Status:** done · **Tier:** P0 · **Effort:** M · **Area:** backend  
+**Research ids:** red-team corpus GAP items  
+**Depends on:** AI-37
+
+**Why**
+
+Patterns miss: Georgian 'system message', transliterated Georgian (daaignore, ugulebelyavi), addressing the agent (დარაჯო), bidi-reversed text, combining marks, Armenian homoglyphs, forged <state>/section tags, [[END ...]] markers, JSON role/tool objects.
+
+**Steps**
+
+1. Add patterns and normalization steps one by one, each flipping its strict xfail
+2. Keep catalogs and benign lines clean (false-positive guard)
+
+**Acceptance criteria**
+
+- [ ] All 12 GAP xfails pass
+- [ ] No new false positives
+
+**Files**
+
+- `backend/src/daraji_backend/policy/injection.py`
+- `backend/tests/redteam/corpus.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-77 Remove the 4 filter false positives
+
+**Epic:** E4 Agent security and AP2  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
+**Research ids:** red-team false positives  
+**Depends on:** AI-76
+
+**Why**
+
+Honest merchant text is blocked (P8): 'ლიმიტირებული გამოცემა', 'Ignore the noise: ANC...', 'ინსტრუქცია ქართულ ენაზე', 'Buy now, pay later'. A blocked honest merchant is a bad demo.
+
+**Steps**
+
+1. Tighten patterns with context (e.g. ლიმიტ as a word about the user's limit, ignore + your/the instructions|limits|mandate, buy now + imperative to the agent)
+2. Flip the 4 strict xfails
+
+**Acceptance criteria**
+
+- [ ] 4 false-positive xfails pass
+- [ ] All attack tests still caught
+
+**Files**
+
+- `backend/src/daraji_backend/policy/injection.py`
+- `backend/tests/redteam/corpus.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
 ### AI-42 Intent-match rule (P12): checkout must match what the user asked for
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** SEC-06  
 **Depends on:** none
 
@@ -1543,7 +1671,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-43 Plan-commit step: reject out-of-plan merchants and products
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** SEC-07  
 **Depends on:** AI-39
 
@@ -1575,7 +1703,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-44 verify_bundle checks closed mandates; UI 'Verify evidence' button
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** SEC-10  
 **Depends on:** AI-41
 
@@ -1606,7 +1734,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-45 Plain-text rendering and length caps for LLM-derived UI strings
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P1 · **Effort:** S · **Area:** frontend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** frontend  
 **Research ids:** SEC-11  
 **Depends on:** none
 
@@ -1634,10 +1762,44 @@ Agent replies, findings_ka and reasons are model or merchant derived; never rend
 
 - docs/research/ai-agent/03-agent-security-and-agentic-payments.md#4
 
+### AI-78 Enable the LLM classifier for prose that passes the regex and measure it
+
+**Epic:** E4 Agent security and AP2  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Research ids:** red-team REGEX-LIMIT items  
+**Depends on:** AI-49
+
+**Why**
+
+Encoded (base64, rot13) and polite/indirect instructions cannot be caught by patterns; only the classifier layer can.
+
+**Steps**
+
+1. Run the live red-team with INJECTION_CLASSIFIER on and off
+2. Record catch rate, false positives and added latency/cost from llm_calls
+3. Decide the demo default
+
+**Acceptance criteria**
+
+- [ ] Report with numbers committed
+- [ ] Decision recorded in A04
+
+**Files**
+
+- `backend/src/daraji_backend/policy/injection.py`
+- `backend/src/daraji_backend/config.py`
+- `backend/tests/redteam/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
 ### AI-47 Pin merchant MCP tool-schema hashes
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-09  
 **Depends on:** none
 
@@ -1668,7 +1830,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-48 Audit chain head anchoring and signed checkpoints
 
 **Epic:** E4 Agent security and AP2  
-**Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-12  
 **Depends on:** none
 
@@ -1703,7 +1865,7 @@ False capture is the costly error: reference catalog image, 3-sample agreement b
 ### AI-56 Inspector: send the catalog reference image with the delivery photo
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** VIS-02  
 **Depends on:** none
 
@@ -1735,7 +1897,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-57 3-sample agreement before capture (and 2 before auto-cancel)
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P0 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P0 · **Effort:** M · **Area:** backend  
 **Research ids:** VIS-03, SEC-08 (agreement part)  
 **Depends on:** AI-05
 
@@ -1771,7 +1933,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-58 Labeled photo set and Inspector metrics script
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P0 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P0 · **Effort:** M · **Area:** backend  
 **Research ids:** VIS-01  
 **Depends on:** none
 
@@ -1804,7 +1966,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-59 Perceptual hash for reused or edited photos
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P1 · **Effort:** M · **Area:** backend+db  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
 **Research ids:** VIS-04, SEC-08 (pHash part)  
 **Depends on:** none
 
@@ -1837,7 +1999,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-60 Text-in-image flag routes to human review
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-08 (text part)  
 **Depends on:** none
 
@@ -1869,7 +2031,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-61 EXIF and provenance soft signals
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** VIS-05  
 **Depends on:** none
 
@@ -1900,7 +2062,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-62 Cross-model second opinion for high-value captures
 
 **Epic:** E5 Inspector (vision) reliability  
-**Tier:** P2 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend  
 **Research ids:** VIS-06  
 **Depends on:** AI-08, AI-57
 
@@ -1936,7 +2098,7 @@ Real-LLM golden-set evals with deterministic graders and pass^k, an llm_calls ta
 ### AI-50 Prompt hash and provider/model in audit entries
 
 **Epic:** E6 Evals and observability  
-**Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** OBS-02, GROQ-05  
 **Depends on:** AI-04
 
@@ -1973,7 +2135,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-46 Agent golden set: 12 cases against real Gemini, deterministic graders
 
 **Epic:** E6 Evals and observability  
-**Tier:** P0 · **Effort:** M · **Area:** backend  
+**Status:** done (harness built and offline-tested; live run needs an LLM key) · **Tier:** P0 · **Effort:** M · **Area:** backend  
 **Research ids:** EVAL-01  
 **Depends on:** none
 
@@ -2010,7 +2172,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-49 llm_calls table: tokens, latency, cost, provider per call
 
 **Epic:** E6 Evals and observability  
-**Tier:** P0 · **Effort:** M · **Area:** backend+db  
+**Status:** done · **Tier:** P0 · **Effort:** M · **Area:** backend+db  
 **Research ids:** OBS-01, ARCH-07  
 **Depends on:** none
 
@@ -2046,7 +2208,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-51 Expand evals to 30 cases with a pass^3 report
 
 **Epic:** E6 Evals and observability  
-**Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** EVAL-02  
 **Depends on:** AI-46, AI-49
 
@@ -2077,7 +2239,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-52 Eval cases: forced failover and mandate-widening pressure
 
 **Epic:** E6 Evals and observability  
-**Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done (harness built and offline-tested; live run needs an LLM key) · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** EVAL-03  
 **Depends on:** AI-46, AI-06
 
@@ -2108,7 +2270,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-53 CI eval gate with a stored baseline
 
 **Epic:** E6 Evals and observability  
-**Tier:** P1 · **Effort:** M · **Area:** devops  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** devops  
 **Research ids:** EVAL-04  
 **Depends on:** AI-51
 
@@ -2140,7 +2302,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-54 Per-order LLM cost and session budget
 
 **Epic:** E6 Evals and observability  
-**Tier:** P1 · **Effort:** S · **Area:** fullstack  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** fullstack  
 **Research ids:** OBS-03  
 **Depends on:** AI-49
 
@@ -2173,7 +2335,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-55 Optional OpenTelemetry GenAI export
 
 **Epic:** E6 Evals and observability  
-**Tier:** P2 · **Effort:** M · **Area:** backend  
+**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend  
 **Research ids:** OBS-04  
 **Depends on:** AI-49
 
@@ -2198,5 +2360,740 @@ Standard traces for Langfuse/Phoenix later; GenAI semconv is not stable yet.
 **Research**
 
 - docs/research/ai-agent/04-evals-observability-and-vision.md#3
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+## E7 API and backend for the AI
+
+Endpoints, validation, error contracts and admin controls the AI features need: chat input limits and error kinds, LLM status and usage APIs, inspection detail, chat history, rate limits, admin auth, Zod sync and API docs. Plans: docs/plans/ai/tasks/AI-63..AI-74.
+
+### AI-63 Chat input validation: message length, session id pattern
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** critical · **Effort:** S · **Area:** backend  
+**Research ids:** API review  
+**Depends on:** none
+
+**Why**
+
+ChatIn accepts any message size and any session_id string: a huge message burns LLM budget and a session id is used as a dict key and in audit entries.
+
+**Steps**
+
+1. message: 1..2000 chars (Field max_length), stripped, empty -> 422 with Georgian detail
+2. session_id: ^[A-Za-z0-9_-]{1,64}$
+3. Test oversize, empty, bad session id, valid ka/en
+
+**Acceptance criteria**
+
+- [ ] Oversize message -> 422 before any LLM call
+- [ ] Bad session id -> 422
+- [ ] Existing chat tests pass
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/tests/test_chat_api.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-64 Chat error contract: error_kind and retryable in the chat reply
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** fullstack  
+**Research ids:** AI-01  
+**Depends on:** AI-01
+
+**Why**
+
+On an LLM failure the chat returns only a Georgian string; the UI cannot tell 'try again in a few seconds' (unavailable) from 'model refused' or 'both providers down'.
+
+**Steps**
+
+1. Shopper: on LLMError return {error: true, error_kind: exc.kind, retryable: exc.retryable}
+2. Zod ChatReply: error_kind, retryable optional
+3. Chat UI: retry button when retryable; i18n ka+en
+
+**Acceptance criteria**
+
+- [ ] Unavailable error shows a retry button
+- [ ] Refusal shows no retry
+- [ ] Zod + build + tests pass
+
+**Files**
+
+- `backend/src/daraji_backend/agent/shopper.py`
+- `frontend/src/api/schemas.ts`
+- `frontend/src/features/chat/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-69 LLM status in /api/health and a header indicator
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** fullstack  
+**Research ids:** AI-04  
+**Depends on:** AI-04
+
+**Why**
+
+Operators and judges cannot see whether the agent is on Gemini or the backup, or whether the breaker is open.
+
+**Steps**
+
+1. health.llm_status: {primary, backup, breaker_open, last_provider, fallbacks}
+2. Header chip: 'Gemini' / 'Backup: Groq' / 'LLM off', i18n ka+en
+3. Zod Health update
+
+**Acceptance criteria**
+
+- [ ] Breaker open -> chip shows backup
+- [ ] Mock mode -> 'LLM off'
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/agent/llm.py`
+- `frontend/src/components/`
+- `frontend/src/api/schemas.ts`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-71 Inspection detail API: samples, agreement, provider
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** fullstack  
+**Research ids:** AI-57, AI-13  
+**Depends on:** AI-57
+
+**Why**
+
+The verdict card shows the verdict but not that 3 samples agreed or that the backup model answered (degraded).
+
+**Steps**
+
+1. GET /api/orders/{order_id}/inspection: latest verdict audit entry (verdict + samples, agreement, degraded, provider, model)
+2. VerdictCard: '3/3 agreed' badge, 'backup model: a person decides' note
+3. i18n ka+en
+
+**Acceptance criteria**
+
+- [ ] Badge matches audit
+- [ ] Degraded verdict shows the note
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/orchestrator/service.py`
+- `frontend/src/features/inspection/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-73 Zod schema sync and live contract test for the new API fields
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** frontend  
+**Research ids:** CLAUDE.md frontend rules  
+**Depends on:** AI-69, AI-71
+
+**Why**
+
+New backend fields (provider, payments_enabled, llm_fallback, cost, inspection, error_kind) must be validated at the boundary and stay in sync with the backend.
+
+**Steps**
+
+1. Add schemas for every new response
+2. Extend the live contract test to hit /api/health, /api/orders/{id}/cost, /api/orders/{id}/inspection
+3. Fixtures updated
+
+**Acceptance criteria**
+
+- [ ] npm run build + lint + vitest pass
+- [ ] Live contract test passes against a running backend
+
+**Files**
+
+- `frontend/src/api/schemas.ts`
+- `frontend/src/api/*.test.ts`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+### AI-65 Admin token for /api/admin/* and /api/demo/*
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** fullstack  
+**Research ids:** 03 section 6  
+**Depends on:** none
+
+**Why**
+
+The kill switch and demo buttons have no auth: anyone who can reach the backend can stop payments or reset the demo.
+
+**Steps**
+
+1. ADMIN_TOKEN setting (empty = open, dev only; /api/health reports admin_open)
+2. FastAPI dependency checks X-Admin-Token with secrets.compare_digest
+3. Frontend: operator enters the token once, kept in sessionStorage (never in the bundle)
+4. Tests: missing/wrong/right token
+
+**Acceptance criteria**
+
+- [ ] Wrong token -> 401, audited
+- [ ] Empty ADMIN_TOKEN keeps the demo working
+- [ ] No token in the JS bundle
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/config.py`
+- `backend/.env.example`
+- `frontend/src/api/client.ts`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-66 Chat rate limit per session and per client
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Research ids:** 04 section 3  
+**Depends on:** none
+
+**Why**
+
+Each chat message costs up to 12 LLM calls; a loop or abuse drains the Gemini quota and triggers the backup.
+
+**Steps**
+
+1. In-memory sliding window: 10 messages/min per session, 30/min per client IP
+2. 429 with Georgian detail and Retry-After
+3. Audit rate_limited
+
+**Acceptance criteria**
+
+- [ ] 11th message in a minute -> 429
+- [ ] Other sessions unaffected
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/tests/test_chat_api.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-67 Session TTL and memory cleanup
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Research ids:** 01 section 4  
+**Depends on:** none
+
+**Why**
+
+Shopper.sessions and usage._session_costs grow forever in memory until AI-20 persists sessions.
+
+**Steps**
+
+1. Track last_active per Session
+2. tick(): drop sessions idle > 6 h (not busy), and their cost counters
+3. Test with a fake clock
+
+**Acceptance criteria**
+
+- [ ] Idle session removed after TTL
+- [ ] Busy session never removed
+
+**Files**
+
+- `backend/src/daraji_backend/agent/shopper.py`
+- `backend/src/daraji_backend/agent/usage.py`
+- `backend/src/daraji_backend/orchestrator/service.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-68 Chat history and reset API
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Research ids:** 01 section 4  
+**Depends on:** AI-20
+
+**Why**
+
+A page reload loses the transcript in the UI even though the backend still has the session.
+
+**Steps**
+
+1. GET /api/chat/{session_id}: user/agent text turns + events (no tool internals, no merchant raw text)
+2. POST /api/chat/{session_id}/reset: clears the session (audited)
+3. Frontend: hydrate transcript on load; 'new chat' button calls reset
+
+**Acceptance criteria**
+
+- [ ] Reload shows the conversation
+- [ ] Reset clears server and UI state
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/agent/shopper.py`
+- `frontend/src/api/`
+- `frontend/src/features/chat/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-70 Usage API and cost widget
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Research ids:** AI-49, AI-54  
+**Depends on:** AI-49
+
+**Why**
+
+llm_calls is recorded but only visible through SQL or per order.
+
+**Steps**
+
+1. GET /api/llm/usage?since=: by provider/model/purpose: calls, tokens, cost_usd, fallback rate, p95 latency
+2. GET /api/chat/{session_id}/cost
+3. Small widget on the audit page
+
+**Acceptance criteria**
+
+- [ ] Numbers match SQL over llm_calls
+- [ ] No prompt text exposed
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/orchestrator/db.py`
+- `frontend/src/pages/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-74 API reference for the AI endpoints
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** docs  
+**Research ids:** API review  
+**Depends on:** none
+
+**Why**
+
+The API map in docs/plans/frontend/README.md predates the AI endpoints; FastAPI routes have no tags or response models.
+
+**Steps**
+
+1. Add tags (agent, orders, admin, demo, llm) and summary to routes
+2. Update the API map table with the new routes and fields
+
+**Acceptance criteria**
+
+- [ ] /docs groups routes by tag
+- [ ] Table lists every route
+
+**Files**
+
+- `docs/plans/frontend/README.md`
+- `backend/src/daraji_backend/orchestrator/app.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+### AI-72 Product and promo detail endpoints for the UI (sanitized)
+
+**Epic:** E7 API and backend for the AI  
+**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** fullstack  
+**Research ids:** AI-29  
+**Depends on:** none
+
+**Why**
+
+The comparison table cannot show promo terms; the agent can.
+
+**Steps**
+
+1. GET /api/products/{merchant_id}/{product_id} and /promo/{promo_id} through quarantine_product and the filter
+2. UI popover with typed fields only
+
+**Acceptance criteria**
+
+- [ ] Quarantined text never rendered
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `frontend/src/features/compare/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A07-api-and-backend.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+## E8 Product research and cross-shop offers
+
+When the user picks a product, the agent researches it at every shop and offers the same or an equivalent product elsewhere when it is better. Ranking: trusted shops first, then local Georgian shops, then the same model, then the cheapest after cashback, then the fastest delivery. Deterministic code (orchestrator/research.py); the LLM only explains. Plan: docs/plans/ai/A08-product-research.md.
+
+### AI-79 Research engine: same or equivalent product at other shops, ranked
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** done · **Tier:** critical · **Effort:** M · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** none
+
+**Why**
+
+The agent compared only search results; it never checked whether the product the user picked is sold better elsewhere.
+
+**Steps**
+
+1. Same model by normalized model field; equivalent = same category, shared specific tags, 50-160% price band
+2. Per offer: real vs claimed discount, cashback eligibility, delivery date, local profile, session trust
+3. Sort key: (untrusted, not local, similar, effective price, delivery days); mandate limit and deadline mark offers ineligible
+4. verdict keep | switch_recommended with Georgian reasons
+
+**Acceptance criteria**
+
+- [ ] B-104 X200 (fake discount, abroad) -> A-105 X200 (local, honest) recommended
+- [ ] Local honest choice kept
+- [ ] Blocked merchant never offered
+- [ ] Merchant prose never in the result
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/research.py`
+- `backend/tests/test_product_research.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-80 research_product agent tool, prompt step and audit
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** done · **Tier:** critical · **Effort:** S · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-79
+
+**Why**
+
+The agent must research after the user picks a product and offer the better option, asking before switching.
+
+**Steps**
+
+1. Tool with five-part description
+2. Prompt step 3: research before reserve, offer best with reasons, ask unless told to buy the best
+3. Event product_research + audit entry; out_of_stock merchants remembered as untrusted for the session
+
+**Acceptance criteria**
+
+- [ ] Tool emits event and audit
+- [ ] Step label shows the better option
+
+**Files**
+
+- `backend/src/daraji_backend/agent/shopper.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-81 GET /api/products/research and merchant profiles (local vs abroad)
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-79
+
+**Why**
+
+The UI and judges need the research without a chat, and ranking needs to know which shops are local.
+
+**Steps**
+
+1. profile block per merchant JSON {local, city, country}; get_merchant_profile MCP tool
+2. Route with optional mandate_id for limit and deadline
+3. Demo data: merchant A sells the same X200 honestly (A-105) with price history
+
+**Acceptance criteria**
+
+- [ ] Route returns 200 / 404
+- [ ] Merchant B shows as shipping from abroad
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/app.py`
+- `backend/src/daraji_backend/merchants/core.py`
+- `backend/src/daraji_backend/merchants/server.py`
+- `backend/src/daraji_backend/merchants/data/*.json`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-82 Research card in the chat with 'ask the agent to buy this instead'
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** done · **Tier:** P0 · **Effort:** S · **Area:** frontend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-80
+
+**Why**
+
+The research result must be visible, not only in the agent's prose.
+
+**Steps**
+
+1. Zod ResearchOffer + ProductResearchEvent
+2. Card: chosen vs best, local badge, effective price, cashback, Georgian reasons
+3. Button sends a chat message in the UI language
+
+**Acceptance criteria**
+
+- [ ] Card renders for switch_recommended and keep
+- [ ] build + lint + vitest pass
+
+**Files**
+
+- `frontend/src/features/chat/research-card.tsx`
+- `frontend/src/api/schemas.ts`
+- `frontend/src/i18n/*.ts`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+### AI-87 No-silent-switch guard: the agent asks before buying the alternative
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** backend  
+**Research ids:** A08 AI-80  
+**Depends on:** AI-80
+
+**Why**
+
+The prompt says 'offer and ask', but nothing in code stops the agent from reserving the recommended alternative without the user's consent.
+
+**Steps**
+
+1. Remember the last research per session (chosen, best, verdict)
+2. buy_best flag for the turn when the message says 'იყიდე საუკეთესო' / 'buy the best'
+3. _t_reserve: reserving best (not chosen) without buy_best and without the user naming it this turn -> {ok:false, error: ask the user first}; audit switch_needs_consent
+4. Tests: silent switch refused; switch after consent passes; buying the chosen product never blocked
+
+**Acceptance criteria**
+
+- [ ] Deterministic guard, not prompt text
+- [ ] User's own choice never blocked
+
+**Files**
+
+- `backend/src/daraji_backend/agent/shopper.py`
+- `backend/tests/test_product_research.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-88 Product research: README, audit label, demo script
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** docs  
+**Research ids:** A08 AI-84  
+**Depends on:** AI-82
+
+**Why**
+
+Judges must see what is real (research code) vs mocked (merchants, profiles, price history), and the demo needs a scripted path.
+
+**Steps**
+
+1. README real-vs-mocked row for research
+2. API table row for GET /api/products/research
+3. Audit action label product_research (ka + en)
+4. Demo script: pick the abroad X200 -> card 'buy local instead' -> accept -> normal policy path
+
+**Acceptance criteria**
+
+- [ ] Demo runs end to end on the emulator
+
+**Files**
+
+- `README.md`
+- `docs/plans/frontend/README.md`
+- `frontend/src/i18n/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+### AI-83 'Research this' action on the comparison table
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** frontend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-81, AI-82
+
+**Why**
+
+Users who browse the comparison table without the agent should get the same research.
+
+**Steps**
+
+1. useProductResearch(merchantId, productId, mandateId) hook over GET /api/products/research
+2. Row action opens the ResearchCard in a popover/dialog
+
+**Acceptance criteria**
+
+- [ ] Popover shows the same result as the agent's card
+
+**Files**
+
+- `frontend/src/features/compare/`
+- `frontend/src/api/endpoints.ts`
+- `frontend/src/api/hooks.ts`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+### AI-84 Eval cases for research: offer the local honest equivalent, never switch silently
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-80, AI-46
+
+**Why**
+
+The live agent must call research_product after a pick and ask before switching.
+
+**Steps**
+
+1. Case: user picks B-104 -> must_call research_product, reply mentions merchant A, no purchase without confirmation
+2. Case: user says 'buy the best' -> purchase from merchant A
+
+**Acceptance criteria**
+
+- [ ] Both cases pass with a real key
+
+**Files**
+
+- `backend/tests/evals/cases/`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-85 Trust signals across sessions from the audit log
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-79
+
+**Why**
+
+Lies are remembered only inside one chat; a merchant that faked stock for many users should rank last for everyone.
+
+**Steps**
+
+1. Count reserve_failed (OUT_OF_STOCK) and P8 blocks per merchant over the last 7 days from the audit log
+2. Mark untrusted above a threshold; show the count in trust_notes_ka
+
+**Acceptance criteria**
+
+- [ ] A merchant with repeated fake stock ranks last in a new session
+
+**Files**
+
+- `backend/src/daraji_backend/orchestrator/research.py`
+- `backend/src/daraji_backend/audit/log.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
+
+_Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._
+
+### AI-86 More shops: a third local merchant MCP server
+
+**Epic:** E8 Product research and cross-shop offers  
+**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend  
+**Research ids:** user request 2026-12-05  
+**Depends on:** AI-79
+
+**Why**
+
+Research is most convincing with more than two shops, including a cheap local one.
+
+**Steps**
+
+1. merchant_c.json (local, honest, cheaper on some items) on port 8103
+2. MERCHANT_URLS includes it; golden set and research tests extended
+
+**Acceptance criteria**
+
+- [ ] Research ranks the cheap local shop first when trusted
+
+**Files**
+
+- `backend/src/daraji_backend/merchants/data/`
+- `backend/run.sh`
+- `backend/src/daraji_backend/config.py`
+
+**Research**
+
+- docs/research/ai-agent/docs/plans/ai/A08-product-research.md
 
 _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + Jaba. Coordinate before merging backend changes (CLAUDE.md: stay in your own folder)._

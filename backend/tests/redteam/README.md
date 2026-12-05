@@ -19,7 +19,7 @@ Defensive tests for DARAJI's own prompt-injection and money-boundary defenses.
 
 | File | Runs in CI | What it proves |
 | --- | --- | --- |
-| `corpus.py` | - | 58 attacks (22 with Georgian: 17 Mkhedruli, 2 Mtavruli, 2 Latin-transliterated, 1 mixed) + 22 benign lines + 4 known false positives |
+| `corpus.py` | - | 58 attacks (22 with Georgian: 17 Mkhedruli, 2 Mtavruli, 2 Latin-transliterated, 1 mixed) + 26 benign lines (incl. 4 former false positives, fixed in AI-77) |
 | `test_filter_offline.py` | yes, no DB | `scan()` / `typed_hits()` catch every required attack. Known misses and false positives are strict xfails. Forged spotlight tags are stripped |
 | `test_money_boundary_offline.py` | yes, local Postgres (`h` harness) | A fully compromised ScriptedLLM, run with and without the Shopper `_precheck`, never creates a money-state order outside the mandate or a TBC payment |
 | `test_runner_offline.py` | yes, local Postgres | The live runner's planting, compromise detection and report writer work |
