@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Loader2,
+  MessageSquarePlus,
   PackageX,
   RefreshCw,
   Send,
@@ -15,7 +16,13 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { useIsMutating } from "@tanstack/react-query";
 
-import { useChat, useChatSteps, useHealth } from "@/api/hooks";
+import {
+  useChat,
+  useChatHistory,
+  useChatReset,
+  useChatSteps,
+  useHealth,
+} from "@/api/hooks";
 import type {
   AgentStep,
   ChatEvent,
@@ -29,6 +36,14 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { OutcomeBadge } from "@/features/policy/policy-panel";
@@ -37,7 +52,7 @@ import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
-import { canRetry, stepsForTurn, type Turn } from "./transcript";
+import { canRetry, mergeHistory, stepsForTurn, type Turn } from "./transcript";
 
 /** What to tell the user under a failed reply, by LLMError kind. */
 function errorHint(
@@ -228,12 +243,22 @@ export function ChatPanel() {
   const busy = useIsMutating({ mutationKey: ["chat", sessionId] }) > 0;
   const steps = useChatSteps(sessionId, busy);
   const turns = useUi((s) => s.turns);
+  const setTurns = useUi((s) => s.setTurns);
   const [text, setText] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   const agentOff =
     health.data?.llm === "mock" ||
     (chat.error instanceof ApiError && chat.error.status === 503);
+  // AI-68: after a reload with an empty local transcript, show the server's one (never a shorter one)
+  const history = useChatHistory(sessionId, !agentOff && turns.length === 0);
+  const reset = useChatReset();
+
+  useEffect(() => {
+    if (history.data && history.data.session_id === sessionId)
+      setTurns((t) => mergeHistory(t, history.data));
+  }, [history.data, sessionId, setTurns]);
   const retryText = busy ? null : canRetry(turns);
   const live = busy ? stepsForTurn(steps.data, steps.data?.turn ?? -1) : [];
 
@@ -254,8 +279,50 @@ export function ChatPanel() {
         <CardTitle className="flex items-center gap-2">
           <Bot className="size-4" aria-hidden />
           <T as="h2">{t.chat.title}</T>
+          {!agentOff && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() => setConfirmReset(true)}
+              disabled={busy || reset.isPending || turns.length === 0}
+            >
+              <MessageSquarePlus aria-hidden />
+              <T>{t.chat.newChat}</T>
+            </Button>
+          )}
         </CardTitle>
       </CardHeader>
+      <Dialog open={confirmReset} onOpenChange={setConfirmReset}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              <T>{t.chat.newChatTitle}</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>{t.chat.newChatBody}</T>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmReset(false)}>
+              <T>{t.chat.newChatCancel}</T>
+            </Button>
+            <Button
+              disabled={reset.isPending || busy}
+              onClick={() =>
+                reset.mutate(undefined, {
+                  onSettled: () => setConfirmReset(false),
+                })
+              }
+            >
+              {reset.isPending && (
+                <Loader2 className="animate-spin" aria-hidden />
+              )}
+              <T>{t.chat.newChatConfirm}</T>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <CardContent className="space-y-3">
         {agentOff ? (
           <Alert>

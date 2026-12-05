@@ -35,6 +35,7 @@ import {
   VerdictCard,
 } from "@/features/inspection/delivery-panel";
 import { PolicyPanel } from "@/features/policy/policy-panel";
+import { EvidenceVerify } from "@/features/review/evidence-verify";
 import { KillSwitch } from "@/features/review/kill-switch";
 import { reviewQueue } from "@/features/review/queue";
 import { useLocale, useT } from "@/i18n";
@@ -342,6 +343,7 @@ function Detail({ order, group }: { order: OrderView; group: Group }) {
                 ))}
               </ul>
             )}
+            <EvidenceVerify key={order.order_id} orderId={order.order_id} />
             {b.bundle.photos_sha256.length > 0 && (
               <div>
                 <T as="h3" className="text-xs text-muted-foreground">

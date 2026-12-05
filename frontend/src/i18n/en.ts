@@ -251,6 +251,29 @@ export const en: Dict = {
     recheck: "Re-check with the bank",
     actorNote:
       "The decision goes through the same policy engine and is logged as a human action.",
+    verifyTitle: "Evidence chain",
+    verifyButton: "Verify evidence",
+    verifyRunning: "Verifying…",
+    verifyOk: "Every link holds",
+    verifyBad: "The chain has a problem",
+    verifyError: "Could not run the check",
+    verifyNote:
+      "Every signature, hash and amount is checked again. Read-only: nothing changes and nothing is logged.",
+    verifyChecks: {
+      open_mandate: "Open mandate: user signature, active",
+      checkout_sig: "Checkout: merchant signature",
+      checkout_hash: "checkout_hash = sha256(checkout)",
+      payment_mandate_sig: "Payment mandate: agent signature",
+      payment_amount: "Amount = order total",
+      payment_payee: "Payee = checkout merchant",
+      payment_mode: "Mode (human present or not)",
+      within_max_amount: "Within the mandate limit",
+      within_categories: "Within the mandate categories",
+      within_deadline: "Delivery before the deadline",
+      receipts: "Receipts: bank adapter signature, amounts",
+      tbc_extra: "TBC extra = first 12 chars of checkout_hash",
+      audit_chain: "Audit chain intact",
+    },
   },
   admin: {
     tokenTitle: "Operator token",
@@ -310,6 +333,12 @@ export const en: Dict = {
     backupModel: "Backup model",
     backupModelHint:
       "Gemini did not answer, so the backup model (Groq) replied.",
+    newChat: "New chat",
+    newChatTitle: "Start a new chat?",
+    newChatBody:
+      "The agent forgets this conversation. Orders, mandates and the audit log stay.",
+    newChatConfirm: "Start new chat",
+    newChatCancel: "Cancel",
     research: {
       others: "Other offers",
       better: "Better option at another shop",

@@ -361,6 +361,26 @@ export const StepsPage = z.object({
 });
 export type StepsPage = z.infer<typeof StepsPage>;
 
+/** GET /api/chat/{session}: the server's UI history (AI-68). No tool internals, no merchant text. */
+export const ChatHistoryTurn = z.object({
+  turn: z.number().int().nullish(),
+  role: z.enum(["user", "agent"]),
+  text: capped(MAX_TEXT.reply),
+  events: z.array(ChatEvent).default([]),
+  error: z.boolean().optional(),
+});
+export type ChatHistoryTurn = z.infer<typeof ChatHistoryTurn>;
+
+export const ChatHistory = z.object({
+  session_id: z.string(),
+  busy: z.boolean().default(false),
+  turns: z.array(ChatHistoryTurn),
+});
+export type ChatHistory = z.infer<typeof ChatHistory>;
+
+/** POST /api/chat/{session}/reset */
+export const ChatResetResult = z.object({ reset: z.boolean() });
+
 // --- photos, bundle, audit, demo ------------------------------------------------
 
 /** GET /api/orders/{id}/inspection: the latest inspector verdict with its sampling meta. */
@@ -427,6 +447,21 @@ export const EvidenceBundle = z.object({
   verification: z.object({ ok: z.boolean(), problems: z.array(z.string()) }),
 });
 export type EvidenceBundle = z.infer<typeof EvidenceBundle>;
+
+// GET /api/orders/{id}/verify (ap2/bundle.py verify_chain): one independent check per AP2 link.
+export const EvidenceCheck = z.object({
+  id: z.string(),
+  label_ka: z.string(),
+  ok: z.boolean(),
+  detail_ka: z.string(),
+});
+export type EvidenceCheck = z.infer<typeof EvidenceCheck>;
+
+export const EvidenceVerification = z.object({
+  ok: z.boolean(),
+  checks: z.array(EvidenceCheck),
+});
+export type EvidenceVerification = z.infer<typeof EvidenceVerification>;
 
 export const PaymentsSwitch = z.object({ payments_enabled: z.boolean() });
 export type PaymentsSwitch = z.infer<typeof PaymentsSwitch>;

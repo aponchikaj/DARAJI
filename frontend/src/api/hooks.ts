@@ -38,7 +38,9 @@ export const qk = {
     ["compare", query, maxPrice ?? null] as const,
   audit: (orderId?: string) => ["audit", orderId ?? "all"] as const,
   steps: (sessionId: string) => ["steps", sessionId] as const,
+  chatHistory: (sessionId: string) => ["chatHistory", sessionId] as const,
   bundle: (id: string) => ["bundle", id] as const,
+  verify: (id: string) => ["verify", id] as const,
   inspection: (id: string) => ["inspection", id] as const,
   research: (
     merchantId: string,
@@ -202,6 +204,16 @@ export function useBundle(orderId: string | null | undefined) {
   });
 }
 
+/** Evidence chain check: runs only when the operator clicks (call refetch), never polls. */
+export function useVerifyEvidence(orderId: string) {
+  return useQuery({
+    queryKey: qk.verify(orderId),
+    queryFn: () => api.verifyEvidence(orderId),
+    enabled: false,
+    retry: false,
+  });
+}
+
 /** Latest inspector verdict meta (sample agreement, backup model) for one order. */
 export function useInspection(
   orderId: string | null | undefined,
@@ -316,7 +328,33 @@ export function useChatSteps(sessionId: string, active: boolean) {
   });
 }
 
+/** AI-68: the server's transcript of this chat, fetched once per session (503 in mock mode: ignored). */
+export function useChatHistory(sessionId: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.chatHistory(sessionId),
+    queryFn: () => api.chatHistory(sessionId),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 // --- mutations ------------------------------------------------------------------------
+
+/** AI-68: forget this chat on the server, then start a new session (new id, empty transcript). */
+export function useChatReset() {
+  const qc = useQueryClient();
+  const sessionId = useUi((s) => s.sessionId);
+  const resetSession = useUi((s) => s.resetSession);
+  return useMutation({
+    mutationFn: () => api.chatReset(sessionId),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: qk.chatHistory(sessionId) });
+      qc.removeQueries({ queryKey: qk.steps(sessionId) });
+      resetSession();
+    },
+  });
+}
 
 /** Write a mutation result into the cache; an in-flight poll started before it must not overwrite it. */
 async function putOrder(qc: QueryClient, order: OrderView) {

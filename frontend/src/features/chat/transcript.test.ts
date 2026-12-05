@@ -5,9 +5,15 @@ import {
   chatReplyFixture,
   stepsFixture,
 } from "@/api/fixtures";
-import { ChatReply, StepsPage } from "@/api/schemas";
+import { ChatHistory, ChatReply, StepsPage } from "@/api/schemas";
 
-import { addAgent, addUser, canRetry, stepsForTurn } from "./transcript";
+import {
+  addAgent,
+  addUser,
+  canRetry,
+  mergeHistory,
+  stepsForTurn,
+} from "./transcript";
 
 describe("transcript", () => {
   it("appends user then agent turns", () => {
@@ -57,5 +63,40 @@ describe("transcript", () => {
     expect(stepsForTurn(page, 1)).toHaveLength(1);
     expect(stepsForTurn(page, 2)).toHaveLength(0);
     expect(stepsForTurn(undefined, 1)).toEqual([]);
+  });
+
+  describe("mergeHistory (AI-68)", () => {
+    const server = ChatHistory.parse({
+      session_id: "s",
+      busy: false,
+      turns: [
+        { turn: 1, role: "user", text: "hi", events: [] },
+        {
+          turn: 1,
+          role: "agent",
+          text: "ok",
+          events: [{ type: "loop_limit" }],
+          error: true,
+        },
+      ],
+    });
+
+    it("hydrates an empty local transcript from the server", () => {
+      const t = mergeHistory([], server);
+      expect(t.map((x) => [x.role, x.text])).toEqual([
+        ["user", "hi"],
+        ["agent", "ok"],
+      ]);
+      expect(t[1]).toMatchObject({ error: true, steps: [] });
+      expect(t[1].events).toHaveLength(1);
+    });
+
+    it("never overwrites a local transcript", () => {
+      const local = addUser([], "local only");
+      expect(mergeHistory(local, server)).toBe(local);
+      const empty = ChatHistory.parse({ session_id: "s", turns: [] });
+      expect(mergeHistory(local, empty)).toBe(local);
+      expect(mergeHistory([], empty)).toEqual([]);
+    });
   });
 });

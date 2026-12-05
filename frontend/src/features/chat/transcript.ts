@@ -2,6 +2,7 @@
 import type {
   AgentStep,
   ChatEvent,
+  ChatHistory,
   ChatReply,
   ErrorKind,
   StepsPage,
@@ -40,6 +41,23 @@ export const addAgent = (turns: Turn[], r: ChatReply): Turn[] => [
     provider: r.provider,
   },
 ];
+
+/**
+ * Hydrate from the server transcript (AI-68) only when the local one is empty: a page reload in a new
+ * browser, or local storage cleared. A local transcript is never overwritten (it may be longer, or carry
+ * steps and provider badges the server does not keep).
+ */
+export function mergeHistory(local: Turn[], server: ChatHistory): Turn[] {
+  if (local.length > 0 || server.turns.length === 0) return local;
+  return server.turns.map((t) => ({
+    id: id(),
+    role: t.role,
+    text: t.text,
+    events: t.events,
+    steps: [],
+    error: t.error,
+  }));
+}
 
 /** Text of the last user message when the last turn is an error that a retry may fix. */
 export function canRetry(turns: Turn[]): string | null {

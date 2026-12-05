@@ -4,10 +4,13 @@ import { z } from "zod";
 import { request } from "./client";
 import {
   AuditPage,
+  ChatHistory,
   ChatReply,
+  ChatResetResult,
   Comparison,
   DemoResetResult,
   EvidenceBundle,
+  EvidenceVerification,
   Health,
   InspectionDetail,
   OpenMandate,
@@ -34,6 +37,14 @@ export const api = {
     }),
   chatSteps: (sessionId: string, since = 0) =>
     request(`/chat/${id(sessionId)}/steps`, StepsPage, { query: { since } }),
+  /** The server's transcript of one chat (survives a backend restart, AI-20/AI-68). */
+  chatHistory: (sessionId: string) =>
+    request(`/chat/${id(sessionId)}`, ChatHistory),
+  /** Forget one chat on the server (memory + DB row). 409 while the agent is working. */
+  chatReset: (sessionId: string) =>
+    request(`/chat/${id(sessionId)}/reset`, ChatResetResult, {
+      method: "POST",
+    }),
   compare: (query = "", maxPrice?: number) =>
     request("/products/compare", Comparison, {
       query: { query, max_price: maxPrice },
@@ -109,6 +120,9 @@ export const api = {
     request(`/orders/${id(orderId)}/inspection`, InspectionDetail),
   bundle: (orderId: string) =>
     request(`/orders/${id(orderId)}/bundle`, EvidenceBundle),
+  /** Read-only per-link check of the AP2 evidence chain (signatures, hashes, amounts, TBC extra, audit). */
+  verifyEvidence: (orderId: string) =>
+    request(`/orders/${id(orderId)}/verify`, EvidenceVerification),
 
   // audit: poll with afterSeq = last seq seen; full = re-hash the whole chain (verify button)
   audit: (opts: { orderId?: string; afterSeq?: number; full?: boolean } = {}) =>
