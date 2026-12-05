@@ -7,11 +7,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
+import math
+import secrets
+import time
+from collections import deque
+from collections.abc import Callable
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, File, Form, HTTPException, Path, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator
@@ -38,6 +44,67 @@ MAX_PHOTO_FILES = 6
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}  # anything else is refused before it is stored
 MAX_CHAT_CHARS = 2000  # AI-63: after strip
 SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"  # the UI sends "web-<8 hex>"; "demo" is the default
+CHAT_RATE_WINDOW_S = 60.0  # AI-66: CHAT_RATE_PER_SESSION / CHAT_RATE_PER_IP count messages per this window
+ADMIN_AUDIT_EVERY_S = 10.0  # AI-65: at most one admin_auth_failed entry per path per this many seconds
+MAX_TRACKED_KEYS = 256  # bounded in-memory maps (rate limiter, audit throttles)
+
+OPENAPI_TAGS = [  # AI-74: /docs groups every route under one of these
+    {"name": "health", "description": "Liveness, payment mode, LLM status, audit chain, admin lock"},
+    {"name": "agent", "description": "Chat with the Shopper, live steps, product comparison and research"},
+    {"name": "mandates", "description": "Open mandates (AP2 imitation): create, read, sign"},
+    {"name": "orders", "description": "Orders: approval, payment refresh, photos, offers, human console, evidence"},
+    {"name": "audit", "description": "Append-only hash-chained audit log"},
+    {"name": "llm", "description": "LLM cost per order (estimates)"},
+    {"name": "admin", "description": "Operator controls: payments kill switch (X-Admin-Token when ADMIN_TOKEN is set)"},
+    {
+        "name": "demo",
+        "description": "Demo buttons: reset, deliver, fast-forward (X-Admin-Token when ADMIN_TOKEN is set)",
+    },
+    {"name": "payments", "description": "TBC Checkout callback"},
+    {"name": "ui", "description": "Browser pages"},
+]
+
+
+class SlidingWindow:
+    """AI-66: in-memory sliding-window rate limit, one deque of hit times per key. limit 0 = off."""
+
+    def __init__(self, limit: int, window_s: float, clock: Callable[[], float] = time.monotonic):
+        self.limit, self.window_s, self.clock = limit, window_s, clock
+        self._hits: dict[str, deque[float]] = {}
+
+    def __len__(self) -> int:
+        return len(self._hits)
+
+    def hit(self, key: str) -> float | None:
+        """Record one request. None = allowed; otherwise seconds until a slot frees (refused hits are not recorded)."""
+        if self.limit <= 0:
+            return None
+        now = self.clock()
+        if len(self._hits) > MAX_TRACKED_KEYS:
+            self.prune()
+        q = self._hits.setdefault(key, deque())
+        while q and now - q[0] >= self.window_s:
+            q.popleft()
+        if len(q) >= self.limit:
+            return max(self.window_s - (now - q[0]), 0.0)
+        q.append(now)
+        return None
+
+    def prune(self) -> None:
+        now = self.clock()
+        for key in [k for k, q in self._hits.items() if not q or now - q[-1] >= self.window_s]:
+            del self._hits[key]
+
+
+def _throttled(seen: dict[str, float], key: str, now: float, every_s: float) -> bool:
+    """True when `key` was already reported within `every_s`; otherwise remember it and return False."""
+    if now - seen.get(key, -math.inf) < every_s:
+        return True
+    if len(seen) > MAX_TRACKED_KEYS:
+        for k in [k for k, t in seen.items() if now - t >= every_s]:
+            del seen[k]
+    seen[key] = now
+    return False
 
 
 def build_service(
@@ -144,7 +211,13 @@ def order_view(o: Order) -> dict:
     return d
 
 
-def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool = True) -> FastAPI:
+def create_app(
+    service: Daraji,
+    shopper: Shopper | None,
+    *,
+    run_background: bool = True,
+    clock: Callable[[], float] = time.monotonic,  # tests inject a fake clock (rate limit, audit throttles)
+) -> FastAPI:
     async def ticker():
         while True:
             await asyncio.sleep(service.s.TBC_POLL_INTERVAL_SECONDS)
@@ -160,7 +233,7 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         if task:
             task.cancel()
 
-    app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan)
+    app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan, openapi_tags=OPENAPI_TAGS)
     if service.s.cors_origins:  # the Vite proxy makes CORS unnecessary in dev; this covers direct calls
         app.add_middleware(
             CORSMiddleware, allow_origins=service.s.cors_origins, allow_methods=["*"], allow_headers=["*"]
@@ -171,15 +244,55 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
     async def service_error(_req: Request, exc: ServiceError):
         return JSONResponse({"error": exc.message_ka}, status_code=exc.status)
 
+    # --- AI-65: operator token for /api/admin/* and /api/demo/*. Empty ADMIN_TOKEN = open (dev/demo). ---
+    auth_audited: dict[str, float] = {}  # path -> last audit time: a bad-token loop must not flood the chain
+
+    async def require_admin(request: Request) -> None:
+        token = service.s.ADMIN_TOKEN
+        if not token:
+            return
+        given = request.headers.get("x-admin-token", "")
+        if secrets.compare_digest(given.encode(), token.encode()):
+            return
+        path = request.url.path
+        if not _throttled(auth_audited, path, clock(), ADMIN_AUDIT_EVERY_S):
+            service.audit.append(None, "orchestrator", "admin_auth_failed", {"path": path})  # never the token
+        raise HTTPException(401, "ადმინისტრატორის ტოკენი არასწორია")
+
+    admin_only = [Depends(require_admin)]
+
+    # --- AI-66: chat rate limit per session and per client address (in memory; restart resets it) ---
+    per_session = SlidingWindow(service.s.CHAT_RATE_PER_SESSION, CHAT_RATE_WINDOW_S, clock)
+    per_ip = SlidingWindow(service.s.CHAT_RATE_PER_IP, CHAT_RATE_WINDOW_S, clock)
+    limited_audited: dict[str, float] = {}
+
+    def chat_rate_limit(session_id: str, ip: str) -> JSONResponse | None:
+        for scope, win, key in (("session", per_session, session_id), ("ip", per_ip, ip)):
+            wait = win.hit(key)
+            if wait is None:
+                continue
+            digest = hashlib.sha256(key.encode()).hexdigest()[:8]  # never the raw IP in the audit
+            if not _throttled(limited_audited, f"{scope}:{digest}", clock(), CHAT_RATE_WINDOW_S):
+                service.audit.append(
+                    None, "orchestrator", "rate_limited", {"scope": scope, "key": digest, "limit": win.limit}
+                )
+            secs = max(math.ceil(wait), 1)
+            return JSONResponse(
+                {"detail": f"ძალიან ბევრი შეტყობინება; სცადე {secs} წამში"},
+                status_code=429,
+                headers={"Retry-After": str(secs)},
+            )
+        return None
+
     # --- UI ---
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/", response_class=HTMLResponse, tags=["ui"], summary="Fallback page")
     async def index():
         page = BACKEND_DIR / "ui" / "index.html"
         if page.exists():
             return FileResponse(page)
         return HTMLResponse("<h1>დარაჯი</h1><p>UI ჯერ არ არის. API: <a href='/docs'>/docs</a></p>")
 
-    @app.get("/ui/return")
+    @app.get("/ui/return", tags=["ui"], summary="TBC return: redirect to the frontend")
     async def tbc_return(order: str = ""):
         with contextlib.suppress(Exception):
             if order:
@@ -187,7 +300,7 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         target = service.s.FRONTEND_URL or ""
         return RedirectResponse(f"{target}/?{urlencode({'order': order})}", status_code=303)
 
-    @app.get("/api/health", tags=["llm"])
+    @app.get("/api/health", tags=["health"], summary="Health, payment mode, LLM status, admin lock")
     async def health():
         ok, broken = service.audit.verify_chain()
         return {
@@ -198,31 +311,35 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
             "llm": service.s.LLM_PROVIDER,
             "llm_fallback": service.s.LLM_FALLBACK_PROVIDER if service.s.GROQ_API_KEY else "",
             "payments_enabled": service.s.PAYMENTS_ENABLED,
+            "admin_open": not service.s.ADMIN_TOKEN,  # AI-65: true = admin/demo routes need no token
             "audit_chain_ok": ok,
             "audit_broken_at": broken,
             "llm_status": llm_status(shopper.llm) if shopper else None,  # AI-69: null in mock mode
         }
 
     # --- agent and mandate ---
-    @app.post("/api/chat", tags=["agent"])
-    async def chat(body: ChatIn):
+    @app.post("/api/chat", tags=["agent"], summary="Send a message to the Shopper (rate limited)")
+    async def chat(body: ChatIn, request: Request):
+        limited = chat_rate_limit(body.session_id, request.client.host if request.client else "unknown")
+        if limited:  # before the Shopper, the LLM and Session.busy
+            return limited
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return await shopper.chat(body.session_id, body.message, body.lang)
 
-    @app.get("/api/chat/{session_id}/steps", tags=["agent"])
+    @app.get("/api/chat/{session_id}/steps", tags=["agent"], summary="Live agent steps")
     async def chat_steps(session_id: str = Path(pattern=SESSION_ID_PATTERN), since: int = 0):
         """Live agent steps: the frontend polls once a second while POST /api/chat runs."""
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return shopper.steps_since(session_id, max(since, 0))
 
-    @app.get("/api/products/compare")
+    @app.get("/api/products/compare", tags=["agent"], summary="Compare both merchants (claimed vs real discount)")
     async def compare(query: str = "", max_price: float | None = None):
         """Both merchants in one list: claimed vs real discount. No LLM needed."""
         return await service.compare_products(query, max_price)
 
-    @app.get("/api/products/research", tags=["agent"])
+    @app.get("/api/products/research", tags=["agent"], summary="Research a chosen product across shops")
     async def product_research(merchant_id: str, product_id: str, mandate_id: str | None = None):
         """The chosen product vs the same or an equivalent one at other shops (local first, then cheapest).
 
@@ -239,23 +356,23 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
             raise HTTPException(404, res.get("error", "NOT_FOUND"))
         return res
 
-    @app.get("/api/mandates/{mandate_id}")
+    @app.get("/api/mandates/{mandate_id}", tags=["mandates"], summary="Get a mandate")
     async def get_mandate(mandate_id: str):
         m = service.db.get_mandate(mandate_id)
         if not m:
             raise HTTPException(404, "მანდატი ვერ მოიძებნა")
         return json.loads(m.model_dump_json())
 
-    @app.post("/api/mandates")
+    @app.post("/api/mandates", tags=["mandates"], summary="Create a draft mandate")
     async def create_mandate(terms: MandateTerms):
         """Create a mandate without the agent: handy for tests and as a demo fallback."""
         return json.loads(service.propose_mandate(terms).model_dump_json())
 
-    @app.post("/api/mandates/{mandate_id}/confirm")
+    @app.post("/api/mandates/{mandate_id}/confirm", tags=["mandates"], summary="Sign (confirm) a mandate")
     async def confirm_mandate(mandate_id: str, body: ConfirmMandateIn):
         return json.loads(service.confirm_mandate(mandate_id, body.terms).model_dump_json())
 
-    @app.post("/api/purchase")
+    @app.post("/api/purchase", tags=["orders"], summary="Buy without the LLM (demo fallback)")
     async def manual_purchase(body: ManualPurchaseIn):
         """Buy without the LLM (demo fallback): reserve -> checkout -> request_purchase."""
         r = await service.merchant_call(body.merchant_id, "reserve", {"product_id": body.product_id, "qty": 1})
@@ -268,31 +385,31 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         return order_view(await service.request_purchase(body.mandate_id, co["checkout_jwt"]))
 
     # --- orders ---
-    @app.get("/api/orders")
+    @app.get("/api/orders", tags=["orders"], summary="List orders")
     async def list_orders():
         return [order_view(o) for o in service.db.list_orders()]
 
-    @app.get("/api/orders/{order_id}")
+    @app.get("/api/orders/{order_id}", tags=["orders"], summary="Get an order")
     async def get_order(order_id: str):
         return order_view(service._order(order_id))
 
-    @app.post("/api/orders/{order_id}/approve")
+    @app.post("/api/orders/{order_id}/approve", tags=["orders"], summary="Human approves a held purchase")
     async def approve(order_id: str):
         return order_view(await service.human_approve(order_id))
 
-    @app.post("/api/orders/{order_id}/deny")
+    @app.post("/api/orders/{order_id}/deny", tags=["orders"], summary="Human denies a purchase")
     async def deny(order_id: str):
         return order_view(await service.human_deny(order_id))
 
-    @app.post("/api/orders/{order_id}/refresh")
+    @app.post("/api/orders/{order_id}/refresh", tags=["orders"], summary="Re-read the TBC payment status")
     async def refresh(order_id: str):
         return order_view(await service.refresh_payment(order_id, "manual"))
 
-    @app.post("/api/orders/{order_id}/confirm-ok")
+    @app.post("/api/orders/{order_id}/confirm-ok", tags=["orders"], summary="Buyer accepts the delivery (full capture)")
     async def confirm_ok(order_id: str):
         return order_view(await service.confirm_ok(order_id))
 
-    @app.post("/api/orders/{order_id}/photos")
+    @app.post("/api/orders/{order_id}/photos", tags=["orders"], summary="Upload delivery photos for inspection")
     async def photos(order_id: str, files: list[UploadFile] = File(...), complaint: str = Form("")):
         if len(files) > MAX_PHOTO_FILES:
             raise HTTPException(413, f"ერთ ჯერზე მაქსიმუმ {MAX_PHOTO_FILES} ფოტო")
@@ -312,38 +429,40 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
             "action": res["action"].model_dump(),
         }
 
-    @app.post("/api/orders/{order_id}/offer")
+    @app.post("/api/orders/{order_id}/offer", tags=["orders"], summary="Answer the partial-capture offer")
     async def offer(order_id: str, body: OfferIn):
         return order_view(await service.answer_offer(order_id, body.accept))
 
-    @app.post("/api/orders/{order_id}/human")
+    @app.post(
+        "/api/orders/{order_id}/human", tags=["orders"], summary="Human console decision (capture, partial, release)"
+    )
     async def human(order_id: str, body: HumanIn):
         return order_view(await service.human_decision(order_id, body.action, body.amount))
 
-    @app.get("/api/orders/{order_id}/cost")
+    @app.get("/api/orders/{order_id}/cost", tags=["llm"], summary="LLM cost for one order (estimate)")
     async def order_cost(order_id: str):
         """AI-54: LLM calls tagged with this order (llm_calls); cost_usd is an estimate from agent/usage.PRICES."""
         service._order(order_id)  # 404 for an unknown order
         return {"order_id": order_id, **service.db.llm_cost(order_id)}
 
-    @app.get("/api/orders/{order_id}/inspection", tags=["orders"])
+    @app.get("/api/orders/{order_id}/inspection", tags=["orders"], summary="Latest Inspector verdict and its meta")
     async def inspection(order_id: str):
         """AI-71: latest Inspector verdict with its meta (samples, agreement, degraded, provider, model)."""
         return service.inspection_detail(order_id)
 
-    @app.get("/api/orders/{order_id}/bundle")
+    @app.get("/api/orders/{order_id}/bundle", tags=["orders"], summary="AP2 evidence bundle and its verification")
     async def bundle(order_id: str):
         b = service.evidence_bundle(order_id)
         return {"bundle": b, "verification": verify_bundle(b)}
 
-    @app.get("/api/audit")
+    @app.get("/api/audit", tags=["audit"], summary="Audit entries and chain check")
     async def audit(order_id: str | None = None, after_seq: int = 0, full: bool = False):
         """Polling: pass after_seq=<last seq seen>. full=true re-hashes the whole chain (the UI verify button)."""
         ok, broken, entries = service.audit.poll(order_id, after_seq=after_seq, full=full)  # one DB round trip
         return {"chain_ok": ok, "broken_at": broken, "entries": entries}
 
     # --- human oversight: kill switch (K1). Payments stop before any signing or TBC call. ---
-    @app.post("/api/admin/payments")
+    @app.post("/api/admin/payments", tags=["admin"], summary="Payments kill switch", dependencies=admin_only)
     async def payments_switch(body: PaymentsSwitchIn):
         service.s.PAYMENTS_ENABLED = body.enabled
         service.audit.append(
@@ -352,24 +471,32 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         return {"payments_enabled": service.s.PAYMENTS_ENABLED}
 
     # --- demo buttons ---
-    @app.post("/api/demo/reset")
+    @app.post("/api/demo/reset", tags=["demo"], summary="Restart the demo (new schema)", dependencies=admin_only)
     async def demo_reset():
         """Restart the demo. Old orders and audit stay in the old schema (nothing is deleted)."""
         result = await service.demo_reset()
         if shopper:
             shopper.sessions.clear()
+            usage.reset_session_costs()  # per-chat budget counters belong to the old schema
         return result
 
-    @app.post("/api/demo/orders/{order_id}/deliver")
+    @app.post(
+        "/api/demo/orders/{order_id}/deliver", tags=["demo"], summary="Mark an order delivered", dependencies=admin_only
+    )
     async def demo_deliver(order_id: str, body: DeliverIn):
         return order_view(await service.demo_deliver(order_id, body.damaged))
 
-    @app.post("/api/demo/orders/{order_id}/fast-forward")
+    @app.post(
+        "/api/demo/orders/{order_id}/fast-forward",
+        tags=["demo"],
+        summary="Fast-forward a settlement timer",
+        dependencies=admin_only,
+    )
     async def demo_ff(order_id: str, body: FastForwardIn):
         return order_view(await service.fast_forward(order_id, body.timer))
 
     # --- TBC callback ---
-    @app.post("/payments/tbc/callback")
+    @app.post("/payments/tbc/callback", tags=["payments"], summary="TBC callback (re-reads the status with GET)")
     async def tbc_callback(request: Request):
         """Return 200 right away; never trust the body, read the status with GET."""
         try:

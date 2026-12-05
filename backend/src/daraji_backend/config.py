@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     # --- Merchants (MCP, streamable HTTP)
     MERCHANT_A_MCP_URL: str = "http://localhost:8101/mcp"
     MERCHANT_B_MCP_URL: str = "http://localhost:8102/mcp"
+    MERCHANT_C_MCP_URL: str = "http://localhost:8103/mcp"
 
     # --- Payments: TBC Checkout
     PAYMENT_MODE: Literal["emulator", "sandbox"] = "emulator"
@@ -84,6 +85,10 @@ class Settings(BaseSettings):
     AUTO_CAPTURE_HOURS: float = Field(24, gt=0)
     INSPECTOR_MIN_CONFIDENCE: float = Field(0.8, ge=0, le=1)
     INSPECTOR_SAMPLES: int = Field(3, ge=1, le=5)  # capture only when every sample says "fine"
+    # Gemini tool loop thinking level; empty = model default (AI-19)
+    LLM_CHAT_THINKING: Literal["", "minimal", "low", "medium", "high"] = "low"
+    INTENT_PRICE_TOLERANCE_PCT: float = Field(15, ge=0)  # P12: max % above the cheapest matching offer
+    SESSION_TTL_HOURS: float = Field(6, ge=0)  # idle chat sessions are dropped after this; 0 = never
     PARTIAL_CAPTURE_DISCOUNT_PERCENT: float = Field(15, gt=0, lt=100)
     AUTO_APPROVE_LIMIT: float = Field(150, gt=0)  # default mandate limit above which a human approves
     AUTO_REFUND_LIMIT: float = Field(300, gt=0)  # max amount released automatically on a clear defect
@@ -92,6 +97,11 @@ class Settings(BaseSettings):
     PAYMENTS_ENABLED: bool = True  # kill switch: false = no new payment is created
     MAX_SPEND_PER_HOUR: float = Field(1000.0, gt=0)
     MAX_SPEND_PER_DAY: float = Field(3000.0, gt=0)
+
+    # --- Operator access and abuse limits (AI-65, AI-66)
+    ADMIN_TOKEN: str = Field("", repr=False)  # X-Admin-Token for /api/admin/* and /api/demo/*; empty = open (dev)
+    CHAT_RATE_PER_SESSION: int = Field(10, ge=0)  # POST /api/chat messages per minute per session; 0 = off
+    CHAT_RATE_PER_IP: int = Field(30, ge=0)  # POST /api/chat messages per minute per client address; 0 = off
 
     # --- Local files
     KEY_DIR: str = str(BACKEND_DIR / "keys")
@@ -104,7 +114,11 @@ class Settings(BaseSettings):
 
     @property
     def MERCHANT_URLS(self) -> dict[str, str]:  # noqa: N802 (reads like the other settings)
-        return {"merchant_a": self.MERCHANT_A_MCP_URL, "merchant_b": self.MERCHANT_B_MCP_URL}
+        return {
+            "merchant_a": self.MERCHANT_A_MCP_URL,
+            "merchant_b": self.MERCHANT_B_MCP_URL,
+            "merchant_c": self.MERCHANT_C_MCP_URL,
+        }
 
     @property
     def cors_origins(self) -> list[str]:

@@ -24,10 +24,11 @@ All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a 
 
 | Method + path | `api.*` | Hook | Returns | Used by |
 | --- | --- | --- | --- | --- |
-| GET `/api/health` | `health` | `useHealth` (10 s) | `Health` (payment_mode, llm, audit_chain_ok) | F01 header, F15 backend-down banner |
-| POST `/api/chat` | `chat` | `useChat` | `ChatReply` (reply, events, mandate_id, steps) | F05 |
+| GET `/api/health` | `health` | `useHealth` (10 s) | `Health` (payment_mode, llm, llm_status, payments_enabled, admin_open, audit_chain_ok) | F01 header, F15 backend-down banner, admin lock hint |
+| POST `/api/chat` | `chat` | `useChat` | `ChatReply` (reply, events, mandate_id, steps); 429 + `Retry-After` past 10/min per session or 30/min per client | F05 |
 | GET `/api/chat/{session}/steps?since=` | `chatSteps` | `useChatSteps` (1 s while busy) | `StepsPage` | F05 live steps |
 | GET `/api/products/compare?query=&max_price=` | `compare` | `useCompare` | `Comparison` (claimed vs real discount, blocked merchants) | F06 |
+| GET `/api/products/research?merchant_id=&product_id=&mandate_id=` | `research` | `useProductResearch` | `ProductResearch` (same or equivalent product at other shops) | F06 research dialog |
 | GET `/api/mandates/{id}` | `getMandate` | `useMandate` | `OpenMandate` | F04 |
 | POST `/api/mandates` | `createMandate` | `useCreateMandate` | `OpenMandate` (draft) | F04 form fallback |
 | POST `/api/mandates/{id}/confirm` | `confirmMandate` | `useConfirmMandate` | `OpenMandate` (active, `jwt`) | F04 sign |
@@ -41,12 +42,21 @@ All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a 
 | POST `/api/orders/{id}/photos` (multipart `files[]`, `complaint`) | `uploadPhotos` | `useUploadPhotos` | `PhotosResult` (order, verdict, action) | F10 |
 | POST `/api/orders/{id}/offer` `{accept}` | `answerOffer` | `useAnswerOffer` | `OrderView` | F10 15% offer |
 | POST `/api/orders/{id}/human` `{action, amount}` | `humanDecision` | `useHumanDecision` | `OrderView` | F11 |
+| GET `/api/orders/{id}/inspection` | `inspection` | `useInspection` | `InspectionDetail` (verdict, samples, agreement, backup model) | F10 verdict badge |
+| GET `/api/orders/{id}/cost` | - | - | `{order_id, calls, cost_usd, ...}` LLM cost estimate | not used by the UI yet |
 | GET `/api/orders/{id}/bundle` | `bundle` | `useBundle` | `EvidenceBundle` (+ verification) | F11 detail |
 | GET `/api/audit?order_id=&after_seq=&full=` | `audit` | `useAudit` (2 s, incremental), `useVerifyAudit` | `AuditPage` | F12 |
-| POST `/api/demo/reset` | `demoReset` | `useDemoReset` | `DemoResetResult` | F13 |
-| POST `/api/demo/orders/{id}/deliver` `{damaged}` | `demoDeliver` | `useDemoDeliver` | `OrderView` | F10/F13 |
-| POST `/api/demo/orders/{id}/fast-forward` `{timer}` | `fastForward` | `useFastForward` | `OrderView` | F13 (T11/T12) |
+| POST `/api/admin/payments` `{enabled, reason}` (X-Admin-Token) | `paymentsSwitch` | `usePaymentsSwitch` | `PaymentsSwitch` (payments_enabled) | F11 kill switch |
+| POST `/api/demo/reset` (X-Admin-Token) | `demoReset` | `useDemoReset` | `DemoResetResult` | F13 |
+| POST `/api/demo/orders/{id}/deliver` `{damaged}` (X-Admin-Token) | `demoDeliver` | `useDemoDeliver` | `OrderView` | F10/F13 |
+| POST `/api/demo/orders/{id}/fast-forward` `{timer}` (X-Admin-Token) | `fastForward` | `useFastForward` | `OrderView` | F13 (T11/T12) |
 | GET `/ui/return?order=` | browser only | - | 303 to `FRONTEND_URL/?order=<id>` | F09: read `?order=` on load |
+| POST `/payments/tbc/callback` | TBC only | - | 200 `{}`; status re-read with GET | backend only |
+| GET `/` | browser only | - | fallback HTML page | - |
+
+Interactive reference: `http://localhost:8000/docs`, grouped by tag (health, agent, mandates, orders, audit, llm, admin, demo, payments, ui). `backend/tests/test_api_docs.py` fails when an `/api` route is missing from this table.
+
+Operator token (AI-65): when the backend sets `ADMIN_TOKEN`, `/api/admin/*` and `/api/demo/*` need header `X-Admin-Token` (401 otherwise; `health.admin_open` is false). On a 401 from those routes the client asks the operator for the token (dialog), keeps it in `sessionStorage` only and retries once. `/api/orders/{id}/human` stays open (human console).
 
 Error bodies: `ServiceError` -> `{"error": "<Georgian>"}`, `HTTPException` -> `{"detail": "..."}`, 422 -> `{"detail": [{msg}]}`. The client turns every one into `ApiError(kind, status, message, step?)`; mutations toast `message` through the global `MutationCache`.
 
