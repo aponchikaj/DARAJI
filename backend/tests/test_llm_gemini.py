@@ -196,3 +196,66 @@ async def test_retries_on_504_deadline():
     llm, models = gemini([api_error(504), ok])
     r = await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
     assert r.content[0].text == "ok" and len(models.calls) == 2
+
+
+# --- AI-01: error taxonomy -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "code,kind", [(429, "unavailable"), (503, "unavailable"), (500, "unavailable"), (401, "auth"), (400, "invalid")]
+)
+async def test_error_kinds_after_retries(code, kind):
+    llm, models = gemini([api_error(code)] * 4)
+    with pytest.raises(LLMError) as e:
+        await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert e.value.kind == kind and e.value.retryable is (kind == "unavailable")
+
+
+@pytest.mark.parametrize(
+    "resp,kind",
+    [
+        (NS(candidates=[candidate([], finish="SAFETY")]), "refused"),
+        (NS(candidates=[candidate([types.Part(text="{")], finish="MAX_TOKENS")]), "truncated"),
+        (NS(candidates=[candidate([types.Part(text="not json")])]), "invalid"),
+    ],
+)
+async def test_json_error_kinds_never_retryable(resp, kind):
+    llm, _ = gemini([resp])
+    with pytest.raises(LLMError) as e:
+        await llm.json_from_images(system="s", prompt="p", images=[], schema={})
+    assert e.value.kind == kind and not e.value.retryable
+
+
+async def test_missing_key_is_auth():
+    with pytest.raises(LLMError) as e:
+        await GeminiLLM(api_key=None).chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert e.value.kind == "auth" and not e.value.retryable
+
+
+def quota_error(seconds: str):
+    return errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "message": "quota",
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": seconds}],
+            }
+        },
+    )
+
+
+async def test_long_429_hint_raises_unavailable_instead_of_sleeping():
+    """With a backup the primary is built with max_retry_sleep=2: a 20 s quota hint switches at once."""
+    llm, models = gemini([quota_error("20s"), NS(candidates=[candidate([types.Part(text="late")])])], retries=1)
+    llm.max_retry_sleep = 2.0
+    with pytest.raises(LLMError) as e:
+        await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert e.value.kind == "unavailable" and len(models.calls) == 1
+
+
+async def test_success_sets_last_model():
+    llm, _ = gemini([NS(candidates=[candidate([types.Part(text="ok")])])])
+    await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert llm.last_provider == "gemini" and llm.last_model == "gemini-test"

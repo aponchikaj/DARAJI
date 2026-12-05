@@ -82,3 +82,48 @@ def _order():
         created_at=now,
         updated_at=now,
     )
+
+
+async def test_missing_key_is_auth_kind_and_not_retryable(no_key):
+    with pytest.raises(LLMError) as e:
+        await no_key.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert e.value.kind == "auth" and not e.value.retryable
+
+
+def test_error_taxonomy_subclasses_keep_llm_error_and_message():
+    from daraji_backend.agent.llm import LLMAuth, LLMInvalid, LLMRefused, LLMTruncated, LLMUnavailable
+
+    for cls, kind in [
+        (LLMUnavailable, "unavailable"),
+        (LLMRefused, "refused"),
+        (LLMTruncated, "truncated"),
+        (LLMInvalid, "invalid"),
+        (LLMAuth, "auth"),
+    ]:
+        exc = cls("ქართული ტექსტი")
+        assert isinstance(exc, LLMError) and exc.kind == kind and str(exc) == "ქართული ტექსტი"
+        assert exc.retryable is (kind == "unavailable")
+    assert LLMError("x").kind == "invalid" and LLMError("x", kind="unavailable").retryable
+
+
+async def test_anthropic_status_errors_map_to_kinds(monkeypatch):
+    import anthropic
+    import httpx
+
+    def status(code):
+        req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        return anthropic.APIStatusError(f"e{code}", response=httpx.Response(code, request=req), body=None)
+
+    for exc, kind in [
+        (
+            anthropic.RateLimitError(
+                "rl", response=httpx.Response(429, request=httpx.Request("POST", "https://a")), body=None
+            ),
+            "unavailable",
+        ),
+        (status(529), "unavailable"),
+        (status(401), "auth"),
+        (status(400), "invalid"),
+        (anthropic.APIConnectionError(request=httpx.Request("POST", "https://a")), "unavailable"),
+    ]:
+        assert LLM._map_error(exc).kind == kind

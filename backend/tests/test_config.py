@@ -18,6 +18,14 @@ TEAM_KEYS = (
     "PUBLIC_BASE_URL",
     "FRONTEND_URL",
     "MERCHANT_B_MCP_URL",
+    "LLM_FALLBACK_PROVIDER",
+    "GROQ_API_KEY",
+    "GROQ_MODEL",
+    "LLM_FORCE_FALLBACK",
+    "LLM_FAULT_INJECT",
+    "LLM_CALL_TIMEOUT_S",
+    "PAYMENTS_ENABLED",
+    "MAX_SPEND_PER_HOUR",
 )
 
 
@@ -78,6 +86,12 @@ def test_team_env_example_loads_as_is():
         ("PARTIAL_CAPTURE_DISCOUNT_PERCENT", "150"),
         ("TBC_EXPIRATION_MINUTES", "30"),
         ("INSPECTOR_MIN_CONFIDENCE", "1.5"),
+        ("LLM_FALLBACK_PROVIDER", "openai"),
+        ("LLM_FAULT_INJECT", "503"),
+        ("LLM_CALL_TIMEOUT_S", "0"),
+        ("LLM_BREAKER_FAILURES", "0"),
+        ("MAX_SPEND_PER_HOUR", "0"),
+        ("MAX_SPEND_PER_DAY", "-5"),
     ],
 )
 def test_invalid_values_fail_at_startup(monkeypatch, key, value):
@@ -115,3 +129,39 @@ def test_llm_model_default_per_provider(monkeypatch, provider, model, expected):
     monkeypatch.setenv("LLM_PROVIDER", provider)
     monkeypatch.setenv("LLM_MODEL", model)
     assert Settings(_env_file=None).llm_model == expected
+
+
+def test_groq_backup_and_guardrail_defaults():
+    s = Settings(_env_file=None)
+    assert s.LLM_FALLBACK_PROVIDER == "" and s.GROQ_API_KEY == ""  # empty = no backup
+    assert s.groq_model == "openai/gpt-oss-120b" and s.groq_vision_model == "qwen/qwen3.8-27b"
+    assert s.groq_classifier_model == "openai/gpt-oss-20b"
+    assert s.LLM_CALL_TIMEOUT_S == 20 and s.LLM_BREAKER_FAILURES == 3 and s.LLM_BREAKER_COOLDOWN_S == 30
+    assert s.LLM_FORCE_FALLBACK is False and s.LLM_FAULT_INJECT == ""
+    assert s.PAYMENTS_ENABLED is True and s.MAX_SPEND_PER_HOUR == 1000 and s.MAX_SPEND_PER_DAY == 3000
+
+
+def test_groq_settings_load_from_env_local(tmp_path):
+    (tmp_path / ".env.local").write_text(
+        "LLM_FALLBACK_PROVIDER=groq\nGROQ_API_KEY=gsk_secret\nGROQ_MODEL=llama-3.3-70b-versatile\n"
+        "LLM_FAULT_INJECT=timeout\nLLM_FORCE_FALLBACK=true\n",
+        encoding="utf-8",
+    )
+    s = Settings(_env_file=tmp_path / ".env.local")
+    assert s.LLM_FALLBACK_PROVIDER == "groq" and s.GROQ_API_KEY == "gsk_secret"
+    assert s.groq_model == "llama-3.3-70b-versatile" and s.LLM_FAULT_INJECT == "timeout" and s.LLM_FORCE_FALLBACK
+    assert "gsk_secret" not in repr(s) and "gsk_secret" not in str(s)  # keys never in repr / logs
+
+
+def test_groq_as_primary_provider(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    s = Settings(_env_file=None)
+    assert s.llm_model == "openai/gpt-oss-120b" and s.vision_model == "openai/gpt-oss-120b"
+
+
+def test_env_example_has_no_backup_by_default():
+    from daraji_backend.config import BACKEND_DIR
+
+    s = Settings(_env_file=BACKEND_DIR / ".env.example")
+    assert s.LLM_FALLBACK_PROVIDER == "" and s.GROQ_API_KEY == "" and s.LLM_FAULT_INJECT == ""
+    assert s.PAYMENTS_ENABLED is True and s.LLM_CALL_TIMEOUT_S == 20

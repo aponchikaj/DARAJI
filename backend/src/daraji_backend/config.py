@@ -45,13 +45,25 @@ class Settings(BaseSettings):
     CLOUDINARY_FOLDER: str = "daraji/deliveries"
 
     # --- LLM
-    LLM_PROVIDER: Literal["gemini", "anthropic", "mock"] = "gemini"
-    LLM_API_KEY: str = ""
-    LLM_MODEL: str = ""  # empty = provider default (gemini-3.5-flash-lite / claude-opus-5)
+    LLM_PROVIDER: Literal["gemini", "anthropic", "groq", "mock"] = "gemini"
+    LLM_API_KEY: str = Field("", repr=False)
+    LLM_MODEL: str = ""  # empty = provider default (gemini-3.5-flash-lite / claude-opus-5 / openai/gpt-oss-120b)
     LLM_VISION_MODEL: str = ""  # empty = the chat model
     LLM_TEMPERATURE: float | None = None  # Gemini: Inspector + classifier only. Claude: not sent (rejected)
     AGENT_MAX_STEPS: int = Field(12, gt=0)
     INJECTION_CLASSIFIER: bool = False  # injection filter layer 3 (extra LLM call, only tightens)
+    LLM_CALL_TIMEOUT_S: float = Field(20, gt=0)  # outer limit per LLM call, retries included; timeout = unavailable
+
+    # --- LLM backup (Groq): used only when the primary is unavailable (429, 5xx, timeout, connection)
+    LLM_FALLBACK_PROVIDER: Literal["", "groq"] = ""  # empty = no backup
+    GROQ_API_KEY: str = Field("", repr=False)  # backend only, .env.local only
+    GROQ_MODEL: str = ""  # empty = openai/gpt-oss-120b (chat / tool loop)
+    GROQ_VISION_MODEL: str = ""  # empty = qwen/qwen3.8-27b (Inspector, max 3 images)
+    GROQ_CLASSIFIER_MODEL: str = ""  # empty = openai/gpt-oss-20b (text-only JSON: injection classifier)
+    LLM_BREAKER_FAILURES: int = Field(3, ge=1)  # consecutive outages before the primary is skipped
+    LLM_BREAKER_COOLDOWN_S: float = Field(30, ge=0)  # how long the primary is skipped, then one probe call
+    LLM_FORCE_FALLBACK: bool = False  # demo: every call goes to the backup
+    LLM_FAULT_INJECT: Literal["", "429", "timeout", "500"] = ""  # demo/tests: the primary fails before calling out
 
     # --- Merchants (MCP, streamable HTTP)
     MERCHANT_A_MCP_URL: str = "http://localhost:8101/mcp"
@@ -70,9 +82,15 @@ class Settings(BaseSettings):
     HOLD_MAX_DAYS: float = Field(7, gt=0)
     AUTO_CAPTURE_HOURS: float = Field(24, gt=0)
     INSPECTOR_MIN_CONFIDENCE: float = Field(0.8, ge=0, le=1)
+    INSPECTOR_SAMPLES: int = Field(3, ge=1, le=5)  # capture only when every sample says "fine"
     PARTIAL_CAPTURE_DISCOUNT_PERCENT: float = Field(15, gt=0, lt=100)
     AUTO_APPROVE_LIMIT: float = Field(150, gt=0)  # default mandate limit above which a human approves
     AUTO_REFUND_LIMIT: float = Field(300, gt=0)  # max amount released automatically on a clear defect
+
+    # --- Spending guardrails (read by the policy engine)
+    PAYMENTS_ENABLED: bool = True  # kill switch: false = no new payment is created
+    MAX_SPEND_PER_HOUR: float = Field(1000.0, gt=0)
+    MAX_SPEND_PER_DAY: float = Field(3000.0, gt=0)
 
     # --- Local files
     KEY_DIR: str = str(BACKEND_DIR / "keys")
@@ -95,11 +113,25 @@ class Settings(BaseSettings):
     def llm_model(self) -> str:
         if self.LLM_MODEL:
             return self.LLM_MODEL
+        if self.LLM_PROVIDER == "groq":
+            return self.groq_model
         return {"gemini": "gemini-3.5-flash-lite", "anthropic": "claude-opus-5"}.get(self.LLM_PROVIDER, "")
 
     @property
     def vision_model(self) -> str:
         return self.LLM_VISION_MODEL or self.llm_model
+
+    @property
+    def groq_model(self) -> str:
+        return self.GROQ_MODEL or "openai/gpt-oss-120b"
+
+    @property
+    def groq_vision_model(self) -> str:
+        return self.GROQ_VISION_MODEL or "qwen/qwen3.8-27b"
+
+    @property
+    def groq_classifier_model(self) -> str:
+        return self.GROQ_CLASSIFIER_MODEL or "openai/gpt-oss-20b"
 
 
 settings = Settings()
