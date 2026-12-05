@@ -79,7 +79,12 @@ async def test_sse_many_subscribers_and_a_publisher_leave_no_channels_behind():
         hub.publish(sid, "final", {"turn": 1})
 
     await asyncio.gather(*(publisher(sid) for sid in live))
-    await asyncio.sleep(0.05)
+    # wait for delivery instead of a fixed sleep: every live subscriber has its final event (max 5 s)
+    deadline = asyncio.get_running_loop().time() + 5
+    while asyncio.get_running_loop().time() < deadline:
+        if all(events and events[-1] == {"turn": 1} for (sid, _), events in got.items() if sid in live):
+            break
+        await asyncio.sleep(0.01)
     for (sid, _), events in got.items():
         assert [e.get("i") for e in events[:-1]] == list(range(25)) and events[-1] == {"turn": 1}, sid
     # half the clients drop by cancellation (the server task is cancelled), the rest disconnect cleanly

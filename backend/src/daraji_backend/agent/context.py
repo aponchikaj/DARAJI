@@ -92,7 +92,7 @@ def state_block(
 def _mask_result(content: Any) -> str:
     try:
         data = json.loads(content) if isinstance(content, str) else content
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, TypeError, RecursionError):  # ValueError: bad JSON or an int past 4300 digits
         return json.dumps({"masked": True}, ensure_ascii=False)
     if not isinstance(data, dict):
         return json.dumps({"masked": True}, ensure_ascii=False)

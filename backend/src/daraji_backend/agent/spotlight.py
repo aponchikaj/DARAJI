@@ -27,4 +27,7 @@ def wrap_untrusted(text: str, source: str, marker: str) -> str:
         if stripped == clean:
             break
         clean = stripped
+    # a dangling "<<abcd:..." (no ">>" of its own) would open a tag that swallows our closing tag, so no "<<" may
+    # remain: the only tag starts in the output are the two below
+    clean = re.sub(r"<(?=<)", "< ", clean)
     return f"<<{marker}:{source}>>{clean}<</{marker}>>"

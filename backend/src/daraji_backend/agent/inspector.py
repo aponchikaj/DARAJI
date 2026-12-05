@@ -151,7 +151,12 @@ def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
     sev = [v for v in samples if severe(v)]
     if len(sev) >= majority:
         mism = sum(v.product_match == "mismatch" for v in sev) >= majority
-        base = next(v for v in sev if (v.product_match == "mismatch") == mism)
+        # the most definite agreeing sample, whatever the order: a "cannot_tell" field would turn the agreed defect
+        # into "unclear" for one sample order and into a release for another
+        base = min(
+            (v for v in sev if (v.product_match == "mismatch") == mism),
+            key=lambda v: (v.product_match == "cannot_tell", ("major", "minor", "none", "cannot_tell").index(v.damage)),
+        )
         return base.model_copy(update={"confidence": conf, "findings_ka": findings}), f"defect {len(sev)}/{n}"
     mins = [v for v in samples if minor(v)]
     if len(mins) >= majority and not sev:

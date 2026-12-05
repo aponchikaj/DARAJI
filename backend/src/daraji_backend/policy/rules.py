@@ -69,6 +69,8 @@ def real_discount(price: float, old_price: float | None, history: list[float] | 
     if not history:
         return claimed, None, None
     median = statistics.median(history)
+    if not median > 0:  # a zero/negative/NaN median says nothing about a discount (and must not divide by zero)
+        return claimed, None, None
     return claimed, (median - price) / median * 100, median
 
 
@@ -295,7 +297,7 @@ def _velocity_ok(total: float, ev: Evidence) -> tuple[bool, str]:
         (ev.max_spend_per_day, ev.spent_last_day, "ბოლო 24 საათში"),
     )
     for cap, spent, window in caps:
-        if cap is not None and spent + total > cap + 1e-9:
+        if cap is not None and not spent + total <= cap + 1e-9:  # a NaN spend or cap fails closed
             return False, (
                 f"ხარჯვის ლიმიტი: {window} დახარჯულია {spent:.2f} ₾, ამ შეკვეთით გახდება "
                 f"{spent + total:.2f} ₾, ლიმიტია {cap:.2f} ₾"
@@ -355,7 +357,7 @@ def _cashback_ok(checkout: CheckoutClaims, ev: Evidence) -> tuple[bool, str]:
         min_amount = float(promo.get("min_amount") or 0)
         valid_until = promo.get("valid_until")
         until = date.fromisoformat(valid_until) if valid_until else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # JSON ints past float range (10**400) overflow
         return False, unreadable
     if not math.isfinite(min_amount):
         return False, unreadable
