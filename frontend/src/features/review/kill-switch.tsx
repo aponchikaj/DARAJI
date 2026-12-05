@@ -2,6 +2,7 @@ import { Loader2, OctagonX, PlayCircle } from "lucide-react";
 import { useState } from "react";
 
 import { useHealth, usePaymentsSwitch } from "@/api/hooks";
+import { AdminLockHint } from "@/components/admin-token-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +32,7 @@ export function KillSwitch() {
       <Badge variant={enabled ? "secondary" : "destructive"}>
         <T>{enabled ? t.review.killActive : t.review.killStopped}</T>
       </Badge>
+      <AdminLockHint />
       <div className="ms-auto">
         {enabled ? (
           <Button

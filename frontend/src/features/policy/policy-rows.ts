@@ -1,4 +1,4 @@
-// Policy rows: P1-P10, then V1 (spend velocity) and K1 (kill switch), always all in order (Decision.rules).
+// Policy rows: P1-P10, P12 (intent match), then V1 (spend velocity) and K1 (kill switch), always all in order (Decision.rules).
 import { RULE_CODES, type Decision } from "@/api/schemas";
 
 export type RowStatus = "pass" | "deny" | "approval" | "unchecked";

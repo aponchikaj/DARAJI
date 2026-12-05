@@ -8,7 +8,7 @@ import { policyRows } from "./policy-rows";
 const decision = OrderView.parse(orderFixture).decision!;
 
 describe("policyRows", () => {
-  it("always returns P1..P10, V1, K1 in order", () =>
+  it("always returns P1..P10, P12, V1, K1 in order", () =>
     expect(policyRows(decision).map((r) => r.code)).toEqual([
       "P1",
       "P2",
@@ -20,6 +20,7 @@ describe("policyRows", () => {
       "P8",
       "P9",
       "P10",
+      "P12",
       "V1",
       "K1",
     ]));

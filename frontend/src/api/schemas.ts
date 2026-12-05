@@ -96,6 +96,7 @@ export const RULE_CODES = [
   "P8",
   "P9",
   "P10",
+  "P12", // intent match: the item is what the user asked for, not a pricier one
   "V1", // spend velocity cap (per hour / per day, across mandates)
   "K1", // kill switch: payments stopped by a person
 ] as const;
@@ -200,6 +201,7 @@ export const Health = z.object({
   llm: z.string(),
   llm_fallback: z.string().optional(), // "groq" when the backup model is configured
   payments_enabled: z.boolean().optional(), // false = kill switch on (rule K1)
+  admin_open: z.boolean().optional(), // false = admin/demo routes need X-Admin-Token (AI-65)
   llm_status: LlmStatus.nullable().optional(), // null = mock mode; missing = older backend
   audit_chain_ok: z.boolean(),
   audit_broken_at: z.number().nullable(),

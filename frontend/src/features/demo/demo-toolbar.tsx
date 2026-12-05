@@ -15,6 +15,10 @@ import {
   useFastForward,
   useCurrentOrder,
 } from "@/api/hooks";
+import {
+  AdminLockHint,
+  AdminTokenDialog,
+} from "@/components/admin-token-dialog";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { T } from "@/i18n/t";
@@ -22,7 +26,7 @@ import { useUi } from "@/store/ui";
 
 import { demoActions } from "./availability";
 
-/** Header button + Shift+D shortcut. */
+/** Header button + Shift+D shortcut. Also hosts the operator token dialog (always mounted). */
 export function DemoToggle() {
   const t = useT();
   const open = useUi((s) => s.demoToolbarOpen);
@@ -44,17 +48,20 @@ export function DemoToggle() {
   }, [toggle]);
 
   return (
-    <Button
-      variant={open ? "secondary" : "ghost"}
-      size="sm"
-      aria-pressed={open}
-      aria-keyshortcuts="Shift+D"
-      title={t.demo.shortcut}
-      onClick={toggle}
-    >
-      <FastForward aria-hidden />
-      <T>{t.demo.toggle}</T>
-    </Button>
+    <>
+      <AdminTokenDialog />
+      <Button
+        variant={open ? "secondary" : "ghost"}
+        size="sm"
+        aria-pressed={open}
+        aria-keyshortcuts="Shift+D"
+        title={t.demo.shortcut}
+        onClick={toggle}
+      >
+        <FastForward aria-hidden />
+        <T>{t.demo.toggle}</T>
+      </Button>
+    </>
   );
 }
 
@@ -85,6 +92,7 @@ export function DemoToolbar() {
           <T>{t.demo.order}</T>:{" "}
           <span className="font-mono">{orderId ?? "—"}</span>
         </span>
+        <AdminLockHint />
         <Button
           size="sm"
           variant="outline"

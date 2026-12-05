@@ -252,6 +252,17 @@ export const en: Dict = {
     actorNote:
       "The decision goes through the same policy engine and is logged as a human action.",
   },
+  admin: {
+    tokenTitle: "Operator token",
+    tokenHint:
+      "This control is protected. Enter the operator token; it is kept in this tab only.",
+    tokenLabel: "Token",
+    tokenWrong: "Wrong token. Try again.",
+    tokenSave: "Save and continue",
+    cancel: "Cancel",
+    locked: "Operator token",
+    lockedHint: "Admin and demo controls need the operator token",
+  },
   demo: {
     toggle: "Demo",
     title: "Demo controls",
@@ -341,6 +352,7 @@ export const en: Dict = {
     P8: "Injection filter",
     P9: "Auto-approve limit",
     P10: "One active payment",
+    P12: "Matches what you asked for",
     V1: "Spend limit per hour/day",
     K1: "Kill switch",
   },
