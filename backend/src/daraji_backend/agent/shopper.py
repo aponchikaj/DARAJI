@@ -57,6 +57,7 @@ from daraji_backend.orchestrator.service import Daraji, ServiceError
 from daraji_backend.policy.injection import quarantine_product_async, scan_with_classifier
 
 MAX_STEPS = 12
+CASHBACK_WORDS = ("ქეშბექ", "ქეშ-ბექ", "ქეშ ბექ", "კეშბექ", "cashback", "cash back", "cash-back", "qeshbek")
 MAX_TURN_LOG = 100  # AI-68: UI history kept per session (user + agent per entry)
 MAX_STEPS_KEPT = 240  # live steps kept per session (~20 full turns); older ones only bloat every save
 MAX_PRIOR_RESEARCH = 3  # AI-87: earlier pending switch recommendations still guarded
@@ -1133,6 +1134,13 @@ class Shopper:
             self.service.audit.append(None, "shopper", "tool_error", {"tool": name, "error": repr(exc)[:300]})
             return {"ok": False, "error": f"შიდა შეცდომა ({type(exc).__name__}); სცადე სხვა გზა"}
 
+    @staticmethod
+    def _user_mentioned(s: Session, words: tuple[str, ...]) -> bool:
+        """True when any of the user's own messages in this session contains one of `words` (casefolded)."""
+        texts = [m["content"] for m in s.messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        blob = " ".join(texts).casefold()
+        return any(w in blob for w in words)
+
     async def _t_propose_mandate(
         self,
         s: Session,
@@ -1144,6 +1152,13 @@ class Shopper:
     ) -> dict:
         from datetime import date
 
+        notes: list[str] = []
+        if require_cashback and not self._user_mentioned(s, CASHBACK_WORDS):
+            # a discount (ფასდაკლება) is not cashback: requiring cashback would push every buy into approval (P7)
+            require_cashback = False
+            notes.append(
+                "require_cashback set to false: the user did not ask for cashback (a discount is not cashback)"
+            )
         terms = MandateTerms(
             max_amount=max_amount,
             categories=categories,
@@ -1164,6 +1179,7 @@ class Shopper:
             "mandate_id": m.mandate_id,
             "status": "მომხმარებლის ხელმოწერას ელოდება",
             "terms": terms.model_dump(mode="json"),
+            **({"notes": notes} if notes else {}),
         }
 
     async def _t_search_products(

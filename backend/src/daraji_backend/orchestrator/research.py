@@ -34,6 +34,8 @@ from daraji_backend.util.clock import today_tbilisi
 HONEST_DISCOUNT_GAP_PTS = 10.0  # P6: claimed vs real discount may differ by at most 10 points
 SIMILAR_PRICE_BAND = (0.5, 1.6)  # an equivalent product costs 50%..160% of the chosen one
 GENERIC_TAGS = {"ყურსასმენი", "headphones", "აქსესუარი", "accessories"}
+# connectivity words: shared by most headphones, they say nothing about the product class (anc, sport, buds)
+WEAK_TAGS = {"უსადენო", "wireless", "bluetooth"}
 TRUST_WINDOW_DAYS = 7  # AI-85: how far back the audit counts lies
 AUDIT_PAGE = 500
 AUDIT_MAX_PAGES = 40  # 20k entries per scan at most: the newest ones (the scan starts AUDIT_CAP below the head)
@@ -304,7 +306,13 @@ def is_similar(chosen: dict, other: dict) -> bool:
         return False
     a = _tags(chosen) - GENERIC_TAGS
     b = _tags(other) - GENERIC_TAGS
-    return bool(a & b) or not a  # no specific tags on the chosen product: same category + price band is enough
+    strong_a, strong_b = a - WEAK_TAGS, b - WEAK_TAGS
+    if strong_a:  # the chosen product has a class (anc, sport, buds, studio, wired): the alternative must share it
+        return bool(strong_a & strong_b)
+    weak_a = a & WEAK_TAGS
+    if weak_a:  # e.g. plain wireless headphones: any wireless product of the category and price band
+        return bool(weak_a & b)
+    return True  # no specific tags on the chosen product: same category + price band is enough
 
 
 def apply_mandate(o: Offer, max_amount: float | None, deadline: date | None) -> None:
