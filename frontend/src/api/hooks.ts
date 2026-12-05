@@ -5,9 +5,11 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { useUi } from "@/store/ui";
 
+import { ApiError } from "./client";
 import { api } from "./endpoints";
 import {
   TERMINAL_STATES,
@@ -75,6 +77,39 @@ export function useOrder(orderId: string | null | undefined) {
     refetchInterval: (q) =>
       q.state.data && isSettled(q.state.data.state) ? false : POLL_ORDER_MS,
   });
+}
+
+/** The backend no longer knows this id (demo reset switched schema): drop it from the UI store. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+function useForgetOnNotFound(
+  error: unknown,
+  id: string | null,
+  forget: (id: null) => void,
+) {
+  useEffect(() => {
+    if (id && isNotFound(error)) forget(null);
+  }, [error, id, forget]);
+}
+
+/** The order selected in the UI store, polled until it settles; cleared if the backend lost it. */
+export function useCurrentOrder() {
+  const id = useUi((s) => s.currentOrderId);
+  const setOrder = useUi((s) => s.setOrder);
+  const query = useOrder(id);
+  useForgetOnNotFound(query.error, id, setOrder);
+  return query;
+}
+
+/** The mandate selected in the UI store; cleared if the backend lost it. */
+export function useCurrentMandate() {
+  const id = useUi((s) => s.currentMandateId);
+  const setMandate = useUi((s) => s.setMandate);
+  const query = useMandate(id);
+  useForgetOnNotFound(query.error, id, setMandate);
+  return query;
 }
 
 export function useMandate(mandateId: string | null | undefined) {

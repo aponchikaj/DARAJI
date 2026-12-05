@@ -10,7 +10,7 @@ import {
 import { useEffect } from "react";
 import { useSearchParams } from "react-router";
 
-import { useOrder, useRefreshPayment } from "@/api/hooks";
+import { useCurrentOrder, useRefreshPayment } from "@/api/hooks";
 import type { OrderView } from "@/api/schemas";
 import { Ka } from "@/components/ka";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -26,6 +26,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { T, useLocale, useT } from "@/i18n";
 import { formatGel } from "@/lib/format";
+import { safeHttpUrl } from "@/lib/safe-url";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
@@ -109,7 +110,7 @@ export function OrderStatus() {
   const t = useT();
   const orderId = useUi((s) => s.currentOrderId);
   const setOrder = useUi((s) => s.setOrder);
-  const order = useOrder(orderId);
+  const order = useCurrentOrder();
   const refresh = useRefreshPayment();
 
   if (!orderId) return null;
@@ -128,6 +129,7 @@ export function OrderStatus() {
   }
 
   const o = order.data;
+  const payUrl = safeHttpUrl(o.approval_url);
   const item = o.checkout.items[0];
   return (
     <Card>
@@ -154,15 +156,11 @@ export function OrderStatus() {
 
         <Money order={o} />
 
-        {o.state === "PAYMENT_CREATED" && o.approval_url && (
+        {o.state === "PAYMENT_CREATED" && payUrl && (
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
               <Button asChild>
-                <a
-                  href={o.approval_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
+                <a href={payUrl} target="_blank" rel="noopener noreferrer">
                   <T>{t.order.payOnTbc}</T>
                   <ExternalLink aria-hidden />
                 </a>

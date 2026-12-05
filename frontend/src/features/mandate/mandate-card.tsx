@@ -1,7 +1,7 @@
 import { FileSignature, Loader2, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { useConfirmMandate, useMandate } from "@/api/hooks";
+import { useConfirmMandate, useCurrentMandate } from "@/api/hooks";
 import type { OpenMandate } from "@/api/schemas";
 import { Ka } from "@/components/ka";
 import { T, useLocale, useT } from "@/i18n";
@@ -50,16 +50,10 @@ function StatusBadge({ status }: { status: OpenMandate["status"] }) {
 }
 
 /** The mandate the agent works under: terms, status, and the user's signature. */
-export function MandateCard({
-  mandateId,
-  onNew,
-}: {
-  mandateId: string;
-  onNew?: () => void;
-}) {
+export function MandateCard({ onNew }: { onNew?: () => void }) {
   const t = useT();
   const locale = useLocale();
-  const mandate = useMandate(mandateId);
+  const mandate = useCurrentMandate();
   const confirm = useConfirmMandate();
 
   if (mandate.isPending) return <Skeleton className="h-64 w-full rounded-xl" />;

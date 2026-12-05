@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
-import { useApprove, useDeny, useOrder } from "@/api/hooks";
+import { useApprove, useCurrentOrder, useDeny } from "@/api/hooks";
 import { Ka } from "@/components/ka";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,6 @@ import {
 import { PolicyPanel } from "@/features/policy/policy-panel";
 import { T, useLocale, useT } from "@/i18n";
 import { formatDay, formatGel } from "@/lib/format";
-import { useUi } from "@/store/ui";
 
 /**
  * Opens by itself when the current order needs the user's approval (P6/P9 NEEDS_APPROVAL).
@@ -25,8 +24,7 @@ import { useUi } from "@/store/ui";
 export function ApprovalDialog() {
   const t = useT();
   const locale = useLocale();
-  const orderId = useUi((s) => s.currentOrderId);
-  const order = useOrder(orderId).data;
+  const order = useCurrentOrder().data;
   const approve = useApprove({ silent: true });
   const deny = useDeny({ silent: true });
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);

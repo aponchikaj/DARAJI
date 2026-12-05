@@ -13,7 +13,7 @@ import {
   useDemoDeliver,
   useDemoReset,
   useFastForward,
-  useOrder,
+  useCurrentOrder,
 } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { T, useT } from "@/i18n";
@@ -62,7 +62,7 @@ export function DemoToolbar() {
   const t = useT();
   const open = useUi((s) => s.demoToolbarOpen);
   const orderId = useUi((s) => s.currentOrderId);
-  const order = useOrder(orderId).data;
+  const order = useCurrentOrder().data;
   const deliver = useDemoDeliver();
   const forward = useFastForward();
   const reset = useDemoReset();

@@ -10,7 +10,12 @@ import {
 import { useState } from "react";
 
 import { ApiError } from "@/api/client";
-import { useCompare, useMandate, useOrder, usePurchase } from "@/api/hooks";
+import {
+  useCompare,
+  useCurrentMandate,
+  useCurrentOrder,
+  usePurchase,
+} from "@/api/hooks";
 import type { CompareItem } from "@/api/schemas";
 import { Ka } from "@/components/ka";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -162,8 +167,8 @@ export function ComparisonPanel() {
   const [submitted, setSubmitted] = useState("");
   const compare = useCompare(submitted);
   const mandateId = useUi((s) => s.currentMandateId);
-  const mandate = useMandate(mandateId).data;
-  const current = useOrder(useUi((s) => s.currentOrderId)).data;
+  const mandate = useCurrentMandate().data;
+  const current = useCurrentOrder().data;
   const purchase = usePurchase({ silent: true });
   const [fakeStock, setFakeStock] = useState<Set<string>>(new Set());
   const [buyingKey, setBuyingKey] = useState<string | null>(null);
