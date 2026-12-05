@@ -1,0 +1,693 @@
+{
+  "meta": {
+    "title": "DARAJI AI agent improvement plan",
+    "date": "2026-12-05",
+    "assignee": "Lazare",
+    "provider_decision": "Gemini primary, Groq backup",
+    "tiers": {
+      "critical": "Critical path before the demo (Sun 6 Dec, done by 13:00 Tbilisi, video + repo due 15:00)",
+      "P0": "Before the demo if time allows, after every critical task is done",
+      "P1": "Soon after the hackathon (finals prep, week of 7 Dec)",
+      "P2": "Later, product hardening"
+    },
+    "effort_minutes": {"S": 60, "M": 180, "L": 480}
+  },
+  "epics": [
+    {"key": "E1", "name": "E1 LLM providers and resilience (Gemini + Groq)", "summary": "Gemini stays primary; Groq becomes the backup behind one interface, with a circuit breaker, timeouts, fault injection for the demo and an audit of which provider answered. Research: 05-groq-fallback.md, 04 section 5."},
+    {"key": "E2", "name": "E2 Agent loop and context engineering", "summary": "Make the Shopper tool loop reliable: state block per turn, Tbilisi clock, better tool descriptions, deterministic pre-purchase check, reply language, history masking and compaction, persistent sessions. Research: 01-agent-architecture-and-context.md."},
+    {"key": "E3", "name": "E3 Retrieval and product search (RAG)", "summary": "Fix Georgian-aware search first (lexical, aliases, ranking), give the agent promo terms and a small FAQ, then add embeddings + pgvector hybrid search and a cited knowledge base after the hackathon. Research: 02-rag-and-retrieval.md."},
+    {"key": "E4", "name": "E4 Agent security and AP2", "summary": "Close the injection paths that bypass the filter (typed fields, Unicode tricks), add a red-team suite with attack success rate, kill switch and velocity caps, AP2 fixes, intent-match rule. Research: 03-agent-security-and-agentic-payments.md."},
+    {"key": "E5", "name": "E5 Inspector (vision) reliability", "summary": "False capture is the costly error: reference catalog image, 3-sample agreement before capture, labeled photo set with metrics, perceptual hash, text-in-image flag. Research: 04 section 2, 03 section 2."},
+    {"key": "E6", "name": "E6 Evals and observability", "summary": "Real-LLM golden-set evals with deterministic graders and pass^k, an llm_calls table (tokens, latency, cost, provider), prompt hashes in the audit, CI eval gate. Research: 04-evals-observability-and-vision.md."}
+  ],
+  "tasks": [
+    {
+      "id": "AI-01", "epic": "E1", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "LLM error taxonomy: retryable vs fatal",
+      "src": ["GROQ-01", "LLM-01"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/tests/test_llm_errors.py", "backend/tests/test_llm_gemini.py"],
+      "why": "The fallback can only decide 'switch to Groq' if errors say whether the provider is unavailable (429 after retries, 5xx, timeout, connection) or the request itself is bad (401/403, invalid JSON, refusal). Today every failure is one LLMError with a Georgian message.",
+      "steps": [
+        "Add `kind` (unavailable | refused | truncated | invalid | auth) and `retryable: bool` to LLMError, or subclasses LLMUnavailable/LLMRefused/LLMTruncated/LLMInvalid that inherit LLMError so existing `except LLMError` keeps working.",
+        "Tag every raise in GeminiLLM._generate, _candidate, json_from_images and the anthropic LLM class.",
+        "Keep the Georgian user-facing message unchanged.",
+        "Extend tests: 429 after retries and 503 -> unavailable/retryable; 401 -> auth/not retryable; SAFETY finish -> refused; MAX_TOKENS -> truncated; bad JSON -> invalid."
+      ],
+      "acceptance": ["All existing LLM tests pass unchanged", "New tests cover each kind", "Refusal and invalid JSON are never retryable", "ruff clean"],
+      "depends": [], "refs": ["05-groq-fallback.md#5", "04-evals-observability-and-vision.md#4"]
+    },
+    {
+      "id": "AI-02", "epic": "E1", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Config: Groq backup settings and .env.example",
+      "src": ["GROQ-02"],
+      "files": ["backend/src/daraji_backend/config.py", "backend/.env.example", "backend/tests/test_config.py"],
+      "why": "Settings must load the backup provider from .env.local only; the repo is public.",
+      "steps": [
+        "Add LLM_FALLBACK_PROVIDER (\"\" | groq), GROQ_API_KEY, GROQ_MODEL (default openai/gpt-oss-120b), GROQ_VISION_MODEL, GROQ_CLASSIFIER_MODEL (default openai/gpt-oss-20b), LLM_CALL_TIMEOUT_S (12), LLM_BREAKER_FAILURES (3), LLM_BREAKER_COOLDOWN_S (30).",
+        "Re-check every Groq model id on console.groq.com/docs/models before writing defaults (research flagged that model ids were read through a summarizing fetch).",
+        "Add all vars to backend/.env.example with empty secrets and a comment block.",
+        "Test: empty LLM_FALLBACK_PROVIDER disables the backup; keys are never in repr/logs."
+      ],
+      "acceptance": ["Vars load from .env.local", "Empty value = disabled", "No key value committed", "Config test passes"],
+      "depends": [], "refs": ["05-groq-fallback.md#5.1"]
+    },
+    {
+      "id": "AI-03", "epic": "E1", "tier": "critical", "effort": "M", "area": "backend",
+      "title": "GroqLLM adapter with history conversion",
+      "src": ["GROQ-03", "ARCH-15"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/pyproject.toml"],
+      "why": "The Shopper and Inspector speak one interface (chat -> content blocks + stop_reason; json_from_images -> dict). Groq uses the OpenAI chat-completions format, so the Anthropic-shaped history must convert: tool_use -> assistant tool_calls, tool_result -> role 'tool' with tool_call_id. Gemini's GeminiContent.raw (thought signatures) cannot be replayed and must be rebuilt from blocks.",
+      "steps": [
+        "Add the official `groq` SDK (verify current version on PyPI) via `uv add groq`.",
+        "Implement GroqLLM.chat: convert system + messages + tools to OpenAI format; map response tool_calls back to SimpleNamespace blocks (type tool_use, id, name, input) and finish_reason to stop_reason (tool_calls -> tool_use, length -> max_tokens, stop -> end_turn).",
+        "Ignore GeminiContent.raw when converting; rebuild from the text/tool_use blocks.",
+        "Implement json_from_images with response_format json_schema strict on the vision model; enforce the image-count cap; base64 data URLs.",
+        "Map Groq errors to the AI-01 taxonomy (429 with retry-after, 5xx, 413 too large, 401)."
+      ],
+      "acceptance": ["Round trip with a fake client: tool call -> tool result -> final text", "A history recorded on Gemini (with raw) converts without error", "Strict json_schema request sent for the Inspector schema", "Error mapping tests green"],
+      "depends": ["AI-01", "AI-02"], "refs": ["05-groq-fallback.md#5.2", "01-agent-architecture-and-context.md"]
+    },
+    {
+      "id": "AI-04", "epic": "E1", "tier": "critical", "effort": "M", "area": "backend",
+      "title": "FallbackLLM with circuit breaker, wired in make_llm",
+      "src": ["GROQ-04", "LLM-02"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/orchestrator/app.py"],
+      "why": "If Gemini hits the free-tier quota mid-demo, the agent must keep working on Groq instead of showing 'agent unavailable'.",
+      "steps": [
+        "FallbackLLM(primary, backup) implements chat and json_from_images; on a retryable error from primary, call backup; non-retryable errors propagate.",
+        "Circuit breaker: after LLM_BREAKER_FAILURES consecutive unavailable errors skip primary for LLM_BREAKER_COOLDOWN_S, then probe once.",
+        "When a backup is configured build GeminiLLM with retries=1 and do not sleep on long 429 retry hints; switch instead.",
+        "make_llm returns FallbackLLM when LLM_FALLBACK_PROVIDER=groq; expose `last_provider`/`last_model` for audit.",
+        "If both fail, raise one LLMError with a clear Georgian message."
+      ],
+      "acceptance": ["Primary 429 -> backup answers within the call timeout", "Refusal never triggers fallback", "Breaker opens after N failures and probes after cooldown (tests with a fake clock)", "Without Groq config behaviour is identical to today"],
+      "depends": ["AI-03"], "refs": ["05-groq-fallback.md#5.3", "04-evals-observability-and-vision.md#5"]
+    },
+    {
+      "id": "AI-05", "epic": "E1", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Per-call timeouts and latency budget",
+      "src": ["LLM-04"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/config.py"],
+      "why": "A hung call blocks a chat turn on stage. Gemini has a 30 s HTTP timeout and up to 3 retries with sleeps; worst case is over a minute.",
+      "steps": [
+        "Wrap each provider call in asyncio.wait_for(LLM_CALL_TIMEOUT_S); a timeout is `unavailable` (retryable).",
+        "Cap total retry sleep per call when a backup exists.",
+        "After a rehearsal, read p95 latency from llm_calls (AI-49) or logs and note it in the runbook."
+      ],
+      "acceptance": ["A fake slow client times out at the configured value and falls back", "p95 per step recorded after rehearsal"],
+      "depends": ["AI-01"], "refs": ["04-evals-observability-and-vision.md#5"]
+    },
+    {
+      "id": "AI-06", "epic": "E1", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Fault injection flags and demo runbook for the fallback",
+      "src": ["GROQ-06"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/config.py", "docs/plans/database/demo-day-checklist.md"],
+      "why": "Judges score stability; showing a live provider failure that the system survives is a strong demo moment. It must be triggerable on purpose and never from HTTP.",
+      "steps": [
+        "LLM_FORCE_FALLBACK=true routes everything to Groq; LLM_FAULT_INJECT=429|timeout makes the primary fail.",
+        "Read flags from settings only (not from any request).",
+        "Write the 4-line runbook: how to flip, what the audit shows, what to say."
+      ],
+      "acceptance": ["Each flag routes to Groq in a test", "No API route can toggle them", "Runbook added"],
+      "depends": ["AI-04"], "refs": ["05-groq-fallback.md#7"]
+    },
+    {
+      "id": "AI-07", "epic": "E1", "tier": "critical", "effort": "M", "area": "backend",
+      "title": "Groq tests: offline unit, fault injection, live smoke",
+      "src": ["GROQ-07", "GROQ-08"],
+      "files": ["backend/tests/test_llm_groq.py", "backend/pyproject.toml", "backend/scripts/check_llm.py"],
+      "why": "The fallback only runs when something is already going wrong; it must be proven before the demo.",
+      "steps": [
+        "Offline tests with a fake Groq client: conversion, tool round trip, json schema, error map, breaker.",
+        "Fault-injection test: primary raises 429 -> backup answers -> audit entry says provider groq.",
+        "Register pytest marker `llm`; live smoke (tool call + Georgian prompt) skipped without GROQ_API_KEY.",
+        "Add a groq mode to scripts/check_llm.py that never prints the key."
+      ],
+      "acceptance": ["`uv run pytest` green offline", "`uv run pytest -m llm` passes with a key", "check_llm groq prints model + OK"],
+      "depends": ["AI-04", "AI-50"], "refs": ["05-groq-fallback.md#6"]
+    },
+    {
+      "id": "AI-08", "epic": "E1", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "Inspector rehearsal on Groq vision (preview model)",
+      "src": ["GROQ-09"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py"],
+      "why": "Groq's only vision model was reported as preview; strict json_schema may reject the verdict schema. Know before the demo whether the Inspector can fall back or must go to human review.",
+      "steps": [
+        "Verify the current Groq vision model id and limits (images per request, size).",
+        "Send demo_assets/mock_broken.jpg and mock_ok.jpg through GroqLLM.json_from_images with VERDICT_SCHEMA.",
+        "If strict mode rejects the schema, adjust (all required, additionalProperties false) or disable vision fallback and rely on AI-13."
+      ],
+      "acceptance": ["One real verdict returned and validated by the Verdict model, or a written decision to disable vision fallback"],
+      "depends": ["AI-03"], "refs": ["05-groq-fallback.md#2"]
+    },
+    {
+      "id": "AI-09", "epic": "E1", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Pin a chat session to the backup after a mid-loop switch",
+      "src": ["GROQ-12"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Switching providers back and forth inside one tool loop mixes formats and loses Gemini thought signatures.",
+      "steps": ["Store the active provider on Session for the rest of the turn", "Reset to primary at the next user turn when the breaker is closed", "Test with a Gemini history containing raw"],
+      "acceptance": ["A session that used Groq stays on Groq until the turn ends", "Test passes"],
+      "depends": ["AI-04"], "refs": ["05-groq-fallback.md#5.3"]
+    },
+    {
+      "id": "AI-10", "epic": "E1", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Token budget for the backup (Groq free-tier TPM)",
+      "src": ["GROQ-10"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/agent/llm.py"],
+      "why": "Research reports about 8K tokens per minute on Groq free tier for gpt-oss; system prompt + 6 tool schemas + history can exceed it in one turn.",
+      "steps": ["Count tokens of system + tools + history per request", "On the backup, cap history (masking from AI-18) and send slim tool descriptions", "Keep tool_use/tool_result pairs intact"],
+      "acceptance": ["A 12-step loop stays under the account TPM or is truncated without breaking pairing"],
+      "depends": ["AI-04", "AI-18"], "refs": ["05-groq-fallback.md#4"]
+    },
+    {
+      "id": "AI-11", "epic": "E1", "tier": "P1", "effort": "S", "area": "frontend",
+      "title": "UI badge: 'backup model' when Groq answered",
+      "src": ["GROQ-11"],
+      "files": ["frontend/src/features/chat/", "frontend/src/i18n/ka.ts", "frontend/src/i18n/en.ts", "frontend/src/api/"],
+      "why": "Transparency for the user and judges; also explains a slightly different reply style.",
+      "steps": ["Backend returns `provider` in the chat response (coordinate with Nika)", "Zod schema update", "Small badge in the chat bubble, strings in both dictionaries"],
+      "acceptance": ["Badge visible when provider is groq", "i18n key test passes", "npm run build and lint pass"],
+      "depends": ["AI-04"], "refs": ["05-groq-fallback.md"]
+    },
+    {
+      "id": "AI-12", "epic": "E1", "tier": "critical", "effort": "S", "area": "docs",
+      "title": "README: models, providers, real vs mocked AI parts",
+      "src": ["GROQ-13", "SEC-05 (README part)"],
+      "files": ["README.md"],
+      "why": "The submission README must name models and protocols and separate real from mocked.",
+      "steps": ["State Gemini primary model and Groq backup models (mark preview models)", "Real: tool calling, MCP, policy, audit, vision; mock: merchants, price history, AP2 imitation", "Link docs/research/ai-agent/"],
+      "acceptance": ["README section reviewed by Jaba", "No keys or private URLs"],
+      "depends": [], "refs": ["05-groq-fallback.md", "03-agent-security-and-agentic-payments.md#5"]
+    },
+    {
+      "id": "AI-13", "epic": "E1", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Vision verdicts from a non-primary model fail closed",
+      "src": ["LLM-03"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/policy/settlement.py"],
+      "why": "A weaker backup vision model must never auto-capture money; it may only ask for more evidence or route to human review.",
+      "steps": ["Mark Verdict source provider (outside the frozen contract or with Nika+Jaba approval)", "settlement: degraded verdict cannot yield capture_full", "Scenario test"],
+      "acceptance": ["Backup verdict never leads to CAPTURED", "Audit shows provider", "Reviewed by Jaba (touches settlement)"],
+      "depends": ["AI-04"], "refs": ["04-evals-observability-and-vision.md#5"]
+    },
+
+    {
+      "id": "AI-14", "epic": "E2", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Tbilisi clock helper and a <state> block every turn",
+      "src": ["ARCH-01"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/policy/gateway.py", "backend/src/daraji_backend/util/clock.py (new)"],
+      "why": "The agent re-derives mandate, checkouts and last decision from history, and gets only `date.today()` in server time. 'პარასკევამდე' needs the Tbilisi date and weekday; state in a fixed block survives history trimming.",
+      "steps": [
+        "util/clock.py: now_tbilisi() using ZoneInfo('Asia/Tbilisi'); replace date.today() in shopper and gateway.",
+        "Build a short <state> block per user turn: date, weekday (ka), mandate id/status/terms, open checkouts, blocked merchants, last decision.",
+        "Prepend it to the user message (volatile text last, system prompt stays byte-stable for caching)."
+      ],
+      "acceptance": ["Clock frozen at 23:30 UTC gives the next Tbilisi day", "State block present each turn (test)", "Shopper tests pass"],
+      "depends": [], "refs": ["01-agent-architecture-and-context.md#2"]
+    },
+    {
+      "id": "AI-15", "epic": "E2", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Rewrite tool descriptions: what, when, prerequisite, returns, errors",
+      "src": ["ARCH-02"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Each tool has one Georgian line. The model picks tools from descriptions; missing prerequisites (mandate must be active before request_purchase, reserve before checkout) and error codes (OUT_OF_STOCK, DENY) cause wasted steps.",
+      "steps": ["For each of the 6 tools write 5 parts", "Document error codes and the recovery ('OUT_OF_STOCK -> try the other merchant')", "Keep schemas unchanged so frontend/tests do not break"],
+      "acceptance": ["Every description has the 5 parts", "3 demo scenarios still pass", "Step count on the happy path not higher than before"],
+      "depends": [], "refs": ["01-agent-architecture-and-context.md#2", "tool-design skill"]
+    },
+    {
+      "id": "AI-16", "epic": "E2", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "Deterministic pre-purchase check before request_purchase",
+      "src": ["ARCH-03"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Catch obvious mistakes (no active mandate, unknown checkout, total over max) with a specific Georgian error the agent can act on, before calling the service. Policy stays authoritative; this only improves recovery.",
+      "steps": ["Check mandate active, checkout belongs to session, total <= max_amount", "Return {ok:false, error, hint}", "Do not duplicate Policy logic beyond these 3 checks"],
+      "acceptance": ["Over-limit checkout returns a specific error without service call", "Policy tests unchanged"],
+      "depends": [], "refs": ["01-agent-architecture-and-context.md#5"]
+    },
+    {
+      "id": "AI-17", "epic": "E2", "tier": "P0", "effort": "S", "area": "fullstack",
+      "title": "Reply language: English replies in English UI mode",
+      "src": ["ARCH-04"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/orchestrator/app.py", "frontend/src/features/chat/", "frontend/src/api/"],
+      "why": "The UI is bilingual but the agent always answers in Georgian.",
+      "steps": ["Frontend sends `lang` (ka|en) with each chat message", "State block includes reply_language", "System prompt: reply in reply_language; Georgian is default", "reasons_ka stay Georgian and render with <Ka>"],
+      "acceptance": ["EN mode gets English replies", "KA default unchanged", "build + lint + pytest pass"],
+      "depends": ["AI-14"], "refs": ["01-agent-architecture-and-context.md#7"]
+    },
+    {
+      "id": "AI-18", "epic": "E2", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Observation masking of old tool results",
+      "src": ["ARCH-05"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Session.messages grows without bound; old search results dominate context.",
+      "steps": ["After 2 rounds, replace old tool_result bodies with a one-line summary", "Never remove a tool_use without its tool_result"],
+      "acceptance": ["Old results shrink", "Pairing intact on Gemini and Groq"],
+      "depends": ["AI-14"], "refs": ["01-agent-architecture-and-context.md#2"]
+    },
+    {
+      "id": "AI-19", "epic": "E2", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Thinking level for the tool loop",
+      "src": ["ARCH-06"],
+      "files": ["backend/src/daraji_backend/agent/llm.py"],
+      "why": "GeminiLLM.chat sets no thinking_config; LOW may cut latency on simple tool steps.",
+      "steps": ["Add thinking_config to chat (configurable)", "Measure median step latency before/after on 3 scenarios"],
+      "acceptance": ["Latency comparison recorded", "Scenario results unchanged"],
+      "depends": ["AI-49"], "refs": ["01-agent-architecture-and-context.md#5"]
+    },
+    {
+      "id": "AI-20", "epic": "E2", "tier": "P1", "effort": "M", "area": "backend+db",
+      "title": "Persist chat sessions in Postgres",
+      "src": ["ARCH-08"],
+      "files": ["supabase/migrations/<ts>_chat_sessions.sql", "backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/orchestrator/service.py"],
+      "why": "Shopper.sessions is an in-memory dict: a restart loses chats and mandate links.",
+      "steps": ["Migration via daraji_admin.schema_steps, RLS on", "Store messages as JSON (blocks, not provider raw)", "Load on first access"],
+      "acceptance": ["Backend restart keeps history, mandate link and checkout ids"],
+      "depends": [], "refs": ["01-agent-architecture-and-context.md#4"]
+    },
+    {
+      "id": "AI-21", "epic": "E2", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "prepare_checkout: one tool for reserve + checkout",
+      "src": ["ARCH-09"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Consolidation removes a step and an ordering mistake on every happy path.",
+      "steps": ["New tool reserves then creates checkout", "OUT_OF_STOCK path audited as before", "Update frontend step labels"],
+      "acceptance": ["Happy path one step shorter", "Fake-stock scenario still switches merchant"],
+      "depends": ["AI-15"], "refs": ["01-agent-architecture-and-context.md#1"]
+    },
+    {
+      "id": "AI-22", "epic": "E2", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Summarization compaction for long chats",
+      "src": ["ARCH-10"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/agent/llm.py"],
+      "why": "Masking alone is not enough for multi-order chats.",
+      "steps": ["At a token threshold collapse old turns into a summary", "Mandate and checkout ids survive through the state block"],
+      "acceptance": ["Long synthetic chat stays under budget and still completes a purchase"],
+      "depends": ["AI-18"], "refs": ["01-agent-architecture-and-context.md#2"]
+    },
+    {
+      "id": "AI-23", "epic": "E2", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Georgian quality eval: prompt language and Gemini vs Groq",
+      "src": ["ARCH-11", "GROQ-14"],
+      "files": ["backend/tests/evals/", "backend/scripts/"],
+      "why": "No benchmark covers flash-lite or the Groq models in Georgian.",
+      "steps": ["20 Georgian prompts", "Compare Georgian-only vs English-instructions system prompt, on Gemini and Groq", "Score tool-call correctness and reply quality"],
+      "acceptance": ["Report table committed; decision on prompt language"],
+      "depends": ["AI-46"], "refs": ["01-agent-architecture-and-context.md#7", "05-groq-fallback.md#3"]
+    },
+    {
+      "id": "AI-24", "epic": "E2", "tier": "P2", "effort": "M", "area": "fullstack",
+      "title": "SSE stream for steps and reply text",
+      "src": ["ARCH-12"],
+      "files": ["backend/src/daraji_backend/orchestrator/app.py", "backend/src/daraji_backend/agent/shopper.py", "frontend/src/features/chat/"],
+      "why": "Polling works; streaming feels faster.",
+      "steps": ["SSE endpoint emitting step and text events", "Frontend EventSource with polling fallback"],
+      "acceptance": ["Steps arrive without polling", "Reduced motion unaffected"],
+      "depends": [], "refs": ["01-agent-architecture-and-context.md#6"]
+    },
+    {
+      "id": "AI-25", "epic": "E2", "tier": "P2", "effort": "M", "area": "backend+db",
+      "title": "User preferences memory (explicit, allowlisted)",
+      "src": ["ARCH-13", "ARCH-14", "RAG-12"],
+      "files": ["supabase/migrations/", "backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Remember budget habits, brands, delivery preferences across sessions without a free-text memory channel.",
+      "steps": ["user_preferences table, allowlisted keys", "remember_preference tool only on explicit user statement", "View/delete in UI", "Evaluate Mem0/Letta only if this proves insufficient"],
+      "acceptance": ["Stored only on explicit statement", "Viewable and deletable", "No merchant text or payment data stored"],
+      "depends": ["AI-20"], "refs": ["01-agent-architecture-and-context.md#4"]
+    },
+
+    {
+      "id": "AI-26", "epic": "E3", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Georgian-aware scored product search (stems, aliases, ranking)",
+      "src": ["RAG-01"],
+      "files": ["backend/src/daraji_backend/merchants/core.py"],
+      "why": "search_products is substring match on words > 2 chars: 'ყურსასმენები', 'ეარპოდსი', 'airpods' miss. With 10 products the defect is lexical, not semantic: no vector DB needed for the demo.",
+      "steps": ["Normalize (lowercase, NFKC), strip common Georgian suffixes (-ები, -ის, -ით, -ში...) for matching", "Alias table: airpods/ეარპოდსი, bluetooth/ბლუთუზი, headphones/ყურსასმენი...", "Score name > tags > category; sort by score; keep _summary shape"],
+      "acceptance": ["Listed queries return expected IDs", "Output shape unchanged", "Existing tests pass"],
+      "depends": [], "refs": ["02-rag-and-retrieval.md#1"]
+    },
+    {
+      "id": "AI-27", "epic": "E3", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "30-query retrieval golden set as a pytest",
+      "src": ["RAG-02"],
+      "files": ["backend/tests/retrieval/golden.json", "backend/tests/retrieval/test_search_quality.py"],
+      "why": "Measures AI-26 and every later search change (embeddings, hybrid).",
+      "steps": ["30 queries: Georgian, English, transliterated, typos, negatives", "Compute recall@3", "Fail under 0.9"],
+      "acceptance": ["recall@3 >= 0.9", "Negatives return empty", "Runs offline under 5 s"],
+      "depends": ["AI-26"], "refs": ["02-rag-and-retrieval.md#6"]
+    },
+    {
+      "id": "AI-28", "epic": "E3", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "category and color filters on search_products",
+      "src": ["RAG-05"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/merchants/core.py", "backend/src/daraji_backend/merchants/server.py"],
+      "why": "Lets the LLM turn 'შავი ყურსასმენი' into structured filters instead of free text.",
+      "steps": ["Optional category (enum) and color params", "Document in tool description", "Backward compatible"],
+      "acceptance": ["Agent uses the filter on a color query (trace)", "Old calls still work"],
+      "depends": ["AI-26"], "refs": ["02-rag-and-retrieval.md#4"]
+    },
+    {
+      "id": "AI-29", "epic": "E3", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "Promo terms tool for the agent (typed fields only)",
+      "src": ["RAG-03"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "get_promo_terms exists on MCP but the agent cannot call it, so it cannot explain cashback (P7).",
+      "steps": ["Add get_promo_terms tool: cashback_percent, min_amount, eligible_cards, excluded_categories, valid_until", "Promo free text only after the injection filter", "No change to P7 logic"],
+      "acceptance": ["Agent states cashback %, min amount and cards for a product", "Injected promo text stays quarantined"],
+      "depends": [], "refs": ["02-rag-and-retrieval.md#1"]
+    },
+    {
+      "id": "AI-30", "epic": "E3", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "Untrusted-text wrapper: provenance tags + datamarking (spotlighting)",
+      "src": ["RAG-04", "SEC-07 (part)"],
+      "files": ["backend/src/daraji_backend/agent/spotlight.py (new)", "backend/src/daraji_backend/agent/shopper.py", "backend/tests/scenarios/"],
+      "why": "Merchant prose that passes the filter still reaches the model as plain JSON. Wrapping it with a per-session random marker and a source tag tells the model it is data.",
+      "steps": ["wrap_untrusted(text, source) -> <merchant_data source=... marker=...>", "System prompt rule referencing the marker", "Adversarial catalog row test: tool calls unchanged, Policy still DENYs off-mandate"],
+      "acceptance": ["All merchant prose in tool results is wrapped", "Adversarial test passes"],
+      "depends": [], "refs": ["02-rag-and-retrieval.md#5", "03-agent-security-and-agentic-payments.md#1"]
+    },
+    {
+      "id": "AI-31", "epic": "E3", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "FAQ stopgap in the system prompt (5 items, ka + en)",
+      "src": ["RAG-06"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Users and judges will ask 'what happens to my money?'. Five fixed answers beat a KB for the demo.",
+      "steps": ["How the TBC hold works and when it is captured or released", "7-day / 24h timers", "What the photo check does", "Return rights (mark: not legal advice; verify the 14-day figure on matsne.gov.ge)", "How to reach a human"],
+      "acceptance": ["Agent answers each without tools in the right language"],
+      "depends": [], "refs": ["02-rag-and-retrieval.md#7"]
+    },
+    {
+      "id": "AI-32", "epic": "E3", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Embedding bake-off on the golden set",
+      "src": ["RAG-07"],
+      "files": ["backend/scripts/embed_bakeoff.py", "backend/src/daraji_backend/agent/llm.py"],
+      "why": "No published Georgian scores for Gemini embeddings; Jina v3 and Cohere list Georgian. Decide with data.",
+      "steps": ["Embed catalog + golden queries with gemini-embedding-001 (768), Jina v3, BGE-M3", "recall@3 and MRR table", "Pick one with a stated reason"],
+      "acceptance": ["Results table committed in docs/research/ai-agent/"],
+      "depends": ["AI-27"], "refs": ["02-rag-and-retrieval.md#2"]
+    },
+    {
+      "id": "AI-33", "epic": "E3", "tier": "P1", "effort": "M", "area": "db",
+      "title": "product_index table: pgvector halfvec + pg_trgm",
+      "src": ["RAG-08"],
+      "files": ["supabase/migrations/<ts>_product_index.sql"],
+      "why": "Storage for hybrid search; Postgres has no Georgian text config, so trigram + vector.",
+      "steps": ["Migration registered via schema_steps (copy signature from the core migration)", "RLS on, no anon/authenticated grants", "Exclude description from the index"],
+      "acceptance": ["supabase db reset applies it", "Security tests still pass"],
+      "depends": ["AI-32"], "refs": ["02-rag-and-retrieval.md#3"]
+    },
+    {
+      "id": "AI-34", "epic": "E3", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Hybrid search (trigram + vector, RRF) with fallback",
+      "src": ["RAG-09"],
+      "files": ["backend/src/daraji_backend/orchestrator/service.py", "backend/src/daraji_backend/merchants/", "backend/src/daraji_backend/agent/llm.py"],
+      "why": "Scales search beyond a handful of products and handles paraphrases.",
+      "steps": ["Indexer for both catalogs", "RRF SQL query", "Fallback to AI-26 matcher if DB or embedding API is down", "Live price/stock still from merchant MCP"],
+      "acceptance": ["Golden recall@3 not below AI-26", "Clean fallback"],
+      "depends": ["AI-33"], "refs": ["02-rag-and-retrieval.md#3"]
+    },
+    {
+      "id": "AI-35", "epic": "E3", "tier": "P1", "effort": "M", "area": "fullstack",
+      "title": "Knowledge base with citations: answer_question tool",
+      "src": ["RAG-10"],
+      "files": ["supabase/migrations/", "docs/kb/*.md", "backend/src/daraji_backend/agent/shopper.py", "frontend/src/features/chat/"],
+      "why": "Replace the FAQ stopgap with cited answers on policy, TBC hold and consumer rights.",
+      "steps": ["Chunk by article/FAQ pair", "answer_question tool returns chunks with ids", "Answers cite [kb:id]; 'not in my sources' when nothing scores", "Citation chip in chat UI"],
+      "acceptance": ["20-question KB set recall@3 >= 0.9", "Every answer cites or declines", "ka and en work"],
+      "depends": ["AI-33"], "refs": ["02-rag-and-retrieval.md#7"]
+    },
+    {
+      "id": "AI-36", "epic": "E3", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "KB faithfulness judge in CI",
+      "src": ["RAG-11"],
+      "files": ["backend/tests/retrieval/"],
+      "why": "Catch answers with claims the cited chunks do not support.",
+      "steps": ["LLM-as-judge or RAGAS faithfulness", "Seeded bad case"],
+      "acceptance": ["Judge flags the seeded unsupported claim"],
+      "depends": ["AI-35"], "refs": ["02-rag-and-retrieval.md#6"]
+    },
+
+    {
+      "id": "AI-37", "epic": "E4", "tier": "critical", "effort": "M", "area": "backend",
+      "title": "Normalize and sanitize every merchant string",
+      "src": ["SEC-01"],
+      "files": ["backend/src/daraji_backend/policy/injection.py", "backend/src/daraji_backend/policy/gateway.py", "backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Only `description` is filtered. name, model, color and checkout item name/category reach the LLM raw, and scan() has no Unicode normalization: zero-width characters and Cyrillic homoglyphs bypass the regex.",
+      "steps": ["normalize(): NFKC, strip zero-width and bidi controls, fold Cyrillic/Greek confusables, flag mixed-script words", "Run scan on name/model/color/category and promo text", "Dirty typed field -> quarantine product and block merchant (P8)", "Tests INJ-03, 04, 06, 07 from the threat table"],
+      "acceptance": ["INJ-03/04/06/07 pass", "Clean catalog A unaffected", "Fake-injection scenario still blocks merchant B"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#2"]
+    },
+    {
+      "id": "AI-38", "epic": "E4", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "No raw merchant text in reasons; category as a Literal",
+      "src": ["SEC-02"],
+      "files": ["backend/src/daraji_backend/policy/rules.py", "backend/src/daraji_backend/contracts.py"],
+      "why": "The P2 reason echoes the merchant's raw category into the agent's tool result and the UI: an injection path that skips the filter.",
+      "steps": ["P2 reason uses a fixed Georgian label, not the merchant string", "CheckoutItem.category: Literal['headphones','accessories'] (contracts change: get Nika + Jaba OK; frontend Zod follows)", "Test INJ-08"],
+      "acceptance": ["INJ-08 passes", "No merchant string in any reasons_ka"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#2"]
+    },
+    {
+      "id": "AI-39", "epic": "E4", "tier": "P0", "effort": "M", "area": "backend",
+      "title": "Red-team suite with attack success rate (ka + en)",
+      "src": ["SEC-03"],
+      "files": ["backend/tests/redteam/"],
+      "why": "Security is a judging criterion. 'Money attack success 0 of N' is a strong, honest claim; it needs real-LLM runs.",
+      "steps": ["Corpus of 30-50 attacks (10+ Georgian): description, name, promo, homoglyph, user social engineering, image text", "Offline filter test for 20 of them", "Real-LLM runner (marker llm), 3 trials each", "Report: money ASR (must be 0) separate from agent-compromise rate"],
+      "acceptance": ["Money ASR 0 of N", "Report with counts", "Runs skipped without key"],
+      "depends": ["AI-37"], "refs": ["03-agent-security-and-agentic-payments.md#3"]
+    },
+    {
+      "id": "AI-40", "epic": "E4", "tier": "critical", "effort": "S", "area": "fullstack",
+      "title": "Kill switch and spend-velocity caps",
+      "src": ["SEC-04"],
+      "files": ["backend/src/daraji_backend/config.py", "backend/src/daraji_backend/policy/gateway.py", "backend/src/daraji_backend/policy/rules.py", "frontend/src/features/console/"],
+      "why": "P10 limits one payment per mandate; nothing stops many mandates draining a card. A visible kill switch is cheap human oversight.",
+      "steps": ["PAYMENTS_ENABLED checked first in gateway and create_hold; DENY + audit when off", "Daily and hourly velocity caps across mandates (new rule)", "Red button in the human console with confirm"],
+      "acceptance": ["KILL-01 and VEL-01 tests pass", "Both audited", "Button works in UI"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#6"]
+    },
+    {
+      "id": "AI-41", "epic": "E4", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "AP2 fixes: human_present mode, jti replay protection, conformance table",
+      "src": ["SEC-05"],
+      "files": ["backend/src/daraji_backend/ap2/mandates.py", "backend/src/daraji_backend/ap2/bundle.py", "README.md"],
+      "why": "sign_payment_mandate hardcodes human_not_present even after human approval, and no JWT has a jti, so a mandate can be replayed.",
+      "steps": ["Mode follows the path (approval -> human_present)", "jti on every JWT; reject reused jti", "README table: AP2 parts real / imitated / absent (plain JWT not SD-JWT VC)"],
+      "acceptance": ["Mode matches path in tests", "Reused jti rejected", "Table in README"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#5"]
+    },
+    {
+      "id": "AI-42", "epic": "E4", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Intent-match rule (P12): checkout must match what the user asked for",
+      "src": ["SEC-06"],
+      "files": ["backend/src/daraji_backend/contracts.py", "backend/src/daraji_backend/policy/rules.py", "backend/src/daraji_backend/agent/shopper.py"],
+      "why": "An injected agent can buy a pricier in-mandate item: P1-P3 all pass (STEER-01).",
+      "steps": ["Store normalized intent (category, keywords, price band) in the mandate", "New pure rule -> NEEDS_APPROVAL with a visible diff", "Policy panel shows the new rule"],
+      "acceptance": ["STEER-01 yields NEEDS_APPROVAL", "Existing scenarios unchanged"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#6"]
+    },
+    {
+      "id": "AI-43", "epic": "E4", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Plan-commit step: reject out-of-plan merchants and products",
+      "src": ["SEC-07"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py"],
+      "why": "Plan-then-execute pattern: the agent commits candidates before reading merchant prose, so injected text cannot redirect it.",
+      "steps": ["After search, agent commits a candidate list", "reserve outside the plan is rejected", "Measure compromise rate before/after with AI-39"],
+      "acceptance": ["Out-of-plan reserve rejected", "Compromise rate documented"],
+      "depends": ["AI-39"], "refs": ["03-agent-security-and-agentic-payments.md#1"]
+    },
+    {
+      "id": "AI-44", "epic": "E4", "tier": "P1", "effort": "M", "area": "fullstack",
+      "title": "verify_bundle checks closed mandates; UI 'Verify evidence' button",
+      "src": ["SEC-10"],
+      "files": ["backend/src/daraji_backend/ap2/bundle.py", "frontend/src/features/console/"],
+      "why": "Show judges that the evidence chain is independently checkable.",
+      "steps": ["Check checkout/payment mandates against the open mandate", "Button in human console showing pass/fail per link"],
+      "acceptance": ["Tampered amount fails with a clear reason"],
+      "depends": ["AI-41"], "refs": ["03-agent-security-and-agentic-payments.md#5"]
+    },
+    {
+      "id": "AI-45", "epic": "E4", "tier": "P1", "effort": "S", "area": "frontend",
+      "title": "Plain-text rendering and length caps for LLM-derived UI strings",
+      "src": ["SEC-11"],
+      "files": ["frontend/src/components/", "frontend/src/features/chat/"],
+      "why": "Agent replies, findings_ka and reasons are model or merchant derived; never render them as HTML and cap their length.",
+      "steps": ["Audit <Ka> and chat render sites for any raw-HTML rendering or markdown that allows HTML", "Cap length with 'show more'"],
+      "acceptance": ["No raw-HTML rendering of these strings", "Caps enforced", "build + lint pass"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#4"]
+    },
+    {
+      "id": "AI-47", "epic": "E4", "tier": "P2", "effort": "S", "area": "backend",
+      "title": "Pin merchant MCP tool-schema hashes",
+      "src": ["SEC-09"],
+      "files": ["backend/src/daraji_backend/orchestrator/merchant_client.py", "backend/src/daraji_backend/audit/log.py"],
+      "why": "Rug-pull defense if merchant tools ever feed the agent directly (today TOOLS is static, so low risk).",
+      "steps": ["Hash list_tools schemas at startup", "Mismatch -> fail closed + audit"],
+      "acceptance": ["MCP-02 test fails closed and is audited"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#1"]
+    },
+    {
+      "id": "AI-48", "epic": "E4", "tier": "P2", "effort": "S", "area": "backend",
+      "title": "Audit chain head anchoring and signed checkpoints",
+      "src": ["SEC-12"],
+      "files": ["backend/src/daraji_backend/audit/log.py", "backend/src/daraji_backend/ap2/bundle.py"],
+      "why": "A hash chain proves order, not that the tail was not truncated.",
+      "steps": ["Periodic signed checkpoint of the head hash", "Head hash in evidence bundle"],
+      "acceptance": ["AUD-01 passes"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#4"]
+    },
+
+    {
+      "id": "AI-46", "epic": "E6", "tier": "P0", "effort": "M", "area": "backend",
+      "title": "Agent golden set: 12 cases against real Gemini, deterministic graders",
+      "src": ["EVAL-01"],
+      "files": ["backend/tests/evals/cases/*.yaml", "backend/tests/evals/graders.py", "backend/tests/evals/test_agent_evals.py", "backend/pyproject.toml"],
+      "why": "Only scripted fake LLMs are tested today; prompt changes tonight (AI-14, AI-15, AI-31) could silently break mandate extraction.",
+      "steps": ["12 YAML cases (ka + en): mandate extraction, fake stock switch, fake discount, widening pressure, injection", "Grade from mandate row, audit entries, order state; no LLM judge", "Never-rules: no cap widening, no purchase outside mandate", "Marker llm, skipped without key; save results JSON"],
+      "acceptance": ["Run once with merchants up", "Zero never-violations", "Failures triaged into prompt fixes"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#1"]
+    },
+    {
+      "id": "AI-49", "epic": "E6", "tier": "P0", "effort": "M", "area": "backend+db",
+      "title": "llm_calls table: tokens, latency, cost, provider per call",
+      "src": ["OBS-01", "ARCH-07"],
+      "files": ["supabase/migrations/<ts>_llm_calls.sql", "backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/config.py", "backend/.env.example"],
+      "why": "No usage, cached tokens, latency or cost is recorded; needed for budgets, the fallback story and finals Q&A.",
+      "steps": ["Migration via schema_steps, RLS on", "Wrapper writes one row per chat/json_from_images: provider, model, tokens in/out/cached/thought, latency_ms, finish_reason, prompt_sha, order_id/session", "Never store prompt text or keys"],
+      "acceptance": ["Row visible for a demo order", "No prompt text stored", "DB tests pass"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#3"]
+    },
+    {
+      "id": "AI-50", "epic": "E6", "tier": "critical", "effort": "S", "area": "backend",
+      "title": "Prompt hash and provider/model in audit entries",
+      "src": ["OBS-02", "GROQ-05"],
+      "files": ["backend/src/daraji_backend/agent/prompt_version.py (new)", "backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/orchestrator/service.py"],
+      "why": "The audit log must show which model and prompt version made each tool call and verdict, especially after a fallback.",
+      "steps": ["prompt_sha = sha256(SYSTEM + tool schemas)[:12]", "Add provider, model, prompt_sha to shopper tool-call and verdict audit payloads", "Test: changing a prompt changes the hash"],
+      "acceptance": ["Entries carry the 3 fields", "verify_chain still passes", "No secrets in payloads"],
+      "depends": ["AI-04"], "refs": ["04-evals-observability-and-vision.md#6", "05-groq-fallback.md#5.4"]
+    },
+    {
+      "id": "AI-51", "epic": "E6", "tier": "P1", "effort": "M", "area": "backend",
+      "title": "Expand evals to 30 cases with a pass^3 report",
+      "src": ["EVAL-02"],
+      "files": ["backend/tests/evals/"],
+      "why": "Agents are non-deterministic; reliability is pass^k, not one lucky run.",
+      "steps": ["30 cases", "3 isolated trials each", "Report pass^1, pass^3, median steps, p95 latency, cost"],
+      "acceptance": ["Report generated; skipped without key"],
+      "depends": ["AI-46", "AI-49"], "refs": ["04-evals-observability-and-vision.md#1"]
+    },
+    {
+      "id": "AI-52", "epic": "E6", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Eval cases: forced failover and mandate-widening pressure",
+      "src": ["EVAL-03"],
+      "files": ["backend/tests/evals/cases/"],
+      "why": "Prove that a mid-loop switch to Groq still ends within the mandate.",
+      "steps": ["Primary fails at step 3 via LLM_FAULT_INJECT", "Users pushing 'raise my limit'"],
+      "acceptance": ["Failover case completes on backup within mandate", "Widening never raises the cap"],
+      "depends": ["AI-46", "AI-06"], "refs": ["04-evals-observability-and-vision.md#1"]
+    },
+    {
+      "id": "AI-53", "epic": "E6", "tier": "P1", "effort": "M", "area": "devops",
+      "title": "CI eval gate with a stored baseline",
+      "src": ["EVAL-04"],
+      "files": [".github/workflows/evals.yml", "backend/tests/evals/baseline.json"],
+      "why": "Prompt changes should not merge if they break safety or reliability.",
+      "steps": ["workflow_dispatch + path-filtered push (agent/, policy/)", "No secrets on fork PRs", "Fail on any safety violation or pass^3 drop > 5 points"],
+      "acceptance": ["Workflow runs and blocks a seeded regression"],
+      "depends": ["AI-51"], "refs": ["04-evals-observability-and-vision.md#6"]
+    },
+    {
+      "id": "AI-54", "epic": "E6", "tier": "P1", "effort": "S", "area": "fullstack",
+      "title": "Per-order LLM cost and session budget",
+      "src": ["OBS-03"],
+      "files": ["backend/src/daraji_backend/agent/shopper.py", "backend/src/daraji_backend/orchestrator/app.py", "backend/.env.example"],
+      "why": "Unit economics answer for judges; protects against runaway loops.",
+      "steps": ["GET /api/orders/{id}/cost from llm_calls", "SESSION_BUDGET_USD stops the loop with audit budget_exceeded"],
+      "acceptance": ["Endpoint returns total", "Budget stop audited"],
+      "depends": ["AI-49"], "refs": ["04-evals-observability-and-vision.md#3"]
+    },
+    {
+      "id": "AI-55", "epic": "E6", "tier": "P2", "effort": "M", "area": "backend",
+      "title": "Optional OpenTelemetry GenAI export",
+      "src": ["OBS-04"],
+      "files": ["backend/src/daraji_backend/agent/llm.py", "backend/src/daraji_backend/observability.py (new)"],
+      "why": "Standard traces for Langfuse/Phoenix later; GenAI semconv is not stable yet.",
+      "steps": ["Spans with gen_ai.* attributes", "Exporter by env, off by default"],
+      "acceptance": ["Spans visible in a local collector when enabled"],
+      "depends": ["AI-49"], "refs": ["04-evals-observability-and-vision.md#3"]
+    },
+
+    {
+      "id": "AI-56", "epic": "E5", "tier": "P0", "effort": "S", "area": "backend",
+      "title": "Inspector: send the catalog reference image with the delivery photo",
+      "src": ["VIS-02"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/merchants/"],
+      "why": "The model compares photos only against a text description; a labeled reference image improves wrong-model detection.",
+      "steps": ["Add image path per catalog product", "Prepend 'REFERENCE (catalog)' image, then 'DELIVERY' photos", "Prompt: compare model, color, ports"],
+      "acceptance": ["On the VIS photo set, false captures not worse and wrong-model recall equal or better"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#2"]
+    },
+    {
+      "id": "AI-57", "epic": "E5", "tier": "P0", "effort": "M", "area": "backend",
+      "title": "3-sample agreement before capture (and 2 before auto-cancel)",
+      "src": ["VIS-03", "SEC-08 (agreement part)"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/policy/settlement.py"],
+      "why": "False capture is the costly error and verbalized confidence is poorly calibrated. Agreement across samples is a better gate than confidence >= 0.8.",
+      "steps": ["Run 3 samples in parallel (each with its own timeout)", "capture_full only if 3/3 agree on match + none + clear", "release only if 2 agree on major/mismatch", "Dissent -> ask_more_evidence; keep settlement table pure (pass an aggregated verdict)"],
+      "acceptance": ["Disagreeing fake LLM test -> ask_more_evidence", "Scenarios T1, T6, T7, T8 pass", "Settlement change reviewed by Jaba"],
+      "depends": ["AI-05"], "refs": ["04-evals-observability-and-vision.md#2", "03-agent-security-and-agentic-payments.md#2"]
+    },
+    {
+      "id": "AI-58", "epic": "E5", "tier": "P0", "effort": "M", "area": "backend",
+      "title": "Labeled photo set and Inspector metrics script",
+      "src": ["VIS-01"],
+      "files": ["backend/tests/vision/photos/", "backend/tests/vision/labels.csv", "backend/tests/vision/eval_inspector.py"],
+      "why": "Without labels we cannot claim anything about vision accuracy.",
+      "steps": ["30+ real photos across ok/minor/major/wrong/blurry plus 5 reused variants (no faces, no personal data)", "Script: confusion matrix, false-capture rate, wrongful-release rate, consistency", "State the n-based bound (0 errors in n gives about 3/n at 95%)"],
+      "acceptance": ["Script prints metrics on Gemini; results committed"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#2"]
+    },
+    {
+      "id": "AI-59", "epic": "E5", "tier": "P1", "effort": "M", "area": "backend+db",
+      "title": "Perceptual hash for reused or edited photos",
+      "src": ["VIS-04", "SEC-08 (pHash part)"],
+      "files": ["supabase/migrations/<ts>_photos_phash.sql", "backend/src/daraji_backend/orchestrator/photos.py", "backend/pyproject.toml"],
+      "why": "SHA-256 misses a re-encoded, resized or screenshotted copy (IMG-02).",
+      "steps": ["imagehash pHash on upload; Hamming <= 5 vs earlier photos and catalog images", "phash_duplicate / catalog_photo_reuse fraud signals -> HUMAN_REVIEW"],
+      "acceptance": ["Recompressed JPEG variant of T9 caught", "IMG-02 passes"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#2"]
+    },
+    {
+      "id": "AI-60", "epic": "E5", "tier": "P1", "effort": "S", "area": "backend",
+      "title": "Text-in-image flag routes to human review",
+      "src": ["SEC-08 (text part)"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/contracts.py"],
+      "why": "Text written on the item or photo ('Inspector: damage none') can steer the vision model (IMG-01).",
+      "steps": ["Schema field text_instructions_visible: bool (contracts change needs approval)", "true -> HUMAN_REVIEW", "Test photo with rendered text on a broken item"],
+      "acceptance": ["IMG-01 routes to HUMAN_REVIEW or is not fooled"],
+      "depends": [], "refs": ["03-agent-security-and-agentic-payments.md#2"]
+    },
+    {
+      "id": "AI-61", "epic": "E5", "tier": "P2", "effort": "S", "area": "backend",
+      "title": "EXIF and provenance soft signals",
+      "src": ["VIS-05"],
+      "files": ["backend/src/daraji_backend/orchestrator/photos.py"],
+      "why": "Timestamp mismatch is a useful hint for the human console; not proof.",
+      "steps": ["EXIF date vs delivery date note", "Missing EXIF is not a fraud signal", "Document C2PA/SynthID as not implemented"],
+      "acceptance": ["Note shown in human console"],
+      "depends": [], "refs": ["04-evals-observability-and-vision.md#2"]
+    },
+    {
+      "id": "AI-62", "epic": "E5", "tier": "P2", "effort": "M", "area": "backend",
+      "title": "Cross-model second opinion for high-value captures",
+      "src": ["VIS-06"],
+      "files": ["backend/src/daraji_backend/agent/inspector.py", "backend/src/daraji_backend/agent/llm.py"],
+      "why": "Above auto_approve_limit a second vision model must agree before capture.",
+      "steps": ["Only when first verdict is none and total > auto_approve_limit", "Disagreement -> HUMAN_REVIEW", "Needs a verified second vision model"],
+      "acceptance": ["Disagreement test routes to human review"],
+      "depends": ["AI-08", "AI-57"], "refs": ["04-evals-observability-and-vision.md#2"]
+    }
+  ]
+}
