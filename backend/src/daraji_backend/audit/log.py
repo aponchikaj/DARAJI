@@ -14,30 +14,10 @@ from typing import Any
 
 import psycopg
 
+from daraji_backend.orchestrator.pg import install_schema
+
 GENESIS = "0" * 64
 CHAIN_LOCK_KEY = 0x0DA4A71  # advisory lock key for the audit chain
-DDL_LOCK_KEY = 0x0DA4A70  # schema creation: processes starting at once do not deadlock
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS audit_log (
-    seq BIGSERIAL PRIMARY KEY,
-    ts TEXT NOT NULL,
-    order_id TEXT,
-    actor TEXT NOT NULL,
-    action TEXT NOT NULL,
-    detail TEXT NOT NULL,
-    prev_hash TEXT NOT NULL,
-    hash TEXT NOT NULL UNIQUE
-);
-CREATE INDEX IF NOT EXISTS audit_log_order ON audit_log(order_id);
-CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$
-BEGIN RAISE EXCEPTION 'audit_log is append-only'; END;
-$$ LANGUAGE plpgsql;
-CREATE OR REPLACE TRIGGER audit_no_update BEFORE UPDATE OR DELETE ON audit_log
-FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
-CREATE OR REPLACE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit_log
-FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();
-"""
 
 
 def _entry_hash(prev_hash: str, ts: str, order_id: str | None, actor: str, action: str, detail: str) -> str:
@@ -52,9 +32,10 @@ class AuditLog:
         self.ensure_schema()
 
     def ensure_schema(self) -> None:
-        with self.lock, self.conn.transaction():
-            self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (DDL_LOCK_KEY,))
-            self.conn.execute(SCHEMA)
+        """Tables come from supabase/migrations; install or upgrade them in the current schema."""
+        with self.lock:
+            schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
+            install_schema(self.conn, schema)
 
     def last_hash(self) -> tuple[int, str]:
         """(entry count, last hash): used to anchor a new chain to the old one on demo reset."""

@@ -38,3 +38,18 @@ def connect(url: str, schema: str = "public") -> psycopg.Connection:
     conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)
     use_schema(conn, schema)
     return conn
+
+
+MIGRATIONS_MISSING = (
+    "Database migrations are missing (no daraji_admin.install_schema). "
+    "Local: run `supabase db reset` from the repo root. Hosted: `supabase db push`."
+)
+
+
+def install_schema(conn: psycopg.Connection, schema: str) -> int:
+    """Create or upgrade the app tables in `schema` from the migration step registry. Returns steps applied."""
+    validate_schema(schema)
+    try:
+        return conn.execute("SELECT daraji_admin.install_schema(%s)", (schema,)).fetchone()[0]
+    except (psycopg.errors.InvalidSchemaName, psycopg.errors.UndefinedFunction) as exc:
+        raise RuntimeError(MIGRATIONS_MISSING) from exc
