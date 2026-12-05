@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from contextlib import contextmanager
+from datetime import timedelta
 
 import psycopg
 from psycopg import sql
@@ -19,6 +21,7 @@ from daraji_backend.contracts import OpenMandate, Order, OrderState
 from daraji_backend.orchestrator.pg import connect, install_schema, use_schema
 
 _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
+RECONNECT_BACKOFF_S = 2.0
 log = logging.getLogger("daraji.db")
 
 
@@ -29,7 +32,8 @@ class DB:
         self.lock = threading.RLock()
         self.schema = schema
         self._conn = connect(url, schema)
-        self.audit = AuditLog(self._conn, self.lock)
+        self._retry_at = 0.0  # monotonic time before which a failed reconnect is not retried
+        self.audit = AuditLog(self._conn, self.lock, reconnect=lambda: self.conn)
         self._ensure_tables()
 
     @property
@@ -44,9 +48,22 @@ class DB:
         if self._conn.closed or self._conn.broken:
             with self.lock:
                 if self._conn.closed or self._conn.broken:
-                    self._conn = connect(self.url, self.schema)
-                    self.audit.conn = self._conn
+                    self._reopen()
         return self._conn
+
+    def _reopen(self) -> None:
+        """Reconnect after the connection died. While Postgres is down, fail fast for RECONNECT_BACKOFF_S after a
+        failed attempt: DB calls run on the event loop, and a 10 s connect timeout per request would freeze it."""
+        now = time.monotonic()
+        if now < self._retry_at:
+            raise psycopg.OperationalError("database unavailable (reconnect backoff)")
+        try:
+            self._conn = connect(self.url, self.schema)
+        except Exception:
+            self._retry_at = time.monotonic() + RECONNECT_BACKOFF_S
+            raise
+        self._retry_at = 0.0
+        log.warning("database connection reopened (schema %s)", self.schema)
 
     def _ensure_tables(self) -> None:
         with self.lock:
@@ -157,6 +174,25 @@ class DB:
         with self.lock:
             rows = self.conn.execute(sql, args).fetchall()
         return [Order.model_validate(r[0]) for r in rows]
+
+    def checkout_in_use(self, merchant_id: str, checkout_id: str) -> Order | None:
+        """The first order (by order_id) that holds this merchant checkout and is not DENIED/PAYMENT_FAILED.
+
+        One index lookup (orders_checkout_key, schema step 130) instead of loading every order.
+        """
+        with self.lock:
+            row = self.conn.execute(CHECKOUT_IN_USE, (merchant_id, checkout_id)).fetchone()
+        return Order.model_validate(row[0]) if row else None
+
+    def recent_spend(self, now) -> tuple[float, float]:
+        """V1 input: (last hour, last 24 h) sums of order totals in SPEND_STATES by orders.spend_at, rounded to 2.
+
+        spend_at = payment_created_at, else created_at (trigger, schema step 130). Like the age check it replaces,
+        a spend_at after `now` counts in both windows.
+        """
+        with self.lock:
+            hour, day = self.conn.execute(RECENT_SPEND, (now - timedelta(hours=1), now - timedelta(days=1))).fetchone()
+        return round(float(hour), 2), round(float(day), 2)
 
     # --- photos
     def add_photo(self, order_id: str, sha256: str, path: str, created_at: str, phash: str | None = None) -> None:
@@ -327,6 +363,21 @@ class DB:
             ).fetchone()
         return float(r[0])
 
+
+# Literal state lists so the planner can match the partial indexes of schema step 130 (orders_spend_at,
+# orders_checkout_key); tests/test_query_indexes.py keeps them equal to service.SPEND_STATES and the migration.
+SPEND_STATE_NAMES = ("PAYMENT_CREATED", "HELD", "INSPECTING", "HUMAN_REVIEW", "CAPTURED", "PARTIAL_CAPTURED")
+CHECKOUT_FREE_STATES = ("DENIED", "PAYMENT_FAILED")  # their reservation is released or expired
+RECENT_SPEND = (
+    "SELECT coalesce(sum((data ->> 'total')::numeric) FILTER (WHERE spend_at >= %s), 0), "
+    "coalesce(sum((data ->> 'total')::numeric), 0) FROM orders "
+    "WHERE state IN ('PAYMENT_CREATED', 'HELD', 'INSPECTING', 'HUMAN_REVIEW', 'CAPTURED', 'PARTIAL_CAPTURED') "
+    "AND spend_at >= %s"
+)
+CHECKOUT_IN_USE = (
+    "SELECT data FROM orders WHERE state NOT IN ('DENIED', 'PAYMENT_FAILED') "
+    "AND data ->> 'merchant_id' = %s AND data ->> 'checkout_id' = %s ORDER BY order_id LIMIT 1"
+)
 
 LLM_CALL_COLUMNS = (
     "provider",

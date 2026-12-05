@@ -52,6 +52,7 @@ def load_active_schema(s: Settings) -> str:
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
 # V1 velocity: money a payment was created for and not released (held or captured), across all mandates
 SPEND_STATES = ACTIVE_PAYMENT_STATES | {S.CAPTURED, S.PARTIAL_CAPTURED}
+TIMER_RETRY_MAX_S = 3600.0  # a timer capture/release TBC refused is retried with doubling waits up to this
 MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B", "merchant_c": "მაღაზია C"}
 HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
 
@@ -95,6 +96,7 @@ class Daraji:
         self.photo_store = photo_store or make_photo_store(settings)
         self._lock = asyncio.Lock()
         self._tick_errors: set[tuple[str, str]] = set()
+        self._timer_retry: dict[str, tuple[int, datetime]] = {}  # order_id -> (failed timer runs, next try)
 
     async def merchant_call(self, merchant_id: str, tool: str, args: dict[str, Any]) -> dict:
         client = self.merchants.get(merchant_id)
@@ -156,13 +158,13 @@ class Daraji:
             claims = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
         except Exception:  # noqa: BLE001 - malformed tokens are rejected by P4 in the gateway
             return None
-        key = (claims.get("merchant_id"), claims.get("checkout_id"))
-        for o in self.db.list_orders():
-            if o.state in (S.DENIED, S.PAYMENT_FAILED):
-                continue
-            if o.checkout_jwt == checkout_jwt or (o.merchant_id, o.checkout_id) == key:
-                return o
-        return None
+        merchant_id, checkout_id = claims.get("merchant_id"), claims.get("checkout_id")
+        if not (isinstance(merchant_id, str) and isinstance(checkout_id, str)):
+            # an order is only created from readable claims (str merchant_id/checkout_id), so neither its key
+            # nor its token can match this one
+            return None
+        # same token implies same (merchant_id, checkout_id): one indexed lookup covers both cases
+        return self.db.checkout_in_use(merchant_id, checkout_id)
 
     async def request_purchase(self, mandate_id: str, checkout_jwt: str) -> Order:
         """The agent's only "money" tool. The Policy engine decides."""
@@ -280,16 +282,7 @@ class Daraji:
 
     def _recent_spend(self) -> tuple[float, float]:
         """V1 input: order totals with a payment created in the last hour and the last 24 hours, all mandates."""
-        now = self.clock()
-        hour = day = 0.0
-        for o in self.db.list_orders(states=SPEND_STATES):
-            created = o.payment_created_at or o.created_at
-            age = now - created
-            if age <= timedelta(days=1):
-                day += o.total
-                if age <= timedelta(hours=1):
-                    hour += o.total
-        return round(hour, 2), round(day, 2)
+        return self.db.recent_spend(self.clock())  # orders.spend_at window sums in SQL (schema step 130)
 
     async def _create_hold(self, order: Order, mandate: OpenMandate) -> None:
         try:
@@ -815,7 +808,7 @@ class Daraji:
             self._move(order, S.PAYMENT_FAILED, "payments", f"no final TBC status after {minutes} min")
             await self._release_reservation(order)
 
-    async def _tick_held(self, order_id: str) -> None:
+    async def _tick_held(self, order_id: str, force: bool = False) -> None:
         async with self._lock:
             order = self._order(order_id)
             if order.state != S.HELD:
@@ -824,14 +817,27 @@ class Daraji:
                 await self._confirm_merchant_order(order)
             await self.sync_delivery(order)
             now = self.clock()
+            action = None
             if order.delivered_at and now - order.delivered_at >= timedelta(hours=self.s.AUTO_CAPTURE_HOURS):
                 reason = f"ჩაბარებიდან {self.s.AUTO_CAPTURE_HOURS:.0f} სთ, საჩივარი არ შემოსულა"
-                await self._execute(order, SettlementAction(kind="capture_full", reasons_ka=[reason]), "timer")
+                action = SettlementAction(kind="capture_full", reasons_ka=[reason])
             elif (
                 not order.delivered_at and order.held_at and now - order.held_at >= timedelta(days=self.s.HOLD_MAX_DAYS)
             ):
                 reason = f"ბლოკიდან {self.s.HOLD_MAX_DAYS:.0f} დღე, ნივთი არ ჩაბარდა"
-                await self._execute(order, SettlementAction(kind="release", reasons_ka=[reason]), "timer")
+                action = SettlementAction(kind="release", reasons_ka=[reason])
+            if action is None:
+                return
+            failures, next_try = self._timer_retry.get(order_id, (0, now))
+            if not force and now < next_try:
+                return  # TBC refused this timer recently: retry with backoff, not every tick (one audit row each)
+            try:
+                await self._execute(order, action, "timer")
+            except (TbcError, ServiceError):
+                wait = min(self.s.TBC_POLL_INTERVAL_SECONDS * 2**failures, TIMER_RETRY_MAX_S)
+                self._timer_retry[order_id] = (failures + 1, now + timedelta(seconds=wait))
+                raise
+            self._timer_retry.pop(order_id, None)
 
     async def fast_forward(self, order_id: str, timer: str) -> Order:
         """Demo button: fast-forward a timer and run it right away (under the lock, like tick)."""
@@ -851,7 +857,7 @@ class Daraji:
                 raise ServiceError("timer: auto_capture | hold_expiry")
             self.db.save_order(order)
             self.audit.append(order_id, "human", "demo_fast_forward", {"timer": timer})
-        await self._tick_held(order_id)
+        await self._tick_held(order_id, force=True)  # a person pressed the button: no retry backoff
         return self._order(order_id)
 
     # =================================================================== comparison (F06)
@@ -1047,6 +1053,6 @@ class Daraji:
             order,
             self.db.get_mandate(order.mandate_id),
             self.db.photos(order_id),
-            self.audit.entries(order_id),
+            self.audit.order_entries(order_id),  # every entry: a 500-row page cut long histories short
             audit_head=head_snapshot(self.audit),
         )

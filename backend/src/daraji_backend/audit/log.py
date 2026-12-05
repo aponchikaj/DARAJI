@@ -25,12 +25,23 @@ def _entry_hash(prev_hash: str, ts: str, order_id: str | None, actor: str, actio
 
 
 class AuditLog:
-    def __init__(self, conn: psycopg.Connection, lock: threading.RLock):
-        self.conn = conn
+    def __init__(self, conn: psycopg.Connection, lock: threading.RLock, reconnect=None):
+        self._conn = conn
+        self._reconnect = reconnect  # DB passes its conn getter: a dropped connection is reopened here too
         self.lock = lock
         self._verified: dict[str, tuple[int, str]] = {}  # schema -> (last good seq, its hash)
         self.schema = ""  # set by ensure_schema(); DB.switch_schema() calls it again
         self.ensure_schema()
+
+    @property
+    def conn(self) -> psycopg.Connection:
+        """The DB's live connection. Without this an audit-only caller (GET /api/health, /api/audit) kept a dead
+        connection after a Postgres restart until some other DB call happened to reconnect."""
+        return self._reconnect() if self._reconnect else self._conn
+
+    @conn.setter
+    def conn(self, value: psycopg.Connection) -> None:
+        self._conn = value
 
     def ensure_schema(self) -> None:
         """Tables come from supabase/migrations; install or upgrade them in the current schema."""
@@ -74,6 +85,15 @@ class AuditLog:
         with self.lock:
             rows = self.conn.execute(query, args).fetchall()
         return self._to_entries(rows)
+
+    def order_entries(self, order_id: str, page: int = 500) -> list[dict]:
+        """Every entry of one order, oldest first (paged by seq; entries() stops at one page)."""
+        out: list[dict] = []
+        while True:
+            rows = self.entries(order_id, limit=page, after_seq=out[-1]["seq"] if out else 0)
+            out += rows
+            if len(rows) < page:
+                return out
 
     def verify_chain(self, full: bool = False) -> tuple[bool, int | None]:
         """(True, None) if the chain is intact, else (False, first broken seq).
@@ -213,9 +233,38 @@ def maybe_checkpoint(audit: AuditLog, every_s: float, now: float | None = None) 
     return checkpoint_now(audit)
 
 
+_good_signatures: dict[tuple, object] = {}  # checkpoint fields -> payments public key that verified them
+_MAX_GOOD_SIGNATURES = 4096
+
+
 def check_checkpoint_signature(cp: dict, schema: str | None = None) -> str | None:
-    """None when the checkpoint's JWT is signed by the payments key and its claims match its fields."""
-    from daraji_backend.ap2 import mandates
+    """None when the checkpoint's JWT is signed by the payments key and its claims match its fields.
+
+    A good result is remembered per (fields, public key): checkpoint rows are append-only, so GET /api/audit/head
+    (polled, verifies the newest 50) does not re-run 50 ES256 verifications every time. A different key object
+    (rotation, test key reset) misses the cache; failures are never cached.
+    """
+    from daraji_backend.ap2 import keys, mandates
+
+    cache_key = (schema, cp.get("seq"), cp.get("head_hash"), cp.get("signed_at", _NO_FIELD), cp.get("signature"))
+    try:
+        public = keys.public_key(CHECKPOINT_SIGNER)
+    except Exception:  # noqa: BLE001 - no key: let mandates.verify report it
+        public = None
+    if public is not None and _good_signatures.get(cache_key) is public:
+        return None
+    reason = _check_checkpoint_signature(cp, schema, mandates)
+    if reason is None and public is not None:
+        if len(_good_signatures) >= _MAX_GOOD_SIGNATURES:
+            _good_signatures.clear()
+        _good_signatures[cache_key] = public
+    return reason
+
+
+_NO_FIELD = object()
+
+
+def _check_checkpoint_signature(cp: dict, schema: str | None, mandates) -> str | None:
 
     try:
         claims = mandates.verify(cp.get("signature") or "", CHECKPOINT_SIGNER, verify_exp=False)

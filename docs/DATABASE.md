@@ -43,6 +43,7 @@ with `select daraji_admin.upgrade_all();`.
 | 100 | `user_preferences` | `20261206140000_user_preferences.sql` |
 | 110 | `photos_phash` | `20261206150000_photos_phash.sql` |
 | 120 | `audit_checkpoints` | `20261206163000_audit_checkpoints.sql` |
+| 130 | `query_indexes` | `20261206180000_query_indexes.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -67,6 +68,7 @@ erDiagram
         text state "12 OrderState values"
         text pay_id UK "TBC payId, nullable"
         jsonb data "Order (contracts.py)"
+        timestamptz spend_at "payment_created_at else created_at (trigger, V1 window)"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -193,6 +195,9 @@ Indexes besides primary keys and unique constraints:
 | `photos_order` | `photos (order_id, photo_id)` | FK, photos of one order in upload order |
 | `photos_sha` | `photos (sha256)` | same photo on another order (fraud signal) |
 | `audit_log_order_seq` | `audit_log (order_id, seq)` | audit entries of one order in chain order |
+| `orders_spend_at` | `orders (spend_at)` partial: `PAYMENT_CREATED`, `HELD`, `INSPECTING`, `HUMAN_REVIEW`, `CAPTURED`, `PARTIAL_CAPTURED` | V1 velocity sums of the last hour/day (`DB.recent_spend`) |
+| `orders_checkout_key` | `orders ((data->>'merchant_id'), (data->>'checkout_id'))` partial: not `DENIED`/`PAYMENT_FAILED` | checkout replay guard (`DB.checkout_in_use`) |
+| `audit_log_action_seq` | `audit_log (action, seq)` | trust scan: `reserve_failed`/`decision` entries in a seq window (`research.trust_from_audit`) |
 
 ## Rules the database enforces
 
@@ -216,6 +221,7 @@ Indexes besides primary keys and unique constraints:
 | No DB function can be hijacked through `search_path` | every DARAJI function pins `search_path = pg_catalog, pg_temp` | 60 |
 | Chat snapshots are private, one per session | `chat_sessions` PK `session_id`, `data` object CHECK, RLS on, revoked from `anon`, `authenticated` | 80 |
 | Preferences: allowlisted keys, typed values, private | `user_preferences` key CHECK, `value` type CHECK, RLS on, revoked from `anon`, `authenticated` | 100 |
+| `orders.spend_at` equals the JSONB (`payment_created_at`, else `created_at`) | trigger `orders_spend_at` -> `daraji_admin.set_order_spend_at()` (pinned `search_path`) on every insert/update | 130 |
 | Audit head checkpoints are append-only and private | triggers `audit_checkpoints_no_update` (UPDATE, DELETE) and `audit_checkpoints_no_truncate`, function `audit_checkpoints_append_only()` (pinned `search_path`), RLS on, revoked from `anon`, `authenticated` | 120 |
 
 The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
@@ -237,7 +243,26 @@ LLM). They stay separate on purpose: wrapping a whole operation in one transacti
 during HTTP calls and roll back audit evidence when TBC fails. Benchmark: `BENCH=1 uv run pytest
 tests/test_bench_flow.py -s` and `uv run python -m scripts.db_bench --rtt-ms 50`.
 
-Regression tests: `backend/tests/test_db_roundtrips.py`; index usage with teeth: `test_db_query_plans.py`.
+### Query indexes (step 130)
+
+Measured on a throwaway schema with 20k orders (real `Order` JSON, ~4.1 KB each), 100k audit rows and 50k
+llm_calls, local Postgres, a loaded laptop (numbers are noisy; the orders of magnitude are not):
+
+| Path | Before | After | How |
+| --- | --- | --- | --- |
+| Checkout replay guard (every purchase) | 9.1 s: loaded and parsed all 20k orders | 2.1 ms | `DB.checkout_in_use`, index `orders_checkout_key` |
+| V1 spend window (every purchase and approval) | 8.9 s: loaded all orders in spend states | 9 ms | `DB.recent_spend`: SQL sums over `orders_spend_at` |
+| Trust scan (every product research) | 12-20 ms, 20k-row seq window filtered | 0.8 ms | `audit_log_action_seq` |
+| `GET /api/audit/head` (UI poll) | 7.7 ms p50 (50 ES256 verifies) | 2.1 ms | verified checkpoint signatures cached per row and key |
+
+Not added: `llm_calls (created_at)`: 24 h usage went from ~4-10 ms to ~2-3.5 ms at 50k rows, inside run-to-run
+noise, and `/api/llm/usage` was 4 ms p50 without it. `GET /api/orders` returns every order with its history
+(~3.7 KB each): ~50 ms at 100 orders, 10-14 s and 75 MB at 20k; the frontend schema needs the full `OrderView`, so
+paging or a lighter list is a frontend + API change. The first `/api/health` after start verifies the whole chain
+once (~1 s at 100k rows); later polls check only new rows.
+
+Regression tests: `backend/tests/test_db_roundtrips.py`; index usage with teeth: `test_db_query_plans.py`,
+`test_query_indexes.py` (also: same answers as the old Python scans, audit reconnect, reconnect backoff).
 All database test cases: [docs/plans/database/TEST-CASES.md](plans/database/TEST-CASES.md).
 
 ## Design decisions

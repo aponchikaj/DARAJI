@@ -134,3 +134,24 @@ def test_sys_text_is_localized():
     assert sys_text("unavailable", "en").startswith("The agent is temporarily unavailable")
     assert sys_text("unavailable", "ka", detail="x").startswith("აგენტი დროებით მიუწვდომელია")
     assert "step limit" in sys_text("loop_limit", "en")
+
+
+# --- Gemini 3 rejects unsigned function calls: rebuilt turns (backup / reloaded history) get the placeholder ---
+
+
+def test_rebuilt_function_call_turn_carries_a_thought_signature():
+    from daraji_backend.agent.llm import FOREIGN_THOUGHT_SIGNATURE, GeminiLLM
+
+    msgs = [
+        {"role": "user", "content": "x"},
+        {
+            "role": "assistant",
+            "content": [
+                NS(type="tool_use", id="c1", name="search_products", input={"q": "a"}),
+                NS(type="tool_use", id="c2", name="search_products", input={"q": "b"}),
+            ],
+        },
+    ]
+    parts = GeminiLLM.to_gemini_contents(msgs)[1].parts
+    assert parts[0].thought_signature == FOREIGN_THOUGHT_SIGNATURE
+    assert parts[1].thought_signature is None  # only the first call of a step carries it

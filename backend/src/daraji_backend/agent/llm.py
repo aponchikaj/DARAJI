@@ -456,6 +456,7 @@ RETRY_CODES = {429, 500, 503, 504}
 REQUEST_TIMEOUT_MS = 30_000  # one call never blocks a chat turn for longer than this
 REFUSAL_FINISH = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}
 FAST_RETRY_SLEEP_S = 2.0  # with a backup: never sleep longer than this before retrying, switch instead
+FOREIGN_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"  # Gemini API docs: function calls from another model
 
 
 class GeminiLLM:
@@ -588,6 +589,7 @@ class GeminiLLM:
                 parts = []
                 if isinstance(content, str) and content:
                     parts.append(types.Part(text=content))
+                signed = False
                 for b in blocks:
                     if _get(b, "type") == "text" and _get(b, "text"):
                         parts.append(types.Part(text=_get(b, "text")))
@@ -596,9 +598,14 @@ class GeminiLLM:
                             types.Part(
                                 function_call=types.FunctionCall(
                                     id=_get(b, "id"), name=_get(b, "name"), args=dict(_get(b, "input") or {})
-                                )
+                                ),
+                                # a turn not made by Gemini (backup answer, reloaded history) has no signature;
+                                # Gemini 3 rejects an unsigned function call (400), so the first one gets the
+                                # documented placeholder for foreign traces
+                                thought_signature=None if signed else FOREIGN_THOUGHT_SIGNATURE,
                             )
                         )
+                        signed = True
                 if parts:  # an empty model turn (e.g. a blank backup answer) is a 400 for Gemini
                     contents.append(types.Content(role="model", parts=parts))
                 continue
