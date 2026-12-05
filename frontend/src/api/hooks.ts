@@ -1,5 +1,8 @@
 // TanStack Query hooks over api.*: polling for live state, mutations that write the fresh order into the cache.
 import {
+  keepPreviousData,
+  onlineManager,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -47,7 +50,9 @@ export const qk = {
   promoDetail: (merchantId: string, promoId: string) =>
     ["promoDetail", merchantId, promoId] as const,
   chatHistory: (sessionId: string) => ["chatHistory", sessionId] as const,
-  bundle: (id: string) => ["bundle", id] as const,
+  // version = the order's updated_at: a new one refetches; invalidating ["bundle", id] hits every version
+  bundle: (id: string, version?: string | null) =>
+    version ? (["bundle", id, version] as const) : (["bundle", id] as const),
   verify: (id: string) => ["verify", id] as const,
   inspection: (id: string) => ["inspection", id] as const,
   research: (
@@ -66,6 +71,22 @@ const SETTLED: ReadonlySet<OrderState> = new Set([
 
 export function isSettled(state: OrderState): boolean {
   return SETTLED.has(state);
+}
+
+/** Polled slower: these wait on a person (the buyer approving or receiving, an operator reviewing), and
+ *  this tab's own actions write the new order into the cache anyway. */
+const WAITING: ReadonlySet<OrderState> = new Set([
+  "APPROVAL_PENDING",
+  "HELD",
+  "HUMAN_REVIEW",
+]);
+export const POLL_ORDER_WAITING_MS = 5_000;
+
+/** Poll interval for one order: 2 s while the machine works, 5 s while it waits on a person, off once settled. */
+export function orderPollMs(state: OrderState | undefined): number | false {
+  if (!state) return POLL_ORDER_MS;
+  if (isSettled(state)) return false;
+  return WAITING.has(state) ? POLL_ORDER_WAITING_MS : POLL_ORDER_MS;
 }
 
 /** The backend no longer knows this id (demo reset switched schema). */
@@ -106,14 +127,31 @@ export function shouldFollow(
   return !(next.state === "DENIED" && !isSettled(current.state));
 }
 
+/**
+ * Health doubles as the liveness probe: while it fails, TanStack Query is told the app is offline, so
+ * every other poll (and its retries) pauses instead of hammering a stopped backend; the next good
+ * health answer resumes them (refetchOnReconnect). Health itself runs with networkMode "always".
+ */
+export async function healthProbe() {
+  try {
+    const h = await api.health();
+    onlineManager.setOnline(true);
+    return h;
+  } catch (e) {
+    onlineManager.setOnline(false);
+    throw e;
+  }
+}
+
 // --- queries -----------------------------------------------------------------------
 
 export function useHealth() {
   return useQuery({
     queryKey: qk.health,
-    queryFn: api.health,
+    queryFn: healthProbe,
     refetchInterval: 10_000,
     retry: false,
+    networkMode: "always",
   });
 }
 
@@ -125,14 +163,13 @@ export function useOrders() {
   });
 }
 
-/** One order, polled every 2 s until it settles. */
-export function useOrder(orderId: string | null | undefined) {
+/** One order, polled (orderPollMs) until it settles. */
+export function useOrder(orderId: string | null | undefined, enabled = true) {
   return useQuery({
     queryKey: qk.order(orderId ?? ""),
     queryFn: () => api.order(orderId!),
-    enabled: !!orderId,
-    refetchInterval: (q) =>
-      q.state.data && isSettled(q.state.data.state) ? false : POLL_ORDER_MS,
+    enabled: !!orderId && enabled,
+    refetchInterval: (q) => orderPollMs(q.state.data?.state),
   });
 }
 
@@ -160,13 +197,16 @@ function useForgetStale(
   }, [id, error, createdAt, stamp, setStamp, forget]);
 }
 
-/** The order selected in the UI store, polled until it settles; cleared when stale. */
-export function useCurrentOrder() {
+/**
+ * The order selected in the UI store, polled until it settles; cleared when stale.
+ * enabled=false reads the cache only (the header demo toolbar while closed must not poll on every page).
+ */
+export function useCurrentOrder(enabled = true) {
   const id = useUi((s) => s.currentOrderId);
   const stamp = useUi((s) => s.orderStamp);
   const setOrder = useUi((s) => s.setOrder);
   const stampOrder = useUi((s) => s.stampOrder);
-  const query = useOrder(id);
+  const query = useOrder(id, enabled);
   useForgetStale(
     id,
     query.error,
@@ -204,11 +244,16 @@ export function useCompare(query: string, maxPrice?: number, enabled = true) {
   });
 }
 
-export function useBundle(orderId: string | null | undefined) {
+/** Evidence bundle; pass the order's updated_at so a state change seen by a poll refetches it. */
+export function useBundle(
+  orderId: string | null | undefined,
+  version?: string | null,
+) {
   return useQuery({
-    queryKey: qk.bundle(orderId ?? ""),
+    queryKey: qk.bundle(orderId ?? "", version),
     queryFn: () => api.bundle(orderId!),
     enabled: !!orderId,
+    placeholderData: keepPreviousData, // same order, newer version: keep the old bundle on screen
   });
 }
 
@@ -416,7 +461,13 @@ export function usePromoDetail(
   });
 }
 
-/** AI-68: the server's transcript of this chat, fetched once per session (503 in mock mode: ignored). */
+export const POLL_HISTORY_BUSY_MS = 2_000;
+
+/**
+ * AI-68: the server's transcript of this chat, fetched once per session (503 in mock mode: ignored).
+ * While the server says a turn is still running (page reloaded mid-turn) it is re-read every 2 s until
+ * the reply lands.
+ */
 export function useChatHistory(sessionId: string, enabled = true) {
   return useQuery({
     queryKey: qk.chatHistory(sessionId),
@@ -424,6 +475,8 @@ export function useChatHistory(sessionId: string, enabled = true) {
     enabled,
     staleTime: Infinity,
     retry: false,
+    refetchInterval: (q) =>
+      enabled && q.state.data?.busy ? POLL_HISTORY_BUSY_MS : false,
   });
 }
 
@@ -445,12 +498,15 @@ export function useChatReset() {
 }
 
 /** Write a mutation result into the cache; an in-flight poll started before it must not overwrite it. */
-async function putOrder(qc: QueryClient, order: OrderView) {
+export async function putOrder(qc: QueryClient, order: OrderView) {
   await qc.cancelQueries({ queryKey: qk.order(order.order_id) });
   qc.setQueryData(qk.order(order.order_id), order);
   void qc.invalidateQueries({ queryKey: qk.orders });
   void qc.invalidateQueries({ queryKey: qk.bundle(order.order_id) });
   void qc.invalidateQueries({ queryKey: ["audit"] });
+  // the operator-run evidence check described the order before this change (amounts, receipts):
+  // drop it so the panel asks for a new run instead of showing a stale "all checks pass"
+  qc.removeQueries({ queryKey: qk.verify(order.order_id) });
 }
 
 function currentOrder(qc: QueryClient): OrderView | undefined {
@@ -485,6 +541,52 @@ function useOrderMutation<V>(
 }
 
 /**
+ * The page is being unloaded (reload, TBC redirect, tab close). The browser then aborts the pending
+ * POST /api/chat, but the server keeps running the turn: that abort must not be written into the
+ * persisted transcript as "could not connect" (after the reload the history fetch picks up the reply).
+ */
+let leaving = false;
+export const pageLeaving = () => leaving;
+export function setPageLeaving(value: boolean) {
+  leaving = value;
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", () => setPageLeaving(true));
+  window.addEventListener("pagehide", () => setPageLeaving(true));
+  window.addEventListener("pageshow", () => setPageLeaving(false)); // back from the bfcache
+}
+
+/** What a failed chat request adds to the transcript; null = nothing (aborted by leaving the page). */
+export function chatErrorTurn(error: Error, leavingPage = pageLeaving()) {
+  if (leavingPage && error instanceof ApiError && error.kind === "network")
+    return null;
+  return {
+    reply: error.message,
+    events: [],
+    error: true,
+    retryable: chatErrorRetryable(error),
+  };
+}
+
+export const chatKey = (sessionId: string) => ["chat", sessionId] as const;
+
+/** A chat turn of this session is running somewhere in the app (chat panel, research card). */
+export function useChatBusy(): boolean {
+  const sessionId = useUi((s) => s.sessionId);
+  return useIsMutating({ mutationKey: chatKey(sessionId) }) > 0;
+}
+
+/**
+ * A failed POST /api/chat may pass on a second try: a dropped connection, a 5xx, or a 429 rate limit
+ * (Retry-After seconds later). Other 4xx will not.
+ */
+export function chatErrorRetryable(error: Error): boolean {
+  if (!(error instanceof ApiError)) return true;
+  if (error.kind === "network" || error.status === 429) return true;
+  return error.status >= 500;
+}
+
+/**
  * Send a chat message. The transcript lives in the UI store and is appended here (not in a
  * component callback), so a reply that arrives after navigating away is not lost.
  */
@@ -492,26 +594,16 @@ export function useChat() {
   const qc = useQueryClient();
   const sessionId = useUi((s) => s.sessionId);
   return useMutation({
-    mutationKey: ["chat", sessionId],
+    mutationKey: chatKey(sessionId),
     meta: { silent: true }, // the error lands in the transcript
     mutationFn: (message: string) =>
       api.chat(message, sessionId, useLocaleStore.getState().locale),
     onMutate: (message) =>
       useUi.getState().setTurns((t) => addUser(t, message)),
-    // a dropped connection or a 5xx may pass on a second try; a 4xx will not
-    onError: (error) =>
-      useUi.getState().setTurns((t) =>
-        addAgent(t, {
-          reply: error.message,
-          events: [],
-          error: true,
-          retryable: !(
-            error instanceof ApiError &&
-            error.kind !== "network" &&
-            error.status < 500
-          ),
-        }),
-      ),
+    onError: (error) => {
+      const turn = chatErrorTurn(error);
+      if (turn) useUi.getState().setTurns((t) => addAgent(t, turn));
+    },
     onSuccess: (reply) => {
       const { setMandate, setOrder, setTurns } = useUi.getState();
       setTurns((t) => addAgent(t, reply));

@@ -55,3 +55,8 @@ export function shortSig(jwt: string): string {
   const sig = jwt.split(".")[2] ?? jwt;
   return sig.slice(-12);
 }
+
+/** Fills {key} placeholders in a UI string: fill("Hi, {name}", { name: "Nino" }). */
+export function fill(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+}

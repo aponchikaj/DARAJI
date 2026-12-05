@@ -1,7 +1,9 @@
 // Georgian UI strings (Mkhedruli). en.ts has the same keys. Final copy comes from DS10.
 import type { OrderState } from "@/api/schemas";
+import { accountKa } from "./account.ka";
 
 export const ka = {
+  ...accountKa,
   app: {
     tagline: "აგენტი ყიდულობს, თანხას კი მხოლოდ ბლოკავს",
   },

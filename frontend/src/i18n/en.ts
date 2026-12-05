@@ -1,7 +1,9 @@
 // English UI strings. Same keys as ka.ts (the Dict type enforces it).
 import type { Dict } from "./ka";
+import { accountEn } from "./account.en";
 
 export const en: Dict = {
+  ...accountEn,
   app: {
     tagline: "The agent buys, but only holds the money",
   },

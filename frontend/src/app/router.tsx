@@ -4,6 +4,7 @@ import { HomePage } from "@/pages/home-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 
 import { AppLayout, RouteLoading } from "./layout";
+import { platformRoutes } from "./routes-platform";
 
 // Review and audit load on first visit (route-level code splitting); the agent page is the entry point.
 export const router = createBrowserRouter([
@@ -25,6 +26,7 @@ export const router = createBrowserRouter([
           Component: (await import("@/pages/audit-page")).AuditPage,
         }),
       },
+      ...platformRoutes,
       { path: "*", element: <NotFoundPage /> },
     ],
   },

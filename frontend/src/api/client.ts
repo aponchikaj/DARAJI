@@ -22,19 +22,44 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number; // 0 when the request never got a response
   readonly step?: string; // /api/purchase: which merchant step failed
+  readonly retryAfter?: number; // 429: seconds from the Retry-After header
+  /** Sent with a Supabase Bearer token (/api/me*, Bearer /api/admin/*): a 401 here means "signed out". */
+  readonly bearer: boolean;
 
   constructor(
     kind: ApiErrorKind,
     status: number,
     message: string,
     step?: string,
+    retryAfter?: number,
+    bearer = false,
   ) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
     this.step = step;
+    this.retryAfter = retryAfter;
+    this.bearer = bearer;
   }
+}
+
+/** How a failed call should be shown: sign in again, operator-only, or a normal error.
+ *  Only Bearer calls count: a 401 from an admin-token (demo) route is not "signed out". */
+export function authErrorKind(
+  error: unknown,
+): "signedOut" | "forbidden" | null {
+  if (!(error instanceof ApiError) || error.kind !== "http" || !error.bearer)
+    return null;
+  if (error.status === 401) return "signedOut";
+  if (error.status === 403) return "forbidden";
+  return null;
+}
+
+/** Retry-After in seconds (delta form only, which is what app.py sends); undefined otherwise. */
+export function retryAfterSeconds(value: string | null): number | undefined {
+  const n = value === null || !value.trim() ? NaN : Number(value.trim());
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
 /** Pull a readable message out of any backend error body. */
@@ -61,6 +86,9 @@ type Init = Omit<RequestInit, "body"> & {
   json?: unknown;
   body?: BodyInit;
   query?: Record<string, unknown>;
+  /** Supabase access token for /api/me* and Bearer-guarded /api/admin/*: sent as Authorization,
+   *  and the admin-token header/dialog is skipped (a 401 here means "signed out"). */
+  bearer?: string;
 };
 
 export function buildUrl(
@@ -80,7 +108,8 @@ export async function request<S extends z.ZodType>(
   schema: S,
   init: Init = {},
 ): Promise<z.infer<S>> {
-  const { json, query, headers, ...rest } = init;
+  const { json, query, headers, bearer, ...rest } = init;
+  const adminToken = bearer === undefined && isAdminPath(path);
   const send = async (): Promise<Response> => {
     try {
       return await fetch(buildUrl(path, query), {
@@ -88,29 +117,34 @@ export async function request<S extends z.ZodType>(
         headers: {
           Accept: "application/json",
           ...(json !== undefined && { "Content-Type": "application/json" }),
-          ...adminHeaders(path),
+          ...(bearer === undefined
+            ? adminHeaders(path)
+            : { Authorization: `Bearer ${bearer}` }),
           ...headers,
         },
         body: json !== undefined ? JSON.stringify(json) : rest.body,
       });
     } catch {
-      throw new ApiError("network", 0, "სერვერთან კავშირი ვერ დამყარდა");
+      throw new ApiError(
+        "network",
+        0,
+        "სერვერთან კავშირი ვერ დამყარდა",
+        undefined,
+        undefined,
+        bearer !== undefined,
+      );
     }
   };
 
   let res = await send();
   // AI-65: admin/demo route refused the token -> ask the operator (dialog) and retry; at most twice.
-  for (
-    let tries = 0;
-    res.status === 401 && isAdminPath(path) && tries < 2;
-    tries++
-  ) {
+  for (let tries = 0; res.status === 401 && adminToken && tries < 2; tries++) {
     const token = await askAdminToken(Boolean(getAdminToken()));
     if (!token) break;
     setAdminToken(token);
     res = await send();
   }
-  if (res.status === 401 && isAdminPath(path)) setAdminToken(""); // drop a refused token
+  if (res.status === 401 && adminToken) setAdminToken(""); // drop a refused token
 
   const text = await res.text();
   let body: unknown = null;
@@ -132,6 +166,8 @@ export async function request<S extends z.ZodType>(
       res.status,
       errorMessage(body, res.status),
       step,
+      retryAfterSeconds(res.headers.get("Retry-After")),
+      bearer !== undefined,
     );
   }
 
@@ -146,6 +182,9 @@ export async function request<S extends z.ZodType>(
       "schema",
       res.status,
       `პასუხის ფორმატი არასწორია (${path})`,
+      undefined,
+      undefined,
+      bearer !== undefined,
     );
   }
   return parsed.data;

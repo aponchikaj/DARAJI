@@ -2,6 +2,7 @@
 import { z } from "zod";
 
 import { request } from "./client";
+import { optionalAuth } from "./token";
 import {
   AuditHead,
   AuditPage,
@@ -37,10 +38,12 @@ export const api = {
   health: () => request("/health", Health),
 
   // agent and mandate
-  chat: (message: string, sessionId: string, lang: "ka" | "en" = "ka") =>
+  /** Signed in: the token links this chat (and its mandates, orders) to the user on the server. */
+  chat: async (message: string, sessionId: string, lang: "ka" | "en" = "ka") =>
     request("/chat", ChatReply, {
       method: "POST",
       json: { session_id: sessionId, message, lang },
+      headers: await optionalAuth(),
     }),
   chatSteps: (sessionId: string, since = 0) =>
     request(`/chat/${id(sessionId)}/steps`, StepsPage, { query: { since } }),
@@ -86,8 +89,12 @@ export const api = {
     }),
   getMandate: (mandateId: string) =>
     request(`/mandates/${id(mandateId)}`, OpenMandate),
-  createMandate: (terms: MandateTermsInput) =>
-    request("/mandates", OpenMandate, { method: "POST", json: terms }),
+  createMandate: async (terms: MandateTermsInput) =>
+    request("/mandates", OpenMandate, {
+      method: "POST",
+      json: terms,
+      headers: await optionalAuth(),
+    }),
   /** Signs the mandate (draft -> active). Pass terms to change them before signing. */
   confirmMandate: (mandateId: string, terms?: MandateTermsInput) =>
     request(`/mandates/${id(mandateId)}/confirm`, OpenMandate, {

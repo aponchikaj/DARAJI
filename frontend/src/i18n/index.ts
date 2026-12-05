@@ -3,13 +3,19 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { appEn } from "./app.en";
+import { appKa } from "./app.ka";
 import { en } from "./en";
-import { ka, type Dict } from "./ka";
+import { ka, type Dict as CoreDict } from "./ka";
 
 export type Locale = "ka" | "en";
-export type { Dict };
+/** Core strings (ka.ts/en.ts) plus the platform pages (app.ka.ts/app.en.ts, under `platform`). */
+export type Dict = CoreDict & typeof appKa;
 
-export const dictionaries: Record<Locale, Dict> = { ka, en };
+export const dictionaries: Record<Locale, Dict> = {
+  ka: { ...ka, ...appKa },
+  en: { ...en, ...appEn },
+};
 
 const KEY = "daraji.locale";
 

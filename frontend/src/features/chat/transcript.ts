@@ -43,21 +43,40 @@ export const addAgent = (turns: Turn[], r: ChatReply): Turn[] => [
 ];
 
 /**
- * Hydrate from the server transcript (AI-68) only when the local one is empty: a page reload in a new
- * browser, or local storage cleared. A local transcript is never overwritten (it may be longer, or carry
- * steps and provider badges the server does not keep).
+ * Hydrate from the server transcript (AI-68) when the local one is empty (a page reload in a new
+ * browser, or local storage cleared), or append the reply to a message sent just before a reload.
+ * A local transcript is never overwritten (it may be longer, or carry steps and provider badges the
+ * server does not keep).
  */
 export function mergeHistory(local: Turn[], server: ChatHistory): Turn[] {
-  if (local.length > 0 || server.turns.length === 0) return local;
-  return server.turns.map((t) => ({
-    id: id(),
-    role: t.role,
-    text: t.text,
-    events: t.events,
-    steps: [],
-    error: t.error,
-  }));
+  if (server.turns.length === 0) return local;
+  if (local.length === 0) return server.turns.map(fromServer);
+  // reloaded while a turn ran: the local transcript ends with the user's message and no reply; the
+  // server's ends with that message and the agent's answer -> append just the answer
+  const last = local.at(-1)!;
+  const [asked, answer] = server.turns.slice(-2);
+  if (
+    last.role === "user" &&
+    asked?.role === "user" &&
+    answer?.role === "agent" &&
+    asked.text === last.text
+  )
+    return [...local, fromServer(answer)];
+  return local;
 }
+
+const fromServer = (t: ChatHistory["turns"][number]): Turn => ({
+  id: id(),
+  role: t.role,
+  text: t.text,
+  events: t.events,
+  steps: [],
+  error: t.error,
+});
+
+/** The transcript ends with a message the agent has not answered (the page was reloaded mid-turn). */
+export const awaitingReply = (turns: Turn[]): boolean =>
+  turns.at(-1)?.role === "user";
 
 /** Text of the last user message when the last turn is an error that a retry may fix. */
 export function canRetry(turns: Turn[]): string | null {

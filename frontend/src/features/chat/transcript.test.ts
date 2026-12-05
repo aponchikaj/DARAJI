@@ -11,6 +11,7 @@ import {
   addAgent,
   addUser,
   canRetry,
+  awaitingReply,
   mergeHistory,
   stepsForTurn,
 } from "./transcript";
@@ -97,6 +98,31 @@ describe("transcript", () => {
       const empty = ChatHistory.parse({ session_id: "s", turns: [] });
       expect(mergeHistory(local, empty)).toBe(local);
       expect(mergeHistory([], empty)).toEqual([]);
+    });
+
+    it("appends the reply to a message sent just before a reload", () => {
+      const local = addUser([], "hi");
+      expect(awaitingReply(local)).toBe(true);
+      const t = mergeHistory(local, server);
+      expect(t.map((x) => [x.role, x.text])).toEqual([
+        ["user", "hi"],
+        ["agent", "ok"],
+      ]);
+      expect(t[0]).toBe(local[0]); // local turns kept as they are
+      expect(awaitingReply(t)).toBe(false);
+      expect(mergeHistory(t, server)).toBe(t); // idempotent
+    });
+
+    it("does not append a reply to a different message", () => {
+      const local = addUser([], "something else");
+      expect(mergeHistory(local, server)).toBe(local);
+      const running = ChatHistory.parse({
+        session_id: "s",
+        busy: true,
+        turns: [{ turn: 1, role: "user", text: "hi", events: [] }],
+      });
+      const asked = addUser([], "hi");
+      expect(mergeHistory(asked, running)).toBe(asked); // still running: nothing yet
     });
   });
 });

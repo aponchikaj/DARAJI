@@ -3,6 +3,7 @@ import { Fragment, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { useAudit, useVerifyAudit } from "@/api/hooks";
+import { Ka } from "@/components/ka";
 import type { AuditEntry } from "@/api/schemas";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -221,6 +222,10 @@ export function AuditPage() {
                 <Skeleton key={i} className="h-8 w-full" />
               ))}
             </div>
+          ) : audit.error && !audit.data ? (
+            <Ka as="p" role="alert" className="text-sm text-destructive">
+              {audit.error.message}
+            </Ka>
           ) : entries.length === 0 ? (
             <T as="p" className="text-sm text-muted-foreground">
               {t.audit.empty}

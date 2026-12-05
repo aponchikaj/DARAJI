@@ -1,6 +1,6 @@
 import { ArrowRightLeft, MapPin, Search, ShoppingCart } from "lucide-react";
 
-import { useChat } from "@/api/hooks";
+import { useChat, useChatBusy } from "@/api/hooks";
 import type {
   ProductResearch,
   ProductResearchEvent,
@@ -60,6 +60,8 @@ export function ResearchCard({
   const t = useT();
   const locale = useLocale();
   const chat = useChat();
+  // any running turn of this chat (the panel's own send included): a second message would only get "busy"
+  const chatBusy = useChatBusy();
   const best = e.verdict === "switch_recommended" ? e.best : null;
   const others = showOthers
     ? (e.alternatives ?? []).filter(
@@ -70,7 +72,7 @@ export function ResearchCard({
     : [];
 
   const ask = () => {
-    if (!best) return;
+    if (!best || chatBusy) return;
     const msg =
       locale === "en"
         ? `Buy ${best.name} from ${best.merchant_name} instead`
@@ -128,12 +130,7 @@ export function ResearchCard({
         </div>
       )}
       {best && showAsk && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={ask}
-          disabled={chat.isPending}
-        >
+        <Button size="sm" variant="outline" onClick={ask} disabled={chatBusy}>
           <ShoppingCart aria-hidden />
           <T>{t.chat.research.buyInstead}</T>
         </Button>

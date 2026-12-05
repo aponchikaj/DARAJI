@@ -25,7 +25,7 @@ export function LlmUsageCard() {
       <CardContent className="space-y-2">
         {usage.isPending ? (
           <Skeleton className="h-16 w-full" />
-        ) : usage.isError ? (
+        ) : !usage.data ? ( // first load failed; a failed 30 s poll keeps the table
           <T as="p" className="text-xs text-muted-foreground">
             {u.unavailable}
           </T>

@@ -1,21 +1,24 @@
 // One QueryClient for the app. Failed mutations toast their Georgian message; failed queries
 // toast only once they had data (a polling blip), the first-load error is shown by the screen itself.
+// A Bearer 401 ("signed out") is not toasted: the app sends the user to /login (session-cache.ts).
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { ApiError } from "./client";
+import { ApiError, authErrorKind } from "./client";
+
+const signedOut = (e: unknown) => authErrorKind(e) === "signedOut";
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     queryCache: new QueryCache({
       onError: (error, query) => {
-        if (query.state.data !== undefined)
+        if (query.state.data !== undefined && !signedOut(error))
           toast.error(error.message, { id: `q:${query.queryHash}` });
       },
     }),
     mutationCache: new MutationCache({
       onError: (error, _vars, _ctx, mutation) => {
-        if (mutation.meta?.silent) return;
+        if (mutation.meta?.silent || signedOut(error)) return;
         toast.error(error.message);
       },
     }),
@@ -32,7 +35,9 @@ export function createQueryClient(): QueryClient {
             error.status < 500
           ),
       },
-      mutations: { retry: false },
+      // never queue a click while health says the backend is down (onlineManager offline): send it now
+      // and show the error, instead of a button spinning until the server comes back and then acting
+      mutations: { retry: false, networkMode: "always" },
     },
   });
 }

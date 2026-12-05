@@ -251,7 +251,7 @@ function ApprovalButtons({ order }: { order: OrderView }) {
 function Detail({ order, group }: { order: OrderView; group: Group }) {
   const t = useT();
   const locale = useLocale();
-  const bundle = useBundle(order.order_id);
+  const bundle = useBundle(order.order_id, order.updated_at);
   const recheck = useRefreshPayment();
   const b = bundle.data;
 
@@ -426,6 +426,14 @@ export function ReviewPage() {
                 <TabsContent key={g} value={g}>
                   {orders.isPending ? (
                     <Skeleton className="h-24 w-full" />
+                  ) : orders.error && !orders.data ? (
+                    <Ka
+                      as="p"
+                      role="alert"
+                      className="py-6 text-center text-sm text-destructive"
+                    >
+                      {orders.error.message}
+                    </Ka>
                   ) : (
                     <OrderList
                       orders={lists[g]}

@@ -212,7 +212,7 @@ export function ComparisonPanel() {
       : null;
 
   function buy(item: CompareItem) {
-    if (!mandateId) return;
+    if (!mandateId || purchase.isPending) return; // one purchase at a time (P10)
     const k = key(item);
     setBuyingKey(k);
     purchase.mutate(

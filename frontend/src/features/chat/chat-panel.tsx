@@ -62,7 +62,13 @@ import { collectSources } from "./citations";
 import { CitedText, SourcesList } from "./kb-sources";
 import { PreferencesPopover } from "./preferences-popover";
 import { formatPrefValue, prefLabel } from "./preferences";
-import { canRetry, mergeHistory, stepsForTurn, type Turn } from "./transcript";
+import {
+  awaitingReply,
+  canRetry,
+  mergeHistory,
+  stepsForTurn,
+  type Turn,
+} from "./transcript";
 
 /** What to tell the user under a failed reply, by LLMError kind. */
 function errorHint(
@@ -288,6 +294,63 @@ export const Message = memo(function Message({
   );
 });
 
+/**
+ * The message box. Its text lives here, not in ChatPanel: a keystroke re-renders only this form, not the
+ * transcript, the header queries and the dialogs.
+ */
+function Composer({
+  busy,
+  onSend,
+}: {
+  busy: boolean;
+  onSend: (message: string) => void;
+}) {
+  const t = useT();
+  const [text, setText] = useState("");
+  function send() {
+    const msg = text.trim();
+    if (!msg || busy) return;
+    setText("");
+    onSend(msg);
+  }
+  return (
+    <form
+      className="flex items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <Textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        placeholder={t.chat.placeholder}
+        aria-label={t.chat.placeholder}
+        rows={2}
+        className="min-h-0 resize-none"
+      />
+      <Button
+        type="submit"
+        size="icon"
+        disabled={!text.trim() || busy}
+        aria-label={t.chat.send}
+      >
+        {busy ? (
+          <Loader2 className="animate-spin" aria-hidden />
+        ) : (
+          <Send aria-hidden />
+        )}
+      </Button>
+    </form>
+  );
+}
+
 /** Chat with the shopping agent: live tool steps while it works, events when it answers. */
 export function ChatPanel() {
   const t = useT();
@@ -301,7 +364,6 @@ export function ChatPanel() {
   const steps = useChatSteps(sessionId, busy, sse.poll);
   const turns = useUi((s) => s.turns);
   const setTurns = useUi((s) => s.setTurns);
-  const [text, setText] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
@@ -312,7 +374,10 @@ export function ChatPanel() {
   // wait for health: in mock mode the history route is 503, so never ask before we know the agent is on
   const history = useChatHistory(
     sessionId,
-    !!health.data && !agentOff && turns.length === 0,
+    !!health.data &&
+      !agentOff &&
+      !busy &&
+      (turns.length === 0 || awaitingReply(turns)),
   );
   const reset = useChatReset();
   const cost = useChatCost(sessionId, !agentOff && turns.length > 0);
@@ -327,13 +392,6 @@ export function ChatPanel() {
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [turns.length, live.length]);
-
-  function send() {
-    const msg = text.trim();
-    if (!msg || busy) return;
-    setText("");
-    chat.mutate(msg);
-  }
 
   return (
     <Card>
@@ -453,44 +511,7 @@ export function ChatPanel() {
               )}
               <div ref={end} />
             </div>
-            <form
-              className="flex items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                send();
-              }}
-            >
-              <Textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-                placeholder={t.chat.placeholder}
-                aria-label={t.chat.placeholder}
-                rows={2}
-                className="min-h-0 resize-none"
-              />
-              <Button
-                type="submit"
-                size="icon"
-                disabled={!text.trim() || busy}
-                aria-label={t.chat.send}
-              >
-                {busy ? (
-                  <Loader2 className="animate-spin" aria-hidden />
-                ) : (
-                  <Send aria-hidden />
-                )}
-              </Button>
-            </form>
+            <Composer busy={busy} onSend={(msg) => chat.mutate(msg)} />
           </>
         )}
       </CardContent>

@@ -4,8 +4,14 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 
 /** Production builds only (dev needs inline scripts for HMR): CSP + referrer policy as meta tags. */
-function securityHeaders(apiBase: string): Plugin {
+function securityHeaders(apiBase: string, supabaseUrl: string): Plugin {
   let apiOrigin = ''
+  let authOrigin = ''
+  try {
+    authOrigin = new URL(supabaseUrl).origin // Supabase Auth (browser, auth only)
+  } catch {
+    // not configured
+  }
   try {
     apiOrigin = new URL(apiBase).origin // absolute VITE_API_BASE_URL -> allow that origin too
   } catch {
@@ -17,7 +23,7 @@ function securityHeaders(apiBase: string): Plugin {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob:",
-    `connect-src 'self'${apiOrigin ? ` ${apiOrigin}` : ''}`,
+    `connect-src 'self'${apiOrigin ? ` ${apiOrigin}` : ''}${authOrigin ? ` ${authOrigin}` : ''}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -36,7 +42,7 @@ function securityHeaders(apiBase: string): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname, 'VITE_')
   return {
-    plugins: [react(), tailwindcss(), securityHeaders(env.VITE_API_BASE_URL ?? '/api')],
+    plugins: [react(), tailwindcss(), securityHeaders(env.VITE_API_BASE_URL ?? '/api', env.VITE_SUPABASE_URL ?? '')],
     resolve: {
       alias: { '@': path.resolve(import.meta.dirname, './src') },
     },

@@ -102,11 +102,12 @@ export function OrderStatus() {
 
   if (!orderId) return null;
   if (order.isPending) return <Skeleton className="h-72 w-full rounded-xl" />;
-  if (order.isError) {
+  // a failed poll keeps showing the order (the global toast reports it); only a first load without data errors
+  if (!order.data) {
     return (
       <Alert variant="destructive">
         <AlertDescription className="flex flex-wrap items-center gap-2">
-          <Ka>{order.error.message}</Ka>
+          <Ka>{order.error?.message}</Ka>
           <Button size="sm" variant="outline" onClick={() => setOrder(null)}>
             <T>{t.order.dismiss}</T>
           </Button>

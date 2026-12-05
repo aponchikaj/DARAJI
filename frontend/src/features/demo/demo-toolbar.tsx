@@ -70,7 +70,7 @@ export function DemoToolbar() {
   const t = useT();
   const open = useUi((s) => s.demoToolbarOpen);
   const orderId = useUi((s) => s.currentOrderId);
-  const order = useCurrentOrder().data;
+  const order = useCurrentOrder(open).data; // closed: cache only, no 2 s poll on every page
   const deliver = useDemoDeliver();
   const forward = useFastForward();
   const reset = useDemoReset();

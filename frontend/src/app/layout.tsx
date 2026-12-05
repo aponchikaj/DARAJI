@@ -8,8 +8,12 @@ import { useHtmlLang, useT } from "@/i18n";
 import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 
+import { useFocusMainOnNavigate, useSignedOutRedirect } from "./navigation";
+
 export function AppLayout() {
   useHtmlLang();
+  useSignedOutRedirect();
+  useFocusMainOnNavigate("main");
   const t = useT();
   const links = [
     { to: "/", label: t.nav.agent },
@@ -55,7 +59,11 @@ export function AppLayout() {
         <DemoToolbar />
         <BackendAlert />
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 py-6"
+      >
         <Outlet />
       </main>
     </div>
