@@ -16,6 +16,11 @@ sys.path.insert(0, str(ROOT))
 
 from daraji_backend import config  # noqa: E402
 
+# Tests never read the developer's backend/.env or .env.local (real keys must not reach tests or other providers).
+config.Settings.model_config["env_file"] = None
+for _field, _value in config.Settings(_env_file=None).model_dump().items():
+    setattr(config.settings, _field, _value)
+
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/daraji")
 
 

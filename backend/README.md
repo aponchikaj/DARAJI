@@ -16,19 +16,24 @@ Only the API: `uv run fastapi dev src/daraji_backend/main.py --port 8000`. Healt
 API docs: http://localhost:8000/docs. The frontend calls `/api` through the Vite proxy.
 
 Database: local `supabase start` (default `DATABASE_URL`) or the hosted project's connection string with
-`?sslmode=require`. Without an LLM key, set `LLM_PROVIDER=mock`: the Shopper is off (use `POST /api/purchase`)
-and the Inspector reads a marker from the demo photos in `demo_assets/`.
+`?sslmode=require`.
+
+LLM: Gemini by default (`LLM_PROVIDER=gemini`, `LLM_API_KEY` = Google AI Studio key, model `gemini-3.5-flash-lite`).
+The free tier allows only 5 requests/min on `gemini-3.5-flash`; one agent turn makes 5-8 calls, so use flash-lite
+or enable billing on the Google project and set `LLM_MODEL=gemini-3.5-flash`. 429s are retried after Google's
+`retryDelay`. `LLM_PROVIDER=anthropic` switches to Claude (`claude-opus-5`). Without a key, `LLM_PROVIDER=mock`:
+the Shopper is off (use `POST /api/purchase`) and the Inspector reads a marker from the photos in `demo_assets/`.
 
 ## Checks
 
 | Command | What it checks | Needs |
 | --- | --- | --- |
-| `uv run pytest` | 127 tests: T1-T12, P1-P10, settlement, audit chain, DB, settings, injection filter, frontend API | Postgres (`TEST_DATABASE_URL`) |
+| `uv run pytest` | 147 tests: T1-T12, P1-P10, settlement, audit chain, DB, settings, injection filter, frontend API | Postgres (`TEST_DATABASE_URL`) |
 | `./smoke.sh` | the whole chain on real processes, no LLM; own schema, dropped at the end | Postgres |
 | `uv run ruff check . && uv run ruff format --check .` | lint and format | - |
 | `uv run python -m scripts.check_tbc --auto` | TBC checklist against the emulator | `./run.sh` |
 | `uv run python -m scripts.check_tbc` | same checklist on the sandbox, prints approval_url to pay with the test card | sandbox keys in `.env.local` |
-| `uv run python -m scripts.check_llm` | tool calling, vision verdict, injection classifier on the real model | `LLM_API_KEY` |
+| `uv run python -m scripts.check_llm` | tool calling, vision verdict, injection classifier on the real model (passes on gemini-3.5-flash-lite) | `LLM_API_KEY` |
 
 Without Postgres the DB-dependent tests are skipped (`s`); the rest still run.
 
@@ -61,10 +66,10 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| LLM tool calling, Georgian dialogue | real | Claude, `agent/shopper.py` |
+| LLM tool calling, Georgian dialogue | real | Gemini (or Claude), `agent/shopper.py` |
 | MCP protocol | real | streamable HTTP, two servers |
 | Policy engine, audit log | real | P1-P10; SHA-256 chain in Postgres, append-only trigger |
-| Vision inspection | real | Claude vision, `agent/inspector.py` |
+| Vision inspection | real | Gemini vision (or Claude), `agent/inspector.py` |
 | Database | real | Postgres / Supabase |
 | TBC Checkout | sandbox or emulator | one adapter, `TBC_BASE_URL` selects |
 | AP2 mandates | imitation | JWT ES256, no SD-JWT or Credential Provider |
@@ -96,8 +101,8 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
   At scale: a separate audit service or Merkle batches.
 - The orchestrator is one process (asyncio lock). For several instances: optimistic locking by order version and a
   callback queue keyed by `payId`.
-- `LLM_TEMPERATURE` is accepted but not sent: `claude-opus-5` rejects sampling parameters. Demo determinism comes
-  from fixed photos and the deterministic merchant behaviour.
+- `LLM_TEMPERATURE` is used by Gemini for the Inspector and the classifier (determinism for the verdict); the agent
+  loop keeps the model default. Claude ignores it (`claude-opus-5` rejects sampling parameters).
 
 ## Open items
 

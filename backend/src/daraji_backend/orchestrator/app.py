@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel
 
 from daraji_backend.agent.inspector import LLMInspector, MockInspector
-from daraji_backend.agent.llm import LLM, classify_instruction
+from daraji_backend.agent.llm import LLM, GeminiLLM, classify_instruction, make_llm
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
 from daraji_backend.ap2.bundle import verify_bundle
@@ -34,7 +34,12 @@ MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
 
 def build_service(
-    s: Settings = default_settings, *, merchants=None, tbc_transport=None, inspector=None, llm: LLM | None = None
+    s: Settings = default_settings,
+    *,
+    merchants=None,
+    tbc_transport=None,
+    inspector=None,
+    llm: LLM | GeminiLLM | None = None,
 ) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
     db = DB(s.DATABASE_URL, s.DB_SCHEMA)
@@ -47,7 +52,7 @@ def build_service(
     tbc = TbcClient(s.TBC_BASE_URL, s.TBC_API_KEY, s.TBC_CLIENT_ID, s.TBC_CLIENT_SECRET, transport=tbc_transport)
     classifier = None
     if s.INJECTION_CLASSIFIER and s.LLM_PROVIDER != "mock":
-        llm = llm or LLM()
+        llm = llm or make_llm(s)
         classifier = lambda text: classify_instruction(llm, text)  # noqa: E731
     gateway = PolicyGateway(
         tbc,
@@ -61,12 +66,12 @@ def build_service(
         if s.LLM_PROVIDER == "mock":
             inspector = MockInspector()
         else:
-            llm = llm or LLM()
+            llm = llm or make_llm(s)
             catalogs = {mid: MerchantCore(mid).catalog for mid in s.MERCHANT_URLS}
-            vision = LLM(model=s.vision_model) if s.vision_model != llm.model else llm
+            vision = make_llm(s, model=s.vision_model) if s.vision_model != llm.model else llm
             inspector = LLMInspector(vision, lambda mid, pid: catalogs.get(mid, {}).get(pid))
     service = Daraji(db, gateway, merchants, inspector, s)
-    shopper = Shopper(service, llm or LLM()) if s.LLM_PROVIDER != "mock" else None
+    shopper = Shopper(service, llm or make_llm(s)) if s.LLM_PROVIDER != "mock" else None
     return service, shopper
 
 

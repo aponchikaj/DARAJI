@@ -61,7 +61,11 @@ def test_team_env_example_loads_as_is():
     from daraji_backend.config import BACKEND_DIR
 
     s = Settings(_env_file=BACKEND_DIR / ".env.example")
-    assert s.LLM_PROVIDER == "anthropic" and s.LLM_MODEL == "claude-opus-5" and s.vision_model == "claude-opus-5"
+    assert (
+        s.LLM_PROVIDER == "gemini"
+        and s.llm_model == "gemini-3.5-flash-lite"
+        and s.vision_model == "gemini-3.5-flash-lite"
+    )
     assert s.cors_origins == ["http://localhost:5173"] and s.PAYMENT_MODE == "emulator"
 
 
@@ -96,4 +100,18 @@ def test_empty_values_fall_back(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "")
     monkeypatch.setenv("LLM_VISION_MODEL", "")
     s = Settings(_env_file=None)
-    assert s.PUBLIC_BASE_URL == "http://localhost:8000" and s.vision_model == s.LLM_MODEL
+    assert s.PUBLIC_BASE_URL == "http://localhost:8000" and s.vision_model == s.llm_model
+
+
+@pytest.mark.parametrize(
+    "provider,model,expected",
+    [
+        ("gemini", "", "gemini-3.5-flash-lite"),
+        ("anthropic", "", "claude-opus-5"),
+        ("gemini", "gemini-3.8-flash", "gemini-3.8-flash"),
+    ],
+)
+def test_llm_model_default_per_provider(monkeypatch, provider, model, expected):
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv("LLM_MODEL", model)
+    assert Settings(_env_file=None).llm_model == expected

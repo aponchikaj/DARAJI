@@ -16,8 +16,9 @@ import zlib
 from datetime import date
 
 from daraji_backend.agent.inspector import LLMInspector
-from daraji_backend.agent.llm import LLM, LLMError, classify_instruction
+from daraji_backend.agent.llm import LLMError, classify_instruction, make_llm
 from daraji_backend.agent.shopper import SYSTEM, TOOLS
+from daraji_backend.config import settings
 from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Order, OrderState
 from daraji_backend.orchestrator.service import InvalidVerdict
 
@@ -38,8 +39,8 @@ def png(width: int = 64, height: int = 64, rgb=(200, 30, 30)) -> bytes:
 
 
 async def main() -> int:
-    llm = LLM()
-    print(f"model: {llm.model}")
+    llm = make_llm(settings)
+    print(f"provider: {settings.LLM_PROVIDER}, model: {llm.model}")
     ok = True
 
     print("1. tool calling")

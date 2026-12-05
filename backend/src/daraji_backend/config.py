@@ -40,11 +40,11 @@ class Settings(BaseSettings):
     SUPABASE_STORAGE_BUCKET: str = "inspection-photos"
 
     # --- LLM
-    LLM_PROVIDER: Literal["anthropic", "mock"] = "anthropic"
+    LLM_PROVIDER: Literal["gemini", "anthropic", "mock"] = "gemini"
     LLM_API_KEY: str = ""
-    LLM_MODEL: str = "claude-opus-5"
-    LLM_VISION_MODEL: str = ""  # empty = LLM_MODEL
-    LLM_TEMPERATURE: float | None = None  # accepted but not sent: claude-opus-5 rejects sampling params
+    LLM_MODEL: str = ""  # empty = provider default (gemini-3.5-flash-lite / claude-opus-5)
+    LLM_VISION_MODEL: str = ""  # empty = the chat model
+    LLM_TEMPERATURE: float | None = None  # Gemini: Inspector + classifier only. Claude: not sent (rejected)
     AGENT_MAX_STEPS: int = Field(12, gt=0)
     INJECTION_CLASSIFIER: bool = False  # injection filter layer 3 (extra LLM call, only tightens)
 
@@ -87,8 +87,14 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
+    def llm_model(self) -> str:
+        if self.LLM_MODEL:
+            return self.LLM_MODEL
+        return {"gemini": "gemini-3.5-flash-lite", "anthropic": "claude-opus-5"}.get(self.LLM_PROVIDER, "")
+
+    @property
     def vision_model(self) -> str:
-        return self.LLM_VISION_MODEL or self.LLM_MODEL
+        return self.LLM_VISION_MODEL or self.llm_model
 
 
 settings = Settings()
