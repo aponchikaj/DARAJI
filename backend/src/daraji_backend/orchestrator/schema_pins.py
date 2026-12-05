@@ -6,7 +6,8 @@ call. A different hash means someone changed the merchant's tools (a poisoned de
 widened argument):
 
     MCP_SCHEMA_PIN=warn     (default) audit `mcp_schema_drift` + log, calls go through (demo path unchanged)
-    MCP_SCHEMA_PIN=enforce  audit + refuse every later call to that merchant (fail closed until restart)
+    MCP_SCHEMA_PIN=enforce  audit + refuse every later call to that merchant (fail closed until restart);
+                            a merchant with no pin is refused too (audit expected=None)
     MCP_SCHEMA_PIN=off      no check
 
 Regenerate the pins after an intended change of a tool docstring or signature in merchants/server.py:

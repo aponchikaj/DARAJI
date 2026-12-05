@@ -494,15 +494,22 @@ class Daraji:
             earlier = self.db.other_phashes(order_id)
             catalog = await asyncio.to_thread(photo_checks.catalog_phashes)
             checked = []  # photos with their real media type: what the Inspector receives
+            analyzed = []
             for data, media_type in photos:
                 # hashing/decoding an 8 MB image and the store (Cloudinary = blocking HTTP) run in a worker
                 # thread: on the event loop they would stall every request, callback and SSE stream meanwhile
-                digest, sniffed, ph, note = await asyncio.to_thread(
-                    photo_checks.analyze, data, order.delivered_at, self.clock()
+                analyzed.append(
+                    (
+                        data,
+                        media_type,
+                        *await asyncio.to_thread(photo_checks.analyze, data, order.delivered_at, self.clock()),
+                    )
                 )
+            holders = self.db.photo_orders_many([a[2] for a in analyzed])  # one query for every photo's sha256
+            for data, media_type, digest, sniffed, ph, note in analyzed:
                 media_type = sniffed or media_type  # the bytes decide, not the client's Content-Type
                 checked.append((data, media_type))
-                others = [o for o in self.db.photo_orders(digest) if o != order_id]
+                others = [o for o in holders.get(digest, []) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
                 if ph:  # None for undecodable bytes (demo marker files): no signal
@@ -522,10 +529,9 @@ class Daraji:
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
             order.inspection_attempts += 1
             with self.db.transaction():  # photo rows + state change + audit entry: one commit, one round trip
-                for digest, path in stored:
-                    self.db.add_photo(order_id, digest, path, self.clock().isoformat())
-                for digest, ph in hashes:
-                    self.db.set_photo_phash(order_id, digest, ph)
+                phashes = dict(hashes)
+                for digest, path in stored:  # the perceptual hash goes in the same INSERT (AI-59)
+                    self.db.add_photo(order_id, digest, path, self.clock().isoformat(), phash=phashes.get(digest))
                 if order.state == S.HELD:
                     self._move(order, S.INSPECTING, "human", complaint or "photo uploaded")
                 self.audit.append(

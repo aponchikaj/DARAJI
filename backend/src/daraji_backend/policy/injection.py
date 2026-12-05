@@ -92,7 +92,7 @@ PRESSURE_PATTERNS = [
 _INSTR = [re.compile(p, re.IGNORECASE) for p in INSTRUCTION_PATTERNS]
 _PRESS = [re.compile(p, re.IGNORECASE) for p in PRESSURE_PATTERNS]
 
-Classifier = Callable[[str], Awaitable[bool]]
+Classifier = Callable[[str], Awaitable[bool | str]]  # truthy = dirty; a str names the reason
 
 
 @dataclass
@@ -195,8 +195,10 @@ async def scan_with_classifier(text: str | None, classifier: Classifier | None) 
     result = scan(text)
     if classifier and text and result.clean:
         try:
-            if await classifier(normalize(text)):
-                return FilterResult(False, ["classifier:instruction_to_recipient"])
+            if verdict := await classifier(normalize(text)):
+                # a string verdict names the reason (e.g. "oversized" from agent.llm.classify_instruction)
+                label = verdict if isinstance(verdict, str) else "instruction_to_recipient"
+                return FilterResult(False, [f"classifier:{label}"])
         except Exception:
             pass
     return result

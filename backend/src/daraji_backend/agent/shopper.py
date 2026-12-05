@@ -18,6 +18,7 @@ the first call after a restore), the turn is retried once with only the current 
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import inspect
 import json
@@ -400,6 +401,47 @@ def tools_for(prepare_checkout: bool = False, plan_commit: bool = False, kb: boo
 
 TOOLS: list[dict] = tools_for()  # the default offer (both flags off)
 
+# Audit entries keep what the model asked for, bounded: a model can put a whole page into one tool argument.
+AUDIT_VALUE_MAX_CHARS = 500  # per string value
+AUDIT_INPUT_MAX_BYTES = 4096  # the whole audited input (UTF-8 JSON)
+AUDIT_MAX_ITEMS = 50  # per list / dict
+
+
+def _cap(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        if len(value) > AUDIT_VALUE_MAX_CHARS:
+            return value[:AUDIT_VALUE_MAX_CHARS] + f"…[+{len(value) - AUDIT_VALUE_MAX_CHARS} chars]"
+        return value
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    if depth >= 4:
+        return "…[nested]"
+    if isinstance(value, dict):
+        items = list(value.items())
+        out = {str(k)[:100]: _cap(v, depth + 1) for k, v in items[:AUDIT_MAX_ITEMS]}
+        if len(items) > AUDIT_MAX_ITEMS:
+            out["…"] = f"+{len(items) - AUDIT_MAX_ITEMS} keys"
+        return out
+    if isinstance(value, list | tuple):
+        out_l = [_cap(v, depth + 1) for v in list(value)[:AUDIT_MAX_ITEMS]]
+        if len(value) > AUDIT_MAX_ITEMS:
+            out_l.append(f"…[+{len(value) - AUDIT_MAX_ITEMS} items]")
+        return out_l
+    return _cap(str(value), depth)
+
+
+def cap_audit_value(value: Any) -> Any:
+    """A tool input for the audit log: strings over AUDIT_VALUE_MAX_CHARS cut with a marker, and the whole value
+    at most AUDIT_INPUT_MAX_BYTES of JSON (else a truncated JSON preview). The hash chain format is unchanged."""
+    capped = _cap(value)
+    body = json.dumps(capped, ensure_ascii=False, default=str)
+    if len(body.encode()) <= AUDIT_INPUT_MAX_BYTES:
+        return capped
+    keep = AUDIT_INPUT_MAX_BYTES - 200
+    preview = body.encode()[:keep].decode(errors="ignore")
+    return {"truncated": True, "bytes": len(body.encode()), "preview": preview}
+
+
 # AI-67: module constants until the lead moves them to config.py (SESSION_TTL_HOURS).
 SESSION_TTL_S = 6 * 3600  # default; SESSION_TTL_HOURS in settings overrides it (0 = never expire)
 CLEANUP_EVERY_S = 5 * 60  # chat() sweeps lazily, at most this often
@@ -666,14 +708,28 @@ class Shopper:
         s.session_id = session_id
         s.last_active = self.clock()
         s.restored = True
+        self._seed_budget(db, session_id)
         return s
 
-    def _persist(self, s: Session) -> None:
+    @staticmethod
+    def _seed_budget(db: Any, session_id: str) -> None:
+        """SESSION_BUDGET_USD survives idle expiry and restarts: start from the session's stored LLM spend."""
+        try:
+            spent = db.session_usage(session_id)["cost_usd"] if hasattr(db, "session_usage") else 0.0
+        except Exception as exc:  # noqa: BLE001 - no usage rows readable: the in-process counter still applies
+            log.warning("chat session usage load failed: %s", type(exc).__name__)
+            return
+        usage.seed_session(session_id, spent)
+
+    async def _persist(self, s: Session) -> None:
+        """Save the snapshot off the event loop. The dump is taken here, on the loop, so the thread only writes
+        a finished JSON value; the caller keeps the session busy until the write is done (no reordering)."""
         db = self._store()
         if db is None:
             return
         try:
-            db.save_session(s.session_id, session_store.dump(s))
+            data = session_store.dump(s)
+            await asyncio.to_thread(db.save_session, s.session_id, data)
         except Exception as exc:  # noqa: BLE001 - a lost snapshot must not fail the chat turn
             log.warning("chat session save failed: %s", type(exc).__name__)
             try:
@@ -721,9 +777,10 @@ class Shopper:
         """AI-67: drop sessions idle longer than ttl seconds, and their cost counters. Busy sessions stay."""
         if ttl is None:
             ttl = float(getattr(self.service.s, "SESSION_TTL_HOURS", SESSION_TTL_S / 3600)) * 3600
-        if ttl <= 0:
-            return []
         now = now or self.clock()
+        if ttl <= 0:
+            self._sweep_saved(now)
+            return []
         limit = timedelta(seconds=ttl)
         gone = [sid for sid, s in self.sessions.items() if not s.busy and now - s.last_active > limit]
         for sid in gone:
@@ -731,7 +788,25 @@ class Shopper:
             usage.forget_session(sid)
             self.event_hub.forget(sid)
             self.service.audit.append(None, "shopper", "session_expired", {"session": sid, "idle_s": idle_s})
+        self._sweep_saved(now)
         return gone
+
+    def _sweep_saved(self, now: datetime) -> int:
+        """Retention: delete saved snapshots idle longer than SESSION_RETENTION_DAYS (sessions in memory stay).
+
+        A session idle less than that is still restored from its row on the next message."""
+        days = float(getattr(self.service.s, "SESSION_RETENTION_DAYS", 7) or 0)
+        db = self._store()
+        if days <= 0 or db is None or not hasattr(db, "delete_idle_sessions"):
+            return 0
+        try:
+            n = db.delete_idle_sessions(now - timedelta(days=days), keep=list(self.sessions))
+        except Exception as exc:  # noqa: BLE001 - housekeeping must never fail a chat turn
+            log.warning("chat session retention sweep failed: %s", type(exc).__name__)
+            return 0
+        if n:
+            self.service.audit.append(None, "shopper", "sessions_purged", {"count": n, "retention_days": days})
+        return n
 
     def _maybe_cleanup(self) -> None:
         now = self.clock()
@@ -745,7 +820,7 @@ class Shopper:
 
     async def chat(self, session_id: str, user_text: str, lang: str = "ka") -> dict:
         self._maybe_cleanup()
-        s = self.session(session_id)
+        s = self.session(session_id)  # sync: the session exists before the first await (cancel-safe)
         if s.busy:
             return {
                 "reply": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.",
@@ -767,9 +842,11 @@ class Shopper:
             out = await self._chat(s, session_id, user_text)
             return out
         finally:
-            s.busy = False
             s.last_active = self.clock()
-            self._persist(s)
+            try:
+                await self._persist(s)  # still busy: no second turn can start (or save) before this write lands
+            finally:
+                s.busy = False
             self.event_hub.publish(
                 session_id,
                 "final",
@@ -787,12 +864,22 @@ class Shopper:
         return BACKUP_INPUT_TOKENS_EST if on_backup else MAX_INPUT_TOKENS_EST
 
     def _state(self, s: Session) -> str:
+        return self._render_state(s, *self._state_inputs(s.mandate_id, s.session_id))
+
+    async def _state_async(self, s: Session) -> str:
+        """_state for the tool loop: the two DB reads (mandate, preferences) run in a worker thread."""
+        return self._render_state(s, *await asyncio.to_thread(self._state_inputs, s.mandate_id, s.session_id))
+
+    def _state_inputs(self, mandate_id: str | None, session_id: str) -> tuple[Any, dict]:
         mandate = None
-        if s.mandate_id:
+        if mandate_id:
             try:
-                mandate = self.service.db.get_mandate(s.mandate_id)
+                mandate = self.service.db.get_mandate(mandate_id)
             except Exception:  # noqa: BLE001 - the state block is a hint; never fail a turn on it
                 mandate = None
+        return mandate, self._preferences(session_id)
+
+    def _render_state(self, s: Session, mandate: Any, preferences: dict) -> str:
         return state_block(
             lang=s.lang,
             marker=s.marker,
@@ -800,7 +887,7 @@ class Shopper:
             checkouts=s.checkouts,
             blocked_merchants=list(getattr(self.service.gateway, "blocked_merchants", []) or []),
             last_decision=s.last_decision,
-            preferences=self._preferences(s.session_id),
+            preferences=preferences,
             plan=s.plan if self._flag("AGENT_PLAN_COMMIT") else None,
         )
 
@@ -913,10 +1000,11 @@ class Shopper:
                 reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ამ საუბრის LLM-ბიუჯეტი ამოიწურა."
                 s.events.append({"type": "budget_exceeded"})
                 break
+            state = await self._state_async(s)
             try:
                 response = await self.llm.chat(
                     system=system,
-                    messages=fit_budget(s.messages, self._state(s), system, tools, self._budget()),
+                    messages=fit_budget(s.messages, state, system, tools, self._budget()),
                     tools=tools,
                 )
             except LLMError as exc:
@@ -942,10 +1030,17 @@ class Shopper:
                         None, "shopper", "restored_history_dropped", {"session": session_id, "messages": len(dropped)}
                     )
                     dropped = []  # committed: the retry worked without the old history
-            s.messages.append({"role": "assistant", "content": response.content})
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             reply = "\n".join(b.text for b in response.content if b.type == "text").strip()
-            if response.stop_reason != "tool_use" or not tool_uses:
+            done = response.stop_reason != "tool_use" or not tool_uses
+            content = response.content
+            if done and tool_uses:  # e.g. a tool call cut by max_tokens: no tool_result follows, so drop it
+                content = [b for b in content if b.type != "tool_use"]
+            if any(b.type == "tool_use" for b in content) or reply:
+                # an empty assistant turn (no text, no tool call) is not stored: providers reject empty
+                # assistant messages in the history, which would break every later turn of the session
+                s.messages.append({"role": "assistant", "content": content})
+            if done:
                 break
             results = []
             meta = llm_meta(self.llm)
@@ -961,7 +1056,7 @@ class Shopper:
                     f"tool:{tu.name}",
                     {
                         "session": session_id,
-                        "input": tu.input,
+                        "input": cap_audit_value(tu.input),
                         "ok": out.get("ok", True) if isinstance(out, dict) else True,
                         "prompt_sha": self.prompt_sha,
                         **meta,

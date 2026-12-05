@@ -123,10 +123,15 @@ async def test_off_mode_skips_the_check(seen):
     assert s.listed == 0 and seen == []
 
 
-async def test_unpinned_merchant_is_trusted(seen):
+async def test_unpinned_merchant_is_trusted_in_warn_and_refused_in_enforce(seen):
     s = FakeSession(POISONED)
-    assert await client(s, None, "enforce").call("reserve", {}) == {"ok": True}
+    assert await client(s, None, "warn").call("reserve", {}) == {"ok": True}
     assert seen == []
+    s = FakeSession(POISONED)
+    c = client(s, None, "enforce")
+    assert await c.call("reserve", {}) == schema_pins.REFUSED and s.called == []
+    assert (await c.call("reserve", {}))["error"] == "TOOL_SCHEMA_CHANGED"  # stays closed
+    assert seen == [("merchant_b", None, tool_schema_hash(POISONED))]
 
 
 async def test_list_tools_failure_is_unavailable_and_retried(seen):

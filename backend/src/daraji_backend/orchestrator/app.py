@@ -141,6 +141,20 @@ class PhotoBodyLimit:
         return await self.app(scope, receive, send)
 
 
+MERCHANT_ERROR_MAX_CHARS = 200
+
+
+def merchant_error_detail(res: dict) -> str:
+    """A merchant's error text in an HTTP detail: capped and injection-filtered; dirty or odd -> NOT_FOUND."""
+    from daraji_backend.policy import injection
+
+    text = res.get("error") if isinstance(res, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return "NOT_FOUND"
+    text = text[:MERCHANT_ERROR_MAX_CHARS]
+    return text if injection.scan(text).clean else "NOT_FOUND"
+
+
 def build_service(
     s: Settings = default_settings,
     *,
@@ -151,7 +165,8 @@ def build_service(
 ) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
     db = DB(s.DATABASE_URL, load_active_schema(s))
-    usage.set_usage_sink(db.insert_llm_call)  # AI-49: one llm_calls row per LLM call
+    # AI-49: one llm_calls row per LLM call, written off the event loop (a blocking psycopg insert)
+    usage.set_usage_sink(db.insert_llm_call, offload=True)
     merchants = merchants or {mid: McpMerchantClient(url) for mid, url in s.MERCHANT_URLS.items()}
 
     async def merchant_call(mid: str, tool: str, args: dict) -> dict:
@@ -283,6 +298,7 @@ def create_app(
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task  # a tick in flight must not outlive the app (DB closed under it)
+            await usage.flush()  # llm_calls rows still in the worker pool land before the DB closes
 
     app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan, openapi_tags=OPENAPI_TAGS)
     if service.s.cors_origins:  # the Vite proxy makes CORS unnecessary in dev; this covers direct calls
@@ -471,7 +487,7 @@ def create_app(
             deadline=mandate.terms.deadline if mandate else None,
         )
         if not res.get("ok"):
-            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+            raise HTTPException(404, merchant_error_detail(res))
         return res
 
     @app.get("/api/mandates/{mandate_id}", tags=["mandates"], summary="Get a mandate")
@@ -584,7 +600,7 @@ def create_app(
             raise HTTPException(404, "ასეთი მაღაზია არ არსებობს")
         res = await service.merchant_call(merchant_id, "get_product", {"product_id": product_id})
         if not res.get("ok", True) or "price" not in res:
-            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+            raise HTTPException(404, merchant_error_detail(res))
         product = await quarantine_product_async(res, service.gateway.classifier)
         return {"merchant_id": merchant_id, **product}
 
@@ -597,7 +613,7 @@ def create_app(
             raise HTTPException(404, "ასეთი მაღაზია არ არსებობს")
         res = await service.merchant_call(merchant_id, "get_promo_terms", {"promo_id": promo_id})
         if not res.get("ok"):
-            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+            raise HTTPException(404, merchant_error_detail(res))
         keys = ("promo_id", "cashback_percent", "min_amount", "eligible_cards", "excluded_categories", "valid_until")
         out = {"merchant_id": merchant_id, **{k: res.get(k) for k in keys}}
         check = await scan_with_classifier(res.get("text"), service.gateway.classifier)

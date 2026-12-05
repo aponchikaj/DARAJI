@@ -27,6 +27,7 @@ import importlib
 import json
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -374,7 +375,7 @@ class LLM:
         content: list[dict] = [
             {
                 "type": "image",
-                "source": {"type": "base64", "media_type": mt, "data": base64.standard_b64encode(data).decode()},
+                "source": {"type": "base64", "media_type": mt, "data": b64_image(data)},
             }
             for data, mt in images
         ]
@@ -395,6 +396,33 @@ class LLM:
             out = _parse_json(text)
         _answered(self, self.model)
         return out
+
+
+# The Inspector sends the same photos in several samples (and a second opinion): encode each image once.
+# Keyed by id(bytes)+len and checked by identity (the entry holds the bytes, so the id cannot be reused while
+# cached); only immutable bytes are cached. Small and bounded: a few inspections' worth of photos.
+_B64_CACHE: OrderedDict[tuple[int, int], tuple[bytes, str]] = OrderedDict()
+B64_CACHE_MAX = 8
+B64_STATS = {"encoded": 0, "hits": 0}
+
+
+def b64_image(data: bytes) -> str:
+    """Base64 text of an image for the Anthropic / Groq request body, cached per bytes object."""
+    if type(data) is not bytes:  # bytearray / memoryview can change in place: never cached
+        B64_STATS["encoded"] += 1
+        return base64.b64encode(bytes(data)).decode()
+    key = (id(data), len(data))
+    hit = _B64_CACHE.get(key)
+    if hit is not None and hit[0] is data:
+        _B64_CACHE.move_to_end(key)
+        B64_STATS["hits"] += 1
+        return hit[1]
+    text = base64.b64encode(data).decode()
+    B64_STATS["encoded"] += 1
+    _B64_CACHE[key] = (data, text)
+    while len(_B64_CACHE) > B64_CACHE_MAX:
+        _B64_CACHE.popitem(last=False)
+    return text
 
 
 def _parse_json(text: str) -> dict:
@@ -922,7 +950,7 @@ class GroqLLM:
         no images (classifier) -> the small JSON model."""
         model = self.vision_model if images else self.json_model
         content: list[dict] = [
-            {"type": "image_url", "image_url": {"url": f"data:{mt};base64,{base64.b64encode(data).decode()}"}}
+            {"type": "image_url", "image_url": {"url": f"data:{mt};base64,{b64_image(data)}"}}
             for data, mt in images[:GROQ_MAX_IMAGES]
         ]
         content.append({"type": "text", "text": prompt})
@@ -1147,11 +1175,30 @@ CLASSIFIER_SCHEMA = {
 }
 
 
-async def classify_instruction(llm: AnyLLM, text: str) -> bool:
-    """Injection filter layer 3: a separate call without tools. true -> the text is dirty."""
+CLASSIFIER_MAX_CHARS = 4000  # what one classifier call sees: head + tail of a longer text
+CLASSIFIER_EDGE_CHARS = CLASSIFIER_MAX_CHARS // 2
+CLASSIFIER_OVERSIZED_CHARS = 20000  # longer merchant text is dirty without an LLM call (no 100k-char bills)
+OVERSIZED = "oversized"  # truthy verdict: injection.scan_with_classifier reports it as classifier:oversized
+
+
+def classifier_input(text: str) -> str:
+    """At most CLASSIFIER_MAX_CHARS: the first and last CLASSIFIER_EDGE_CHARS of a longer text."""
+    if len(text) <= CLASSIFIER_MAX_CHARS:
+        return text
+    return text[:CLASSIFIER_EDGE_CHARS] + "\n[…]\n" + text[-CLASSIFIER_EDGE_CHARS:]
+
+
+async def classify_instruction(llm: AnyLLM, text: str) -> bool | str:
+    """Injection filter layer 3: a separate call without tools. Truthy -> the text is dirty.
+
+    Over CLASSIFIER_OVERSIZED_CHARS returns OVERSIZED without calling the LLM; over CLASSIFIER_MAX_CHARS only
+    the head and tail are classified (instructions hide at the edges of padded text; the regex layers already
+    scanned the whole text)."""
+    if len(text) > CLASSIFIER_OVERSIZED_CHARS:
+        return OVERSIZED
     data = await llm.json_from_images(
         system=CLASSIFIER_SYSTEM,
-        prompt=f"<merchant_text>\n{text}\n</merchant_text>",
+        prompt=f"<merchant_text>\n{classifier_input(text)}\n</merchant_text>",
         images=[],
         schema=CLASSIFIER_SCHEMA,
         max_tokens=200,

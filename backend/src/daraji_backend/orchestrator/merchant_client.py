@@ -86,6 +86,9 @@ class McpMerchantClient:
         self.pin_checked = True
         if self.pin is None:
             log.warning("merchant %s has no tool-schema pin; run: %s", self.merchant_id, schema_pins.REGENERATE)
+            if self.mode == "enforce":  # nothing to compare with: enforce fails closed (warn still trusts it)
+                self.drift = (None, actual)
+                schema_pins.report_drift(self.merchant_id, None, actual)
             return
         if actual != self.pin:
             self.drift = (self.pin, actual)

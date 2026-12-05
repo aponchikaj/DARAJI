@@ -159,17 +159,30 @@ class DB:
         return [Order.model_validate(r[0]) for r in rows]
 
     # --- photos
-    def add_photo(self, order_id: str, sha256: str, path: str, created_at: str) -> None:
+    def add_photo(self, order_id: str, sha256: str, path: str, created_at: str, phash: str | None = None) -> None:
+        """One photo row; phash (AI-59) goes into the same INSERT when known."""
         with self.lock:
             self.conn.execute(
-                "INSERT INTO photos (order_id, sha256, path, created_at) VALUES (%s,%s,%s,%s)",
-                (order_id, sha256, path, created_at),
+                "INSERT INTO photos (order_id, sha256, path, created_at, phash) VALUES (%s,%s,%s,%s,%s)",
+                (order_id, sha256, path, created_at, phash),
             )
 
     def photo_orders(self, sha256: str) -> list[str]:
+        return self.photo_orders_many([sha256]).get(sha256, [])
+
+    def photo_orders_many(self, sha256s: list[str]) -> dict[str, list[str]]:
+        """sha256 -> order ids holding that photo, for several photos in one query."""
+        if not sha256s:
+            return {}
         with self.lock:
-            rows = self.conn.execute("SELECT DISTINCT order_id FROM photos WHERE sha256=%s", (sha256,)).fetchall()
-        return [r[0] for r in rows]
+            rows = self.conn.execute(
+                "SELECT DISTINCT sha256, order_id FROM photos WHERE sha256 = ANY(%s) ORDER BY sha256, order_id",
+                (list(dict.fromkeys(sha256s)),),
+            ).fetchall()
+        out: dict[str, list[str]] = {}
+        for sha, order_id in rows:
+            out.setdefault(sha, []).append(order_id)
+        return out
 
     def set_photo_phash(self, order_id: str, sha256: str, phash: str) -> None:
         """AI-59: perceptual hash of a stored photo (photos.phash, schema step 110)."""
@@ -213,6 +226,15 @@ class DB:
         with self.lock:
             cur = self.conn.execute("DELETE FROM chat_sessions WHERE session_id=%s", (session_id,))
         return cur.rowcount > 0
+
+    def delete_idle_sessions(self, older_than, keep: list[str] | tuple[str, ...] = ()) -> int:
+        """Retention: drop chat_sessions rows not saved since `older_than` (except `keep`, e.g. live sessions)."""
+        with self.lock:
+            cur = self.conn.execute(
+                "DELETE FROM chat_sessions WHERE updated_at < %s AND NOT (session_id = ANY(%s))",
+                (older_than, list(keep)),
+            )
+        return cur.rowcount
 
     # --- user preferences (AI-25): allowlisted typed values per chat session (agent/memory.py validates)
     def get_preferences(self, session_id: str) -> dict:

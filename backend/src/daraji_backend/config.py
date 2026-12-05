@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     LLM_CHAT_THINKING: Literal["", "minimal", "low", "medium", "high"] = "low"
     INTENT_PRICE_TOLERANCE_PCT: float = Field(15, ge=0)  # P12: max % above the cheapest matching offer
     SESSION_TTL_HOURS: float = Field(6, ge=0)  # idle chat sessions are dropped after this; 0 = never
+    SESSION_RETENTION_DAYS: float = Field(7, ge=0)  # chat_sessions rows idle longer are deleted; 0 = keep forever
     PARTIAL_CAPTURE_DISCOUNT_PERCENT: float = Field(15, gt=0, lt=100)
     AUTO_APPROVE_LIMIT: float = Field(150, gt=0)  # default mandate limit above which a human approves
     AUTO_REFUND_LIMIT: float = Field(300, gt=0)  # max amount released automatically on a clear defect

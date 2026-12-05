@@ -13,6 +13,7 @@ Callers tag their calls:
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import logging
 import time
@@ -100,26 +101,60 @@ def as_backup() -> Iterator[None]:
 
 Sink = Callable[[dict[str, Any]], None]
 _sink: Sink | None = None
+_offload = False  # True: a blocking sink (DB insert) runs in a worker thread when an event loop is running
+_pending: set[asyncio.Future] = set()  # offloaded writes not finished yet (flush() awaits them)
 _session_costs: dict[str, float] = {}  # this process: session_id -> summed cost_usd (budget check, no DB trip)
 
 
-def set_usage_sink(sink: Sink | None) -> None:
-    """Where rows go (e.g. DB.insert_llm_call). None = drop rows (default)."""
-    global _sink
-    _sink = sink
+def set_usage_sink(sink: Sink | None, *, offload: bool = False) -> None:
+    """Where rows go (e.g. DB.insert_llm_call). None = drop rows (default).
+
+    offload=True for a blocking sink: inside a running event loop each row is written by the default executor
+    (loop.run_in_executor), so a slow database never stalls other requests; without a loop it runs inline.
+    The sink itself must be thread-safe (DB.insert_llm_call takes the DB lock).
+    """
+    global _sink, _offload
+    _sink, _offload = sink, offload
+
+
+def _store(sink: Sink, row: dict[str, Any]) -> None:
+    try:
+        sink(row)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("llm_calls row not stored: %s", type(exc).__name__)
 
 
 def emit(row: dict[str, Any]) -> None:
     """Hand one row to the sink. Never raises: metering must not break an LLM call."""
     sid, cost = row.get("session_id"), row.get("cost_usd")
     if sid and cost:
-        _session_costs[sid] = _session_costs.get(sid, 0.0) + cost
-    if _sink is None:
+        _session_costs[sid] = _session_costs.get(sid, 0.0) + cost  # in-process: the budget check stays exact
+    sink = _sink
+    if sink is None:
         return
-    try:
-        _sink(row)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("llm_calls row not stored: %s", type(exc).__name__)
+    if _offload:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            try:
+                fut = loop.run_in_executor(None, _store, sink, row)
+            except RuntimeError:  # executor shut down (loop closing): write inline
+                _store(sink, row)
+                return
+            _pending.add(fut)
+            fut.add_done_callback(_pending.discard)
+            return
+    _store(sink, row)
+
+
+async def flush() -> None:
+    """Wait for offloaded rows of the current loop (tests, shutdown). Rows from other loops are skipped."""
+    loop = asyncio.get_running_loop()
+    mine = [f for f in list(_pending) if f.get_loop() is loop]
+    if mine:
+        await asyncio.gather(*mine, return_exceptions=True)
 
 
 def session_cost(session_id: str) -> float:
@@ -130,6 +165,13 @@ def session_cost(session_id: str) -> float:
 def budget_exceeded(session_id: str, budget: float) -> bool:
     """AI-54: True when the session's spend reached `budget` (SESSION_BUDGET_USD). budget <= 0 = no limit."""
     return budget > 0 and session_cost(session_id) >= budget
+
+
+def seed_session(session_id: str, cost: float) -> None:
+    """A session restored from the database (idle TTL, restart) keeps what it already spent: the budget
+    counter starts at the stored llm_calls sum, never below what this process counted."""
+    if cost and cost > 0:
+        _session_costs[session_id] = max(_session_costs.get(session_id, 0.0), float(cost))
 
 
 def forget_session(session_id: str) -> None:
