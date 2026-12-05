@@ -5,7 +5,9 @@ which the Policy engine decides. Merchant free text is quarantined, and the text
 filter reaches the model wrapped in per-session markers (agent/spotlight.py).
 
 Each LLM call gets the stored history with old tool results masked and a <state> block on the
-current user turn (agent/context.py). The stored history itself is never rewritten.
+current user turn (agent/context.py). The stored history is rewritten only by compaction (AI-22):
+above COMPACT_AT_TOKENS, turns before the last two user turns become one Georgian summary message.
+Idle sessions expire after SESSION_TTL_S (AI-67).
 """
 
 from __future__ import annotations
@@ -13,16 +15,26 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from daraji_backend.agent import usage
 from daraji_backend.agent.context import (
     BACKUP_INPUT_TOKENS_EST,
+    COMPACT_AT_TOKENS,
     MAX_INPUT_TOKENS_EST,
+    SUMMARY_SCHEMA,
+    SUMMARY_SYSTEM,
+    choose_cut,
+    clean_summary,
     fit_budget,
+    history_tokens,
+    render_transcript,
     state_block,
+    summary_ack,
+    summary_message,
 )
 from daraji_backend.agent.llm import LLM, LLMError
 from daraji_backend.agent.prompt_version import llm_meta, prompt_sha
@@ -238,6 +250,10 @@ TOOLS: list[dict] = [
     },
 ]
 
+# AI-67: module constants until the lead moves them to config.py (SESSION_TTL_HOURS).
+SESSION_TTL_S = 6 * 3600  # idle sessions older than this are dropped from memory with their cost counter
+CLEANUP_EVERY_S = 5 * 60  # chat() sweeps lazily, at most this often
+
 PROMPT_SHA = prompt_sha(SYSTEM, TOOLS)
 MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
 # AI-87: phrases that let the agent switch to research's best in the same turn.
@@ -384,6 +400,7 @@ class Session:
     research: dict | None = None
     buy_best: bool = False
     user_text: str = ""
+    last_active: datetime = field(default_factory=lambda: datetime.now(UTC))  # AI-67: idle TTL
 
 
 class Shopper:
@@ -396,11 +413,40 @@ class Shopper:
             "{hold_days}", f"{s.HOLD_MAX_DAYS:g}"
         )
         self.prompt_sha = prompt_sha(self.system, TOOLS)
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # tests inject a fixed clock
+        self._last_cleanup: datetime | None = None
 
     def session(self, session_id: str) -> Session:
-        return self.sessions.setdefault(session_id, Session(session_id))
+        s = self.sessions.get(session_id)
+        if s is None:
+            s = self.sessions[session_id] = Session(session_id, last_active=self.clock())
+        return s
+
+    def cleanup(self, now: datetime | None = None, ttl: float = SESSION_TTL_S) -> list[str]:
+        """AI-67: drop sessions idle longer than ttl seconds, and their cost counters. Busy sessions stay."""
+        if ttl <= 0:
+            return []
+        now = now or self.clock()
+        limit = timedelta(seconds=ttl)
+        gone = [sid for sid, s in self.sessions.items() if not s.busy and now - s.last_active > limit]
+        for sid in gone:
+            idle_s = int((now - self.sessions.pop(sid).last_active).total_seconds())
+            usage.forget_session(sid)
+            self.service.audit.append(None, "shopper", "session_expired", {"session": sid, "idle_s": idle_s})
+        return gone
+
+    def _maybe_cleanup(self) -> None:
+        now = self.clock()
+        if self._last_cleanup is not None and (now - self._last_cleanup).total_seconds() < CLEANUP_EVERY_S:
+            return
+        self._last_cleanup = now
+        try:
+            self.cleanup(now)
+        except Exception:  # noqa: BLE001 - housekeeping must never fail a chat turn
+            pass
 
     async def chat(self, session_id: str, user_text: str, lang: str = "ka") -> dict:
+        self._maybe_cleanup()
         s = self.session(session_id)
         if s.busy:
             return {
@@ -411,6 +457,7 @@ class Shopper:
                 "retryable": True,
             }
         s.busy = True
+        s.last_active = self.clock()
         s.turn += 1
         s.lang = detect_language(user_text, fallback=lang if lang in LANGS else "ka")
         s.user_text = normalize_user_text(user_text)
@@ -419,6 +466,7 @@ class Shopper:
             return await self._chat(s, session_id, user_text)
         finally:
             s.busy = False
+            s.last_active = self.clock()
 
     def _budget(self) -> int:
         """Tight token budget when the next call will be answered by the backup (Groq free-tier TPM)."""
@@ -448,12 +496,61 @@ class Shopper:
 
     async def _chat(self, s: Session, session_id: str, user_text: str) -> dict:
         s.events = []
-        start_len = len(s.messages)
         s.messages.append({"role": "user", "content": user_text})
+        await self._maybe_compact(s, session_id)
+        start_len = len(s.messages) - 1  # compaction may shorten the history: index the new message after it
         max_steps = self.service.s.AGENT_MAX_STEPS
         budget = self.service.s.SESSION_BUDGET_USD
         with usage.llm_context(session_id=session_id, purpose="shopper", prompt_sha=self.prompt_sha):
             return await self._loop(s, session_id, start_len, max_steps, budget)
+
+    async def _maybe_compact(self, s: Session, session_id: str) -> bool:
+        """AI-22: summarize turns before the last COMPACT_KEEP_USER_TURNS user turns into one message.
+
+        Runs once per user turn, after the new message is appended. Cuts only at a user plain-text message,
+        so tool_use / tool_result pairs are never split. The summarizer sees user text, assistant text and
+        masked tool results (ids, outcomes) only. Mandate and checkout ids live in the <state> block.
+        On failure the history is kept as is (masking and fit_budget still protect the budget).
+        """
+        before = history_tokens(s.messages)
+        if before <= COMPACT_AT_TOKENS:
+            return False
+        cut = choose_cut(s.messages)
+        if cut is None:
+            return False
+        prompt = "ჩანაწერები:\n" + render_transcript(s.messages[:cut])
+        try:
+            with usage.llm_context(session_id=session_id, purpose="compaction"):
+                out = await self.llm.json_from_images(
+                    system=SUMMARY_SYSTEM,
+                    prompt=prompt,
+                    images=[],
+                    schema=SUMMARY_SCHEMA,
+                    max_tokens=800,
+                    effort="low",
+                )
+            summary = clean_summary(out.get("summary") if isinstance(out, dict) else None)
+        except (LLMError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.service.audit.append(
+                None,
+                "shopper",
+                "compaction_failed",
+                {"session": session_id, "error": type(exc).__name__, "tokens": before},
+            )
+            return False
+        s.messages[:cut] = [summary_message(summary), summary_ack()]
+        self.service.audit.append(
+            None,
+            "shopper",
+            "history_compacted",
+            {
+                "session": session_id,
+                "tokens_before": before,
+                "tokens_after": history_tokens(s.messages),
+                "messages_summarized": cut,
+            },
+        )
+        return True
 
     async def _loop(self, s: Session, session_id: str, start_len: int, max_steps: int, budget: float) -> dict:
         reply = ""

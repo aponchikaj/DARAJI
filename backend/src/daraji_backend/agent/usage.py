@@ -132,6 +132,11 @@ def budget_exceeded(session_id: str, budget: float) -> bool:
     return budget > 0 and session_cost(session_id) >= budget
 
 
+def forget_session(session_id: str) -> None:
+    """AI-67: drop an expired session's in-memory cost counter (llm_calls rows in the database stay)."""
+    _session_costs.pop(session_id, None)
+
+
 def reset_session_costs() -> None:
     _session_costs.clear()
 
