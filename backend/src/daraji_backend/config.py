@@ -33,7 +33,7 @@ class Settings(BaseSettings):
 
     # --- Database: PostgreSQL on Supabase
     DATABASE_URL: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
-    DB_SCHEMA: str = "public"
+    DB_SCHEMA: str = "daraji"  # private: not exposed by the Supabase API (D07)
     SUPABASE_URL: str = "http://127.0.0.1:54321"
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""  # backend only
