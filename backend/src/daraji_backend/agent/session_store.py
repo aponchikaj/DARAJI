@@ -85,11 +85,25 @@ def load_message(m: dict) -> dict:
     return {"role": "assistant", "content": blocks}
 
 
+def _research_out(r: dict) -> dict:
+    out = {k: list(v) if isinstance(v, tuple) else v for k, v in r.items() if k != "prior"}
+    if r.get("prior"):
+        out["prior"] = [_research_out(p) for p in r["prior"]]
+    return out
+
+
+def _research_in(r: dict) -> dict:
+    """chosen / best are (merchant_id, product_id) tuples; JSON made them lists. The AI-87 guard compares
+    them with tuples, so a list left here would silently disable it after a restore (also in "prior")."""
+    out = {k: tuple(v) if k in ("chosen", "best") and isinstance(v, list) else v for k, v in r.items() if k != "prior"}
+    if isinstance(r.get("prior"), list):
+        out["prior"] = [_research_in(p) for p in r["prior"] if isinstance(p, dict)]
+    return out
+
+
 def dump(s: Any) -> dict:
     """Session -> JSON-serializable dict (json.dumps-safe)."""
-    research = s.research
-    if research:
-        research = {k: list(v) if isinstance(v, tuple) else v for k, v in research.items()}
+    research = _research_out(s.research) if s.research else s.research
     return {
         "v": VERSION,
         "session_id": s.session_id,
@@ -110,10 +124,7 @@ def load(data: dict, session_cls: type) -> Any:
             setattr(s, k, data[k])
     research = data.get("research")
     if research:
-        # chosen / best are (merchant_id, product_id) tuples; JSON made them lists
-        s.research = {
-            k: tuple(v) if k in ("chosen", "best") and isinstance(v, list) else v for k, v in research.items()
-        }
+        s.research = _research_in(research)
     s.turn_log = list(data.get("turn_log") or [])
     if data.get("last_active"):
         try:

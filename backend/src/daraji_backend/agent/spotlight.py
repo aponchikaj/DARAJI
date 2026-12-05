@@ -21,5 +21,10 @@ def new_marker() -> str:
 
 def wrap_untrusted(text: str, source: str, marker: str) -> str:
     """source: short provenance label, e.g. "merchant_b:description"."""
-    clean = _TAG.sub("", text or "")  # a merchant cannot smuggle its own tags in
+    clean = text or ""
+    while True:  # a merchant cannot smuggle its own tags in, not even nested ("<<</ab12" "<</ab12>>" "34>>")
+        stripped = _TAG.sub("", clean)
+        if stripped == clean:
+            break
+        clean = stripped
     return f"<<{marker}:{source}>>{clean}<</{marker}>>"

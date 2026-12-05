@@ -97,6 +97,9 @@ class EventHub:
                 yield frame(e)
         finally:
             ch.queues.discard(q)
+            # a subscriber to an unknown id, or one that outlived forget(), must not leave an empty channel behind
+            if not ch.queues and not ch.log and not ch.busy and self._channels.get(session_id) is ch:
+                self._channels.pop(session_id, None)
 
 
 def frame(e: dict) -> str:

@@ -57,6 +57,8 @@ from daraji_backend.policy.injection import quarantine_product_async, scan_with_
 
 MAX_STEPS = 12
 MAX_TURN_LOG = 100  # AI-68: UI history kept per session (user + agent per entry)
+MAX_STEPS_KEPT = 240  # live steps kept per session (~20 full turns); older ones only bloat every save
+MAX_PRIOR_RESEARCH = 3  # AI-87: earlier pending switch recommendations still guarded
 log = logging.getLogger("daraji.shopper")
 LANGS = ("ka", "en")
 MERCHANTS = ["merchant_a", "merchant_b", "merchant_c"]
@@ -432,6 +434,15 @@ def normalize_user_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text or "").casefold()
 
 
+def _said(word: str, said: str, stem: bool = False) -> bool:
+    """AI-25: the value is in the user's (normalized) message. stem=True tolerates one inflected final letter
+    (Georgian case endings: "თბილისი" said as "თბილისში", "შავი" as "შავს")."""
+    w = " ".join(normalize_user_text(word).split())
+    if not w:
+        return False
+    return w in said or (stem and len(w) >= 4 and w[:-1] in said)
+
+
 def _merchant_re(merchant_id: str) -> re.Pattern[str] | None:
     """'merchant_a' -> matches 'მაღაზია A', 'shop A', 'merchant a', 'store-a' (not 'shop about')."""
     m = re.fullmatch(r"merchant_([a-z0-9])", merchant_id)
@@ -448,20 +459,30 @@ def switch_consent(research: dict, text: str, turn: int, buy_best: bool) -> bool
     2. the message names best: its product_id, its model (only when it differs from the chosen model),
        or best's shop ("მაღაზია A", "shop A", "merchant a"; only when it differs from the chosen shop);
     3. a short yes (კი, დიახ, ავიღოთ, თანახმა ვარ, yes, ok) in the turn right after the research was
-       shown, and no "no"/"არა" in the same message.
+       shown.
+    Rules 2 and 3 never count next to a "no"/"არა"/"არ" ("არა, მაღაზია A-დან არ მინდა" names best's shop
+    but refuses it), and ids/models match only as whole tokens ("Mini" is not in "minimum").
     """
     if buy_best:
         return True
+    if NO_RE.search(text):
+        return False
     best_mid, best_pid = research["best"]
     chosen_mid, _ = research["chosen"]
-    if best_pid.casefold() in text:
+    if _token_in(best_pid, text):
         return True
     model = (research.get("best_model") or "").casefold()
-    if model and model != (research.get("chosen_model") or "").casefold() and model in text:
+    if model and model != (research.get("chosen_model") or "").casefold() and _token_in(model, text):
         return True
     if best_mid != chosen_mid and (rx := _merchant_re(best_mid)) and rx.search(text):
         return True
-    return research.get("turn") == turn - 1 and bool(YES_RE.search(text)) and not NO_RE.search(text)
+    return research.get("turn") == turn - 1 and bool(YES_RE.search(text))
+
+
+def _token_in(word: str, text: str) -> bool:
+    """word occurs in text, not glued to other Latin letters or digits (Georgian suffixes are fine: X200-ს, X200ს)."""
+    w = word.casefold().strip()
+    return bool(w) and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) is not None
 
 
 def step_label(name: str, args: dict, out: Any) -> str:
@@ -549,6 +570,11 @@ def step_label(name: str, args: dict, out: Any) -> str:
         rules_failed = ", ".join(out.get("failed_rules") or [])
         return f"{verdict}" + (f" ({rules_failed})" if rules_failed else "")
     return name
+
+
+def _steps_base(s: Any) -> int:
+    """Absolute index of s.steps[0] (old steps are trimmed, indexes are not reused)."""
+    return int(s.steps[0].get("i", 0)) if s.steps else 0
 
 
 @dataclass
@@ -729,15 +755,15 @@ class Shopper:
                 "retryable": True,
             }
         s.busy = True
-        s.last_active = self.clock()
-        s.turn += 1
-        s.lang = detect_language(user_text, fallback=lang if lang in LANGS else "ka")
-        s.user_text = normalize_user_text(user_text)
-        s.buy_best = bool(BUY_BEST_RE.search(s.user_text))  # sticky for this turn only
-        s.plan_commits = 0
-        self.event_hub.turn_started(session_id)
         out: dict = {"reply": "", "error": True}
-        try:
+        try:  # everything after busy=True is inside the try: a raise here must not leave the session busy forever
+            s.last_active = self.clock()
+            s.turn += 1
+            s.lang = detect_language(user_text, fallback=lang if lang in LANGS else "ka")
+            s.user_text = normalize_user_text(user_text)
+            s.buy_best = bool(BUY_BEST_RE.search(s.user_text))  # sticky for this turn only
+            s.plan_commits = 0
+            self.event_hub.turn_started(session_id)
             out = await self._chat(s, session_id, user_text)
             return out
         finally:
@@ -786,15 +812,23 @@ class Shopper:
 
     async def _chat(self, s: Session, session_id: str, user_text: str) -> dict:
         s.events = []
+        before = list(s.messages)
         s.messages.append({"role": "user", "content": user_text})
-        await self._maybe_compact(s, session_id)
-        start_len = len(s.messages) - 1  # compaction may shorten the history: index the new message after it
-        max_steps = self.service.s.AGENT_MAX_STEPS
-        budget = self.service.s.SESSION_BUDGET_USD
-        tools, system = self._tools(), self._system()  # built per turn: the flags may change between turns
-        self.prompt_sha = prompt_sha(system, tools)
-        with usage.llm_context(session_id=session_id, purpose="shopper", prompt_sha=self.prompt_sha):
-            out = await self._loop(s, session_id, start_len, max_steps, budget, tools, system)
+        try:
+            await self._maybe_compact(s, session_id)
+            start_len = len(s.messages) - 1  # compaction may shorten the history: index the new message after it
+            max_steps = self.service.s.AGENT_MAX_STEPS
+            budget = self.service.s.SESSION_BUDGET_USD
+            tools, system = self._tools(), self._system()  # built per turn: the flags may change between turns
+            self.prompt_sha = prompt_sha(system, tools)
+            with usage.llm_context(session_id=session_id, purpose="shopper", prompt_sha=self.prompt_sha):
+                out = await self._loop(s, session_id, start_len, max_steps, budget, tools, system)
+        except BaseException:
+            # An unexpected error or a cancelled request (client gone) mid-turn: roll the history back to the
+            # last complete turn, so no tool_use is left without its tool_result (the provider would reject
+            # every later turn) and chat()'s finally does not persist a half-written turn.
+            s.messages[:] = before
+            raise
         self._log_turn(s, user_text, out)
         return out
 
@@ -834,7 +868,7 @@ class Shopper:
                     effort="low",
                 )
             summary = clean_summary(out.get("summary") if isinstance(out, dict) else None)
-        except (LLMError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - any summarizer failure (transport, SDK) keeps the history as is
             self.service.audit.append(
                 None,
                 "shopper",
@@ -955,14 +989,22 @@ class Shopper:
         }
 
     def steps_since(self, session_id: str, since: int = 0) -> dict:
-        s = self.session(session_id)
-        return {"steps": s.steps[since:], "next": len(s.steps), "busy": s.busy, "turn": s.turn}
+        """Steps with index >= since. Indexes stay absolute after old steps are trimmed (MAX_STEPS_KEPT).
+
+        Polling an unknown id never creates a session (memory) or keeps one restored from nothing.
+        """
+        s = self.sessions.get(session_id) or self._restore(session_id)
+        if s is None:
+            return {"steps": [], "next": 0, "busy": False, "turn": 0}
+        self.sessions.setdefault(session_id, s)
+        base = _steps_base(s)
+        return {"steps": s.steps[max(since - base, 0) :], "next": base + len(s.steps), "busy": s.busy, "turn": s.turn}
 
     # --- live steps (F05) -------------------------------------------------------
 
     def _step_start(self, s: Session, name: str, args: dict) -> dict:
         step = {
-            "i": len(s.steps),
+            "i": _steps_base(s) + len(s.steps),
             "turn": s.turn,
             "tool": name,
             "status": "running",
@@ -971,6 +1013,7 @@ class Shopper:
             "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         s.steps.append(step)
+        del s.steps[:-MAX_STEPS_KEPT]
         return step
 
     @staticmethod
@@ -1134,7 +1177,7 @@ class Shopper:
                 return
             if chosen == prev["chosen"] and best_key == prev["best"]:
                 return
-        s.research = {
+        new = {
             "chosen": chosen,
             "best": best_key,
             "verdict": res.get("verdict"),
@@ -1142,22 +1185,35 @@ class Shopper:
             "chosen_model": (res.get("chosen") or {}).get("model"),
             "best_model": best.get("model") if best else None,
         }
+        if prev:
+            # Researching a third product must not erase an earlier pending recommendation: otherwise
+            # "research A -> best B; research C; reserve B" is a silent switch to B.
+            older = [*(prev.get("prior") or []), {k: v for k, v in prev.items() if k != "prior"}]
+            prior = [p for p in older if p.get("verdict") == "switch_recommended" and p.get("best")]
+            if prior:
+                new["prior"] = prior[-MAX_PRIOR_RESEARCH:]
+        s.research = new
 
     def _switch_needs_consent(self, s: Session, merchant_id: str, product_id: str) -> dict | None:
         """AI-87: research's best is never reserved without the user's consent. The chosen product always is."""
         r = s.research
-        if not r or r["verdict"] != "switch_recommended" or not r["best"]:
+        if not r:
             return None
         target = (merchant_id, product_id)
-        if target != r["best"] or target == r["chosen"]:
+        pending = [
+            c
+            for c in (r, *(r.get("prior") or []))
+            if c.get("verdict") == "switch_recommended" and c.get("best") == target and target != c.get("chosen")
+        ]
+        if not pending:
             return None
-        if switch_consent(r, s.user_text, s.turn, s.buy_best):
+        if any(switch_consent(c, s.user_text, s.turn, s.buy_best) for c in pending):
             return None
         self.service.audit.append(
             None,
             "shopper",
             "switch_needs_consent",
-            {"session": s.session_id, "best": ":".join(r["best"]), "chosen": ":".join(r["chosen"])},
+            {"session": s.session_id, "best": ":".join(target), "chosen": ":".join(pending[0]["chosen"])},
         )
         return {
             "ok": False,
@@ -1285,9 +1341,12 @@ class Shopper:
             }
         try:
             clean = memory.validate(key, value)
-            if key in ("preferred_brands", "budget_default"):
-                words = clean if isinstance(clean, list) else [f"{clean:g}"]
-                if not all(normalize_user_text(w) in said for w in words):
+            if key != "language":  # language is a closed set (ka/en) the user names in many ways
+                if key == "budget_default":
+                    words = [f"{clean:g}"]
+                else:
+                    words = clean if isinstance(clean, list) else [str(clean)]
+                if not all(_said(w, said, stem=key in ("preferred_colors", "delivery_city")) for w in words):
                     raise memory.PreferenceError("მნიშვნელობა მომხმარებლის სიტყვებში არ არის")
             clean = memory.set_preference(self.service.db, s.session_id, key, clean, s.turn)
         except memory.PreferenceError as exc:
