@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextvars
+import functools
+import importlib
 import json
 import time
 import uuid
@@ -90,6 +92,22 @@ class LLMInvalid(LLMError):
 
 class LLMAuth(LLMError):
     kind: ErrorKind = "auth"
+
+
+@functools.cache
+def net_errors() -> tuple[type[BaseException], ...]:
+    """Transport-level failures (connect, read, timeout) of the HTTP stacks the SDKs use.
+
+    httpx / httpx2 errors are not OSError subclasses, and google-genai lets them through unwrapped
+    (it picks httpx2 when installed), so they must be listed explicitly to count as an outage.
+    """
+    errs: list[type[BaseException]] = [OSError, TimeoutError]
+    for mod, attr in (("httpx", "TransportError"), ("httpx2", "TransportError"), ("aiohttp", "ClientError")):
+        try:
+            errs.append(getattr(importlib.import_module(mod), attr))
+        except (ImportError, AttributeError):
+            continue
+    return tuple(errs)
 
 
 async def _bounded(coro: Any, timeout: float | None) -> Any:
@@ -209,7 +227,12 @@ def make_llm(s: Settings = settings, model: str | None = None) -> AnyLLM:
             max_retry_sleep=FAST_RETRY_SLEEP_S if backup else 20.0,
         )
     else:
-        primary = LLM(model=model or s.llm_model, api_key=s.LLM_API_KEY or None, timeout=timeout)
+        primary = LLM(
+            model=model or s.llm_model,
+            api_key=s.LLM_API_KEY or None,
+            timeout=timeout,
+            max_retries=0 if backup else None,  # with a backup: switch at once instead of SDK backoff
+        )
     if backup is None:
         return primary
     return FallbackLLM(
@@ -241,8 +264,15 @@ class LLM:
 
     provider = "anthropic"
 
-    def __init__(self, model: str | None = None, api_key: str | None = None, timeout: float | None = None):
+    def __init__(
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ):
         self.model = model or (settings.llm_model if settings.LLM_PROVIDER == "anthropic" else "claude-opus-5")
+        self.max_retries = max_retries  # None = SDK default (2); with a backup: fewer, switch instead of waiting
         # LLM_API_KEY is used only when Claude is the configured provider: never send another provider's key
         own_key = settings.LLM_API_KEY if settings.LLM_PROVIDER == "anthropic" else ""
         self._api_key = api_key or own_key or None
@@ -260,7 +290,8 @@ class LLM:
         # The client is created on first use so the server starts without a key.
         if self._client is None:
             try:
-                self._client = anthropic.AsyncAnthropic(api_key=self._api_key)
+                extra = {} if self.max_retries is None else {"max_retries": self.max_retries}
+                self._client = anthropic.AsyncAnthropic(api_key=self._api_key, **extra)
             except anthropic.AnthropicError as exc:
                 raise LLMAuth(f"{NO_KEY_KA} ({exc})") from exc
         return self._client
@@ -275,13 +306,43 @@ class LLM:
             return LLMError(f"LLM API {code}: {exc.message}", kind=kind)
         if isinstance(exc, anthropic.APIConnectionError):  # includes APITimeoutError
             return LLMUnavailable(CONNECT_KA)
-        return LLMAuth(NO_KEY_KA)  # TypeError: the SDK found no key in any source
+        if isinstance(exc, TypeError) and "authentication" in str(exc):
+            return LLMAuth(NO_KEY_KA)  # the SDK found no key in any source
+        # any other TypeError is a request we could not serialize; APIResponseValidationError a bad answer
+        return LLMInvalid(f"LLM: {type(exc).__name__}")
 
     async def _create(self, **kw: Any) -> Any:
         try:
             return await _bounded(self.client.messages.create(model=self.model, **kw), self.timeout)
-        except (anthropic.APIStatusError, anthropic.APIConnectionError, TypeError) as exc:
+        except (anthropic.APIError, TypeError) as exc:
             raise self._map_error(exc) from exc
+
+    @staticmethod
+    def to_anthropic_messages(messages: list[dict]) -> list[dict]:
+        """History from another provider (GroqContent / GeminiContent of SimpleNamespace blocks) -> plain dicts.
+
+        The SDK cannot serialize SimpleNamespace, and the API rejects empty text blocks and empty assistant turns.
+        SDK blocks and dicts pass through unchanged (they keep thinking blocks and signatures).
+        """
+        out: list[dict] = []
+        for m in messages:
+            content = m["content"]
+            if isinstance(content, str) or not any(isinstance(b, SimpleNamespace) for b in content):
+                if m["role"] == "assistant" and not isinstance(content, str) and not content:
+                    continue
+                out.append(m)
+                continue
+            blocks: list[Any] = []
+            for b in content:
+                if not isinstance(b, SimpleNamespace):
+                    blocks.append(b)
+                elif b.type == "text" and getattr(b, "text", ""):
+                    blocks.append({"type": "text", "text": b.text})
+                elif b.type == "tool_use":
+                    blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": dict(b.input or {})})
+            if blocks or m["role"] != "assistant":
+                out.append({**m, "content": blocks})
+        return out
 
     async def chat(self, *, system: str, messages: list[dict], tools: list[dict], max_tokens: int = 16000) -> Any:
         """One step of the tool loop. Returns the SDK Message (content goes back into history unchanged)."""
@@ -290,7 +351,7 @@ class LLM:
                 max_tokens=max_tokens,
                 system=system,
                 tools=tools,
-                messages=messages,
+                messages=self.to_anthropic_messages(messages),
                 output_config={"effort": "medium"},
             )
             m.record(**_anthropic_usage(response))
@@ -338,9 +399,12 @@ class LLM:
 
 def _parse_json(text: str) -> dict:
     try:
-        return json.loads(text)
+        out = json.loads(text)
     except json.JSONDecodeError as exc:
         raise LLMInvalid(f"invalid JSON: {exc}") from exc
+    if not isinstance(out, dict):  # callers index the answer like an object
+        raise LLMInvalid(f"invalid JSON: expected an object, got {type(out).__name__}")
+    return out
 
 
 # =============================================================================== Gemini
@@ -441,7 +505,7 @@ class GeminiLLM:
                     raise LLMAuth(f"LLM-ის გასაღები არ მუშაობს ({exc.code})") from exc
                 kind: ErrorKind = "unavailable" if exc.code in RETRY_CODES or (exc.code or 0) >= 500 else "invalid"
                 raise LLMError(f"LLM API {exc.code}: {exc.message}", kind=kind) from exc
-            except (OSError, TimeoutError) as exc:
+            except net_errors() as exc:  # httpx/httpx2 connect/read errors are not OSError
                 if attempt < self.retries:
                     await asyncio.sleep(min(self.retry_delay * 2**attempt, self.max_retry_sleep))
                     continue
@@ -486,11 +550,12 @@ class GeminiLLM:
                 for b in blocks:
                     if _get(b, "type") == "tool_use":
                         names[_get(b, "id")] = _get(b, "name")
-                if getattr(content, "raw", None) is not None:
-                    contents.append(content.raw)
+                raw = getattr(content, "raw", None)
+                if raw is not None and getattr(raw, "parts", None):
+                    contents.append(raw)
                     continue
                 parts = []
-                if isinstance(content, str):
+                if isinstance(content, str) and content:
                     parts.append(types.Part(text=content))
                 for b in blocks:
                     if _get(b, "type") == "text" and _get(b, "text"):
@@ -503,7 +568,8 @@ class GeminiLLM:
                                 )
                             )
                         )
-                contents.append(types.Content(role="model", parts=parts))
+                if parts:  # an empty model turn (e.g. a blank backup answer) is a 400 for Gemini
+                    contents.append(types.Content(role="model", parts=parts))
                 continue
             # user turn: plain text, or tool results
             if isinstance(content, str):
@@ -529,9 +595,10 @@ class GeminiLLM:
                             )
                         )
                     )
-                elif _get(b, "type") == "text":
+                elif _get(b, "type") == "text" and _get(b, "text"):
                     parts.append(types.Part(text=_get(b, "text")))
-            contents.append(types.Content(role="user", parts=parts))
+            if parts:
+                contents.append(types.Content(role="user", parts=parts))
         return contents
 
     @staticmethod
@@ -614,7 +681,8 @@ class GeminiLLM:
             finish = str(getattr(cand.finish_reason, "name", cand.finish_reason) or "")
             if finish == "MAX_TOKENS":
                 raise LLMTruncated("stop_reason=max_tokens")
-            text = "".join(p.text for p in (cand.content.parts or []) if p.text and not getattr(p, "thought", False))
+            parts = (cand.content.parts if cand.content is not None else None) or []  # no content = empty answer
+            text = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
             out = _parse_json(text)
         _answered(self, self.model)
         return out
@@ -730,6 +798,8 @@ class GroqLLM:
                                 },
                             }
                         )
+                if not texts and not calls:
+                    continue  # content null without tool_calls is rejected (blank answer kept in history)
                 msg: dict[str, Any] = {"role": "assistant", "content": "\n".join(texts) or None}
                 if calls:
                     msg["tool_calls"] = calls
@@ -978,7 +1048,9 @@ class FallbackLLM:
     async def _call(self, name: str, kw: dict) -> Any:
         primary_exc: LLMError | None = None
         sticky = name == "chat" and self._sticky(kw.get("messages"))
+        was_probing = self._probing
         if not sticky and self._use_primary():
+            is_probe = self._probing and not was_probing
             try:
                 if self.fault in FAULT_ERRORS:
                     msg, tag = FAULT_ERRORS[self.fault]
@@ -998,6 +1070,12 @@ class FallbackLLM:
                     raise
                 self._record_outage()
                 primary_exc = exc
+            except BaseException:
+                # cancelled (client gone) or an unmapped error: free the half-open slot, or no call would
+                # ever probe the primary again and every call would stay on the backup for good
+                if is_probe:
+                    self._probing = False
+                raise
             else:
                 self._record_success()
                 self._done(self.primary)

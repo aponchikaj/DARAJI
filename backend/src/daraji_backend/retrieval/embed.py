@@ -11,6 +11,7 @@ NOT unit length, so it is L2-normalized here. Query and document use different t
 
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any, Literal, Protocol
 
@@ -24,6 +25,7 @@ from daraji_backend.agent.llm import (
     LLMInvalid,
     LLMUnavailable,
     _bounded,
+    net_errors,
 )
 from daraji_backend.config import Settings, settings
 
@@ -74,9 +76,8 @@ class GeminiEmbedder:
 
         client = self.client
         cfg = types.EmbedContentConfig(task_type=TASK_TYPES[task], output_dimensionality=self.dims)
-        out: list[list[float]] = []
-        for i in range(0, len(texts), BATCH):
-            batch = texts[i : i + BATCH]
+
+        async def one(batch: list[str]) -> list[list[float]]:
             try:
                 res = await client.aio.models.embed_content(model=self.model, contents=batch, config=cfg)
             except errors.APIError as exc:
@@ -85,13 +86,26 @@ class GeminiEmbedder:
                 if exc.code == 429 or (exc.code or 0) >= 500:
                     raise LLMUnavailable(LIMIT_KA) from exc
                 raise LLMInvalid(f"embedding: {exc.code}") from exc
-            except (OSError, httpx.HTTPError) as exc:  # connection / read errors: an outage
-                raise LLMUnavailable(str(exc)) from exc
+            except (*net_errors(), httpx.HTTPError) as exc:  # connection / read errors (httpx2 too): an outage
+                raise LLMUnavailable(f"embedding: {type(exc).__name__}") from exc
             vecs = [list(e.values or [])[: self.dims] for e in (res.embeddings or [])]
             if len(vecs) != len(batch) or any(len(v) != self.dims for v in vecs):
                 raise LLMInvalid("embedding: wrong count or size")
-            out += [normalize(v) for v in vecs]
-        return out
+            return [normalize(v) for v in vecs]
+
+        # batches run concurrently: the whole call shares one timeout, so serial batches would time out a
+        # large index build (3 batches x ~1 s > SEARCH_EMBED_TIMEOUT_S) and silently drop it to trigram
+        batches = [texts[i : i + BATCH] for i in range(0, len(texts), BATCH)]
+        if len(batches) == 1:
+            return await one(batches[0])
+        tasks = [asyncio.ensure_future(one(b)) for b in batches]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            for t in tasks:  # one batch failed or the timeout hit: stop the others
+                t.cancel()
+            raise
+        return [v for r in results for v in r]
 
 
 def make_embedder(s: Settings = settings) -> GeminiEmbedder | None:
