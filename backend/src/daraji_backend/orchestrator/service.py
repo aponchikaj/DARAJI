@@ -20,6 +20,7 @@ from daraji_backend.contracts import OrderState as S
 from daraji_backend.orchestrator import state
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
+from daraji_backend.orchestrator.photos import PhotoStore, make_photo_store
 from daraji_backend.payments.tbc import Payment, TbcError
 from daraji_backend.policy import rules, settlement
 from daraji_backend.policy.gateway import PolicyGateway
@@ -74,6 +75,7 @@ class Daraji:
         inspector: Inspector | None,
         settings: Settings,
         clock: Callable[[], datetime] = state.now,
+        photo_store: PhotoStore | None = None,
     ):
         self.db = db
         self.audit = db.audit
@@ -82,6 +84,7 @@ class Daraji:
         self.inspector = inspector
         self.s = settings
         self.clock = clock
+        self.photo_store = photo_store or make_photo_store(settings)
         self._lock = asyncio.Lock()
         self._tick_errors: set[tuple[str, str]] = set()
 
@@ -324,16 +327,14 @@ class Daraji:
                 order.complaint_count += 1
                 if order.complaint_count > 1:
                     signals.append("repeat_complaint")
-            Path(self.s.PHOTO_DIR).mkdir(parents=True, exist_ok=True)
             for data, media_type in photos:
                 digest = hashlib.sha256(data).hexdigest()
                 others = [o for o in self.db.photo_orders(digest) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
                 ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
-                path = Path(self.s.PHOTO_DIR) / f"{order_id}-{digest[:12]}.{ext}"
-                path.write_bytes(data)
-                self.db.add_photo(order_id, digest, str(path), self.clock().isoformat())
+                path = self.photo_store.save(order_id, digest, ext, data)
+                self.db.add_photo(order_id, digest, path, self.clock().isoformat())
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
             order.inspection_attempts += 1
             if order.state == S.HELD:

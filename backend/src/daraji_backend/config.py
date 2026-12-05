@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""  # backend only
     SUPABASE_STORAGE_BUCKET: str = "inspection-photos"
+    # Delivery photos: backend disk (PHOTO_DIR) or Cloudinary (private, type=authenticated, signed URLs only)
+    PHOTO_STORE: Literal["local", "cloudinary"] = "local"
+    CLOUDINARY_CLOUD_NAME: str = ""
+    CLOUDINARY_API_KEY: str = ""
+    CLOUDINARY_API_SECRET: str = ""  # backend only
+    CLOUDINARY_FOLDER: str = "daraji/deliveries"
 
     # --- LLM
     LLM_PROVIDER: Literal["gemini", "anthropic", "mock"] = "gemini"
