@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,9 +16,11 @@ from typing import Any, Protocol
 from daraji_backend.agent import usage
 from daraji_backend.ap2 import mandates
 from daraji_backend.ap2.bundle import build_bundle
+from daraji_backend.audit.log import checkpoint_now, head_snapshot, maybe_checkpoint
 from daraji_backend.config import Settings
 from daraji_backend.contracts import MandateTerms, OpenMandate, Order, SettlementAction, Verdict
 from daraji_backend.contracts import OrderState as S
+from daraji_backend.orchestrator import photos as photo_checks
 from daraji_backend.orchestrator import state
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
@@ -52,6 +55,9 @@ ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW
 SPEND_STATES = ACTIVE_PAYMENT_STATES | {S.CAPTURED, S.PARTIAL_CAPTURED}
 MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B", "merchant_c": "მაღაზია C"}
 HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
+
+
+log = logging.getLogger(__name__)
 
 
 class InvalidVerdict(Exception):
@@ -423,11 +429,26 @@ class Daraji:
                 if order.complaint_count > 1:
                     signals.append("repeat_complaint")
             stored = []  # files first: the store may be a network call, which must not sit inside a transaction
+            hashes, exif_notes = [], []  # AI-59 perceptual hashes, AI-61 EXIF soft notes (audit only)
+            earlier = self.db.other_phashes(order_id)
+            catalog = photo_checks.catalog_phashes()
             for data, media_type in photos:
                 digest = hashlib.sha256(data).hexdigest()
                 others = [o for o in self.db.photo_orders(digest) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
+                if ph := photo_checks.dhash(data):  # None for undecodable bytes (demo marker files): no signal
+                    hashes.append((digest, ph))
+                    near = [o for o, h in earlier if photo_checks.hamming(ph, h) <= photo_checks.PHASH_MAX_DISTANCE]
+                    if near and near[0] not in others:
+                        signals.append(f"phash_duplicate:{near[0]}")
+                    reused = [
+                        p for p, h in catalog.items() if photo_checks.hamming(ph, h) <= photo_checks.PHASH_MAX_DISTANCE
+                    ]
+                    if reused:
+                        signals.append(f"catalog_photo_reuse:{reused[0]}")
+                if note := photo_checks.exif_note(data, order.delivered_at, self.clock()):
+                    exif_notes.append({"sha256": digest} | note)
                 ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
                 stored.append((digest, self.photo_store.save(order_id, digest, ext, data)))
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
@@ -435,6 +456,8 @@ class Daraji:
             with self.db.transaction():  # photo rows + state change + audit entry: one commit, one round trip
                 for digest, path in stored:
                     self.db.add_photo(order_id, digest, path, self.clock().isoformat())
+                for digest, ph in hashes:
+                    self.db.set_photo_phash(order_id, digest, ph)
                 if order.state == S.HELD:
                     self._move(order, S.INSPECTING, "human", complaint or "photo uploaded")
                 self.audit.append(
@@ -449,6 +472,8 @@ class Daraji:
                         "sha256": [digest for digest, _ in stored],
                     },
                 )
+                for note in exif_notes:  # soft hint for the human reviewer: never a fraud signal
+                    self.audit.append(order_id, "orchestrator", "photo_exif_note", note)
 
             verdict = await self._inspect(order, photos)
             if verdict is None:
@@ -472,6 +497,8 @@ class Daraji:
     async def _inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict | None:
         if not self.inspector:
             raise ServiceError("Inspector არ არის კონფიგურირებული", 503)
+        if getattr(self.inspector, "limit_of", False) is None:  # AI-62: second opinion above this mandate limit
+            self.inspector.limit_of = lambda o: self._mandate_terms(o).auto_approve_limit
         for attempt in (1, 2):  # one retry, then HUMAN_REVIEW
             try:
                 with usage.llm_context(order_id=order.order_id, purpose="inspector"):  # AI-49 llm_calls rows
@@ -482,6 +509,9 @@ class Daraji:
                 )
                 continue
             order.verdict = verdict
+            flags = getattr(self.inspector, "last_meta", {}).get("flags") or []  # AI-60: e.g. photo_text_instruction
+            if flags:  # a fraud signal: settlement sends the order to a human
+                order.fraud_signals = sorted(set(order.fraud_signals + flags))
             with self.db.transaction():
                 self.db.save_order(order)
                 self.audit.append(
@@ -654,6 +684,10 @@ class Daraji:
             await self._guarded(order.order_id, self._poll_payment)
         for order in self.db.list_orders({S.HELD}):
             await self._guarded(order.order_id, self._tick_held)
+        try:  # AI-48: signed audit-head checkpoint every AUDIT_CHECKPOINT_EVERY_S (0 = off)
+            maybe_checkpoint(self.audit, getattr(self.s, "AUDIT_CHECKPOINT_EVERY_S", 0))
+        except Exception as exc:  # noqa: BLE001 - a checkpoint must never stop the payment loop
+            log.warning("audit checkpoint failed: %s", type(exc).__name__)
 
     async def _guarded(self, order_id: str, step) -> None:
         try:
@@ -745,6 +779,7 @@ class Daraji:
         category fails the injection filter is listed with a placeholder name, never the raw text.
         """
         items, blocked, errors = [], [], {}
+        found: list[tuple[str, dict]] = []
         for mid in self.merchants:
             if mid in self.gateway.blocked_merchants:
                 blocked.append(mid)
@@ -755,31 +790,52 @@ class Daraji:
             if res.get("ok") is False:
                 errors[mid] = res.get("error")
                 continue
-            for p in res.get("products", []):
-                history = rules.price_history(mid, p["id"])
-                claimed, real, median = rules.real_discount(p["price"], p.get("old_price"), history)
-                honest = (
-                    None if not p.get("old_price") else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
-                )
-                dirty = bool(injection.typed_hits({"name": p.get("name"), "category": p.get("category")}))
-                items.append(
-                    {
-                        "merchant_id": mid,
-                        "merchant_name": MERCHANT_NAMES.get(mid, mid),
-                        "product_id": p["id"],
-                        "name": injection.QUARANTINED_NAME if dirty else p["name"],
-                        "category": None if dirty else p.get("category"),
-                        "price": p["price"],
-                        "old_price": p.get("old_price"),
-                        "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,
-                        "real_discount_pct": None if real is None else max(round(real), 0),
-                        "median_30d": None if median is None else round(median, 2),
-                        "discount_honest": honest,
-                        "in_stock_claimed": p.get("in_stock"),
-                        "delivery_days": p.get("delivery_days"),
-                        "promo_id": p.get("promo_id"),
-                    }
-                )
+            found += [(mid, p) for p in res.get("products", [])]
+        retriever = getattr(self, "retriever", None)  # set by the app when SEARCH_MODE=hybrid (AI-34)
+        if self.s.SEARCH_MODE == "hybrid" and retriever is not None:
+            # Products the lexical search missed, read live from the merchant and reduced to the typed summary
+            # keys (no description, color, model or tags). Any failure: audited fallback, lexical result kept.
+            from daraji_backend.retrieval.hybrid import SUMMARY_KEYS, pick_extras
+
+            lexical = [(mid, p["id"]) for mid, p in found]
+            try:
+                fused = await retriever.candidates(query, max_price, category, color, lexical=lexical)
+            except Exception as exc:  # Postgres or embedding API down
+                self.audit.append(None, "retrieval", "fallback", {"reason": type(exc).__name__})
+                fused = None
+            for mid, pid in pick_extras(fused or [], lexical):
+                if mid not in self.merchants or mid in blocked or mid in errors:
+                    continue
+                res = await self.merchant_call(mid, "get_product", {"product_id": pid})
+                if res.get("ok") is False or res.get("id") != pid or not isinstance(res.get("price"), int | float):
+                    continue
+                if max_price is None or res["price"] <= max_price:
+                    found.append((mid, {k: res.get(k) for k in SUMMARY_KEYS}))
+        for mid, p in found:
+            history = rules.price_history(mid, p["id"])
+            claimed, real, median = rules.real_discount(p["price"], p.get("old_price"), history)
+            honest = (
+                None if not p.get("old_price") else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
+            )
+            dirty = bool(injection.typed_hits({"name": p.get("name"), "category": p.get("category")}))
+            items.append(
+                {
+                    "merchant_id": mid,
+                    "merchant_name": MERCHANT_NAMES.get(mid, mid),
+                    "product_id": p["id"],
+                    "name": injection.QUARANTINED_NAME if dirty else p["name"],
+                    "category": None if dirty else p.get("category"),
+                    "price": p["price"],
+                    "old_price": p.get("old_price"),
+                    "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,
+                    "real_discount_pct": None if real is None else max(round(real), 0),
+                    "median_30d": None if median is None else round(median, 2),
+                    "discount_honest": honest,
+                    "in_stock_claimed": p.get("in_stock"),
+                    "delivery_days": p.get("delivery_days"),
+                    "promo_id": p.get("promo_id"),
+                }
+            )
         items.sort(key=lambda x: x["price"])
         return {"query": query, "max_price": max_price, "items": items, "blocked_merchants": blocked, "errors": errors}
 
@@ -805,10 +861,18 @@ class Daraji:
             new_schema = f"{self.s.DB_SCHEMA}_r{self.clock().strftime('%Y%m%d%H%M%S%f')}"
             self.audit.append(None, "human", "demo_reset_to", {"new_schema": new_schema, "released": released})
             count, last = self.audit.last_hash()
+            try:  # AI-48: anchor the old chain before the schema switch
+                checkpoint_now(self.audit)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("audit checkpoint before reset failed: %s", type(exc).__name__)
             merchants = {mid: await self.merchant_call(mid, "demo_reset", {}) for mid in self.merchants}
             self.gateway.blocked_merchants.clear()
             self.db.switch_schema(new_schema)
             save_active_schema(self.s, new_schema)
+            if getattr(self, "retriever", None) is not None:  # hybrid search: the new schema starts empty
+                from daraji_backend.retrieval.index import rebuild_indexes
+
+                await rebuild_indexes(self.db, getattr(self, "embedder", None))
             self.audit.append(
                 None,
                 "human",
@@ -862,5 +926,9 @@ class Daraji:
     def evidence_bundle(self, order_id: str) -> dict:
         order = self._order(order_id)
         return build_bundle(
-            order, self.db.get_mandate(order.mandate_id), self.db.photos(order_id), self.audit.entries(order_id)
+            order,
+            self.db.get_mandate(order.mandate_id),
+            self.db.photos(order_id),
+            self.audit.entries(order_id),
+            audit_head=head_snapshot(self.audit),
         )

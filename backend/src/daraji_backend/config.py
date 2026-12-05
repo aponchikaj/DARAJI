@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     LLM_VISION_MODEL: str = ""  # empty = the chat model
     LLM_TEMPERATURE: float | None = None  # Gemini: Inspector + classifier only. Claude: not sent (rejected)
     AGENT_MAX_STEPS: int = Field(12, gt=0)
+    AGENT_PREPARE_CHECKOUT: bool = False  # AI-21: offer prepare_checkout instead of reserve + create_checkout
+    AGENT_PLAN_COMMIT: bool = False  # AI-43: commit_plan after search; reads/reserves outside the plan refused
     SESSION_BUDGET_USD: float = Field(0, ge=0)  # estimated LLM spend per chat session; 0 = no limit (AI-54)
     INJECTION_CLASSIFIER: bool = False  # injection filter layer 3 (extra LLM call, only tightens)
     LLM_CALL_TIMEOUT_S: float = Field(20, gt=0)  # outer limit per LLM call, retries included; timeout = unavailable
@@ -66,10 +68,19 @@ class Settings(BaseSettings):
     LLM_FORCE_FALLBACK: bool = False  # demo: every call goes to the backup
     LLM_FAULT_INJECT: Literal["", "429", "timeout", "500"] = ""  # demo/tests: the primary fails before calling out
 
+    # --- Retrieval (AI-32..35): off by default; lexical search is the demo path
+    SEARCH_MODE: Literal["lexical", "hybrid"] = "lexical"  # hybrid = trigram + vector + lexical, fused by RRF
+    KB_ENABLED: bool = True  # answer_question tool over docs/kb (AI-35); false hides the tool
+    EMBEDDING_MODEL: str = "gemini-embedding-001"  # Gemini key (LLM_API_KEY, LLM_PROVIDER=gemini) only
+    EMBEDDING_DIMS: int = Field(768, gt=0)  # product_index / kb_chunk store halfvec(768)
+    SEARCH_EMBED_TIMEOUT_S: float = Field(3, gt=0)  # embedding call limit; slower = lexical fallback
+
     # --- Merchants (MCP, streamable HTTP)
     MERCHANT_A_MCP_URL: str = "http://localhost:8101/mcp"
     MERCHANT_B_MCP_URL: str = "http://localhost:8102/mcp"
     MERCHANT_C_MCP_URL: str = "http://localhost:8103/mcp"
+    # AI-47 tool-schema pins (merchants/tool_pins.json): warn = audit drift and call through, enforce = refuse
+    MCP_SCHEMA_PIN: Literal["off", "warn", "enforce"] = "warn"
 
     # --- Payments: TBC Checkout
     PAYMENT_MODE: Literal["emulator", "sandbox"] = "emulator"
@@ -85,6 +96,8 @@ class Settings(BaseSettings):
     AUTO_CAPTURE_HOURS: float = Field(24, gt=0)
     INSPECTOR_MIN_CONFIDENCE: float = Field(0.8, ge=0, le=1)
     INSPECTOR_SAMPLES: int = Field(3, ge=1, le=5)  # capture only when every sample says "fine"
+    INSPECTOR_SECOND_MODEL: str = ""  # AI-62 second-opinion vision model (no backup behind it); empty = off
+    LLM_VISION_FALLBACK: bool = True  # AI-08: false = an Inspector verdict from the Groq backup -> human review
     # Gemini tool loop thinking level; empty = model default (AI-19)
     LLM_CHAT_THINKING: Literal["", "minimal", "low", "medium", "high"] = "low"
     INTENT_PRICE_TOLERANCE_PCT: float = Field(15, ge=0)  # P12: max % above the cheapest matching offer
@@ -102,6 +115,11 @@ class Settings(BaseSettings):
     ADMIN_TOKEN: str = Field("", repr=False)  # X-Admin-Token for /api/admin/* and /api/demo/*; empty = open (dev)
     CHAT_RATE_PER_SESSION: int = Field(10, ge=0)  # POST /api/chat messages per minute per session; 0 = off
     CHAT_RATE_PER_IP: int = Field(30, ge=0)  # POST /api/chat messages per minute per client address; 0 = off
+
+    # --- Audit anchoring and telemetry (AI-48, AI-55)
+    AUDIT_CHECKPOINT_EVERY_S: float = Field(60, ge=0)  # signed audit head checkpoint interval; 0 = off
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""  # OTLP/HTTP collector base URL; empty = no tracing (default)
+    OTEL_SERVICE_NAME: str = "daraji-backend"
 
     # --- Local files
     KEY_DIR: str = str(BACKEND_DIR / "keys")

@@ -17,21 +17,23 @@ from collections.abc import Callable
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Path, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from daraji_backend.agent import usage
+from daraji_backend.agent import memory, usage
 from daraji_backend.agent.inspector import LLMInspector, MockInspector
 from daraji_backend.agent.llm import AnyLLM, classify_instruction, llm_status, make_llm
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
 from daraji_backend.ap2.bundle import verify_bundle, verify_chain
+from daraji_backend.audit.log import head_snapshot
 from daraji_backend.config import BACKEND_DIR, Settings
 from daraji_backend.config import settings as default_settings
 from daraji_backend.contracts import MandateTerms, Order
 from daraji_backend.merchants.core import MerchantCore
+from daraji_backend.orchestrator import schema_pins
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import McpMerchantClient
 from daraji_backend.orchestrator.research import research_product
@@ -147,6 +149,8 @@ def build_service(
             inspector = LLMInspector(
                 vision, lambda mid, pid: catalogs.get(mid, {}).get(pid), samples=s.INSPECTOR_SAMPLES
             )
+    # AI-47: schema drift of a merchant MCP server -> audit entry (hashes only); enforce mode blocks the merchant
+    schema_pins.set_drift_handler(schema_pins.make_drift_handler(db.audit, gateway.blocked_merchants))
     service = Daraji(db, gateway, merchants, inspector, s)
     shopper = Shopper(service, llm or make_llm(s)) if s.LLM_PROVIDER != "mock" else None
     return service, shopper
@@ -228,6 +232,17 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if service.s.SEARCH_MODE == "hybrid":  # AI-34/35: off by default; lexical search needs no index
+            from daraji_backend.retrieval import kb
+            from daraji_backend.retrieval.embed import make_embedder
+            from daraji_backend.retrieval.hybrid import HybridRetriever
+            from daraji_backend.retrieval.index import rebuild_indexes
+
+            emb = make_embedder(service.s)
+            service.retriever = HybridRetriever(service.db, emb, service.s.SEARCH_EMBED_TIMEOUT_S)
+            service.embedder = emb
+            kb.configure(service.db, emb)
+            await rebuild_indexes(service.db, emb)
         task = asyncio.create_task(ticker()) if run_background else None
         yield
         if task:
@@ -350,6 +365,43 @@ def create_app(
             return JSONResponse({"error": "აგენტი მუშაობს; დაელოდე პასუხს"}, status_code=409)
         service.audit.append(None, "human", "chat_reset", {"session": session_id})
         return {"reset": True}
+
+    @app.get("/api/chat/{session_id}/events", tags=["agent"], summary="Live agent steps as Server-Sent Events")
+    async def chat_events(
+        request: Request,
+        session_id: str = Path(pattern=SESSION_ID_PATTERN),
+        since: int | None = None,
+        last_event_id: str | None = Header(None, alias="Last-Event-ID"),
+    ):
+        """AI-24: text/event-stream of `step` (running/done/error) and `final` ({turn, reply, error}) events.
+
+        `since` (or the Last-Event-ID header on reconnect) replays from that event id; without it a running
+        turn is replayed from its start. Heartbeat comment every 15 s. Polling /steps keeps working.
+        """
+        if not shopper:
+            raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
+        if last_event_id and last_event_id.isdigit():
+            since = int(last_event_id) + 1
+        gen = shopper.event_hub.stream(
+            session_id, max(since, 0) if since is not None else None, request.is_disconnected
+        )
+        return StreamingResponse(
+            gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+        )
+
+    @app.get("/api/preferences/{session_id}", tags=["agent"], summary="Remembered preferences of one chat")
+    async def get_preferences(session_id: str = Path(pattern=SESSION_ID_PATTERN)):
+        """AI-25: allowlisted values the user explicitly stated (keyed by chat session; no user auth)."""
+        return {"session_id": session_id, "preferences": memory.get_preferences(service.db, session_id)}
+
+    @app.delete("/api/preferences/{session_id}/{key}", tags=["agent"], summary="Forget one remembered preference")
+    async def delete_preference(session_id: str = Path(pattern=SESSION_ID_PATTERN), key: str = Path()):
+        """AI-25: deletes one key (audited, actor human). 404 for a key outside the allowlist."""
+        if key not in memory.KEYS:
+            raise HTTPException(404, "ასეთი პრეფერენსი არ არსებობს")
+        n = memory.delete_preference(service.db, session_id, key)
+        service.audit.append(None, "human", "preference_deleted", {"session": session_id, "key": key, "deleted": n})
+        return {"session_id": session_id, "key": key, "deleted": n > 0}
 
     @app.get("/api/products/compare", tags=["agent"], summary="Compare both merchants (claimed vs real discount)")
     async def compare(query: str = "", max_price: float | None = None):
@@ -495,6 +547,11 @@ def create_app(
                 ctx["tbc_error"] = True
         ctx["chain_ok"], ctx["chain_broken_at"] = service.audit.verify_chain(full=True)
         return verify_chain(b, ctx)
+
+    @app.get("/api/audit/head", tags=["audit"], summary="Audit chain head, newest signed checkpoint, anchor check")
+    async def audit_head_route():
+        """Copy `hash` somewhere the system cannot rewrite (README, commit, video) to anchor the chain."""
+        return head_snapshot(service.audit, verify_limit=50)
 
     @app.get("/api/audit", tags=["audit"], summary="Audit entries and chain check")
     async def audit(order_id: str | None = None, after_seq: int = 0, full: bool = False):

@@ -165,6 +165,23 @@ class DB:
             rows = self.conn.execute("SELECT DISTINCT order_id FROM photos WHERE sha256=%s", (sha256,)).fetchall()
         return [r[0] for r in rows]
 
+    def set_photo_phash(self, order_id: str, sha256: str, phash: str) -> None:
+        """AI-59: perceptual hash of a stored photo (photos.phash, schema step 110)."""
+        with self.lock:
+            self.conn.execute(
+                "UPDATE photos SET phash=%s WHERE order_id=%s AND sha256=%s AND phash IS NULL",
+                (phash, order_id, sha256),
+            )
+
+    def other_phashes(self, order_id: str) -> list[tuple[str, str]]:
+        """(order_id, phash) of every hashed photo that belongs to another order."""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT order_id, phash FROM photos WHERE order_id<>%s AND phash IS NOT NULL ORDER BY photo_id",
+                (order_id,),
+            ).fetchall()
+        return [(r[0], r[1]) for r in rows]
+
     def photos(self, order_id: str) -> list[dict]:
         with self.lock:
             rows = self.conn.execute(
@@ -190,6 +207,31 @@ class DB:
         with self.lock:
             cur = self.conn.execute("DELETE FROM chat_sessions WHERE session_id=%s", (session_id,))
         return cur.rowcount > 0
+
+    # --- user preferences (AI-25): allowlisted typed values per chat session (agent/memory.py validates)
+    def get_preferences(self, session_id: str) -> dict:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT key, value FROM user_preferences WHERE session_id=%s ORDER BY key", (session_id,)
+            ).fetchall()
+        return {k: v for k, v in rows}
+
+    def set_preference(self, session_id: str, key: str, value, source_turn: int | None = None) -> None:
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO user_preferences (session_id, key, value, source_turn) VALUES (%s,%s,%s,%s) "
+                "ON CONFLICT (session_id, key) DO UPDATE SET value=EXCLUDED.value, "
+                "source_turn=EXCLUDED.source_turn, updated_at=now()",
+                (session_id, key, Jsonb(value), source_turn),
+            )
+
+    def delete_preferences(self, session_id: str, key: str | None = None) -> int:
+        with self.lock:
+            cur = self.conn.execute(
+                "DELETE FROM user_preferences WHERE session_id=%s AND (%s::text IS NULL OR key=%s)",
+                (session_id, key, key),
+            )
+        return cur.rowcount
 
     # --- llm_calls (AI-49): the usage sink. Counts and ids only, never prompt text.
     def insert_llm_call(self, row: dict) -> None:

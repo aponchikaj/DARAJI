@@ -38,6 +38,11 @@ with `select daraji_admin.upgrade_all();`.
 | 60 | `pin_function_search_path` | `20261205171116_pin_function_search_path.sql` |
 | 70 | `llm_calls` | `20261205190000_llm_calls.sql` |
 | 80 | `chat_sessions` | `20261206120000_chat_sessions.sql` |
+| 90 | `product_index` | `20261206130000_retrieval_index.sql` |
+| 95 | `kb_chunk` | `20261206130000_retrieval_index.sql` |
+| 100 | `user_preferences` | `20261206140000_user_preferences.sql` |
+| 110 | `photos_phash` | `20261206150000_photos_phash.sql` |
+| 120 | `audit_checkpoints` | `20261206163000_audit_checkpoints.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -70,6 +75,7 @@ erDiagram
         text order_id FK "on delete restrict"
         text sha256 "duplicate-photo check"
         text path "file path or cloudinary:<public_id>.<format>"
+        text phash "64-bit dHash hex, nullable (near-duplicate check)"
         timestamptz created_at
     }
     audit_log {
@@ -81,6 +87,12 @@ erDiagram
         text detail "canonical JSON, hashed as text"
         text prev_hash "64 hex"
         text hash UK "64 hex"
+    }
+    audit_checkpoints {
+        bigint seq PK "audit_log.seq of the anchored head (no FK)"
+        text head_hash "64 hex, audit_log.hash at seq"
+        text signed_at "ISO UTC"
+        text signature "ES256 JWT, payments key"
     }
     llm_calls {
         bigint call_id PK "identity"
@@ -109,12 +121,64 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+    user_preferences {
+        text session_id PK "with key; chat session id (no user auth)"
+        text key PK "CHECK: budget_default, preferred_brands, preferred_colors, delivery_city, language"
+        jsonb value "string, number or array (agent/memory.py validators)"
+        int source_turn "nullable"
+        timestamptz updated_at
+    }
+    product_index {
+        text merchant_id PK "with product_id"
+        text product_id PK
+        text name "typed field"
+        text category
+        text color "nullable"
+        text model "nullable"
+        numeric price
+        text search_text "name category color model tags, max 400; GIN trigram"
+        halfvec embedding "768 dims, nullable (extensions.halfvec)"
+        text embedding_model "null iff embedding is null"
+        int dims "768"
+        timestamptz indexed_at
+    }
+    kb_chunk {
+        text chunk_id PK "a-z0-9-, 3-60 chars"
+        text doc_id "docs/kb/<doc_id>.md"
+        text lang "ka or en"
+        text title
+        text body "max 1500"
+        text source "URL or repo path"
+        boolean verified
+        text search_text "GIN trigram"
+        halfvec embedding "768 dims, nullable"
+        text embedding_model
+        int dims "768"
+        timestamptz indexed_at
+    }
 ```
+
+`product_index` and `kb_chunk` (AI-33, AI-35) are retrieval caches, rebuilt from the merchant catalogs and
+`docs/kb/*.md` by `retrieval/index.py:rebuild_indexes` (startup and demo reset when `SEARCH_MODE=hybrid`).
+`product_index` has no column for merchant description or promo text. pgvector and pg_trgm live in the
+`extensions` schema; queries qualify them (`OPERATOR(extensions.<=>)`, `extensions.similarity`). No HNSW index:
+a few hundred rows are scanned exactly.
+
+`audit_checkpoints` (AI-48) anchors the audit chain head: each row says "entry `seq` with hash `head_hash`
+existed", signed with the payments key. `audit/log.py:verify_checkpoints` re-checks the signature and that
+`audit_log` still holds that row with that hash, so a cut tail (`tail truncated`) or rewritten row
+(`history rewritten`) is detected although the shorter chain still verifies. No FK (a truncated tail must not
+cascade). The key is on the same host: publishing the head hash elsewhere is the real anchor.
 
 `chat_sessions` (AI-20) has no foreign key: a chat exists before its mandate. It stores provider-neutral message
 blocks only (never Gemini raw Content / thought signatures, never keys); checkout JWTs are kept because
 `request_purchase` needs them after a restart. `POST /api/chat/{id}/reset` deletes the row; demo reset switches
 schema, so old rows stay with the old schema. Rows are not deleted on the in-memory idle TTL.
+
+`user_preferences` (AI-25) holds only what the user explicitly stated: the Shopper's `remember_preference` stores a
+value only when its quote appears in the user's current message; keys are allowlisted by a CHECK, values are
+screened (no 6+ digit runs, no card/bank words, injection filter). Never merchant text or payment data.
+`GET /api/preferences/{session_id}` lists, `DELETE /api/preferences/{session_id}/{key}` deletes (audited).
 
 Sequences per schema: `mandate_seq`, `order_seq` (both start at 1001).
 
@@ -151,6 +215,8 @@ Indexes besides primary keys and unique constraints:
 | Audit entries are written only through `audit_append()` (lock, link to newest hash, insert in one call) | function per schema; Python re-verifies every hash | 50 |
 | No DB function can be hijacked through `search_path` | every DARAJI function pins `search_path = pg_catalog, pg_temp` | 60 |
 | Chat snapshots are private, one per session | `chat_sessions` PK `session_id`, `data` object CHECK, RLS on, revoked from `anon`, `authenticated` | 80 |
+| Preferences: allowlisted keys, typed values, private | `user_preferences` key CHECK, `value` type CHECK, RLS on, revoked from `anon`, `authenticated` | 100 |
+| Audit head checkpoints are append-only and private | triggers `audit_checkpoints_no_update` (UPDATE, DELETE) and `audit_checkpoints_no_truncate`, function `audit_checkpoints_append_only()` (pinned `search_path`), RLS on, revoked from `anon`, `authenticated` | 120 |
 
 The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
 
