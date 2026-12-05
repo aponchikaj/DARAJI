@@ -1,0 +1,116 @@
+// Every orchestrator route the UI uses (backend/src/daraji_backend/orchestrator/app.py), one function each.
+import { z } from "zod";
+
+import { request } from "./client";
+import {
+  AuditPage,
+  ChatReply,
+  Comparison,
+  DemoResetResult,
+  EvidenceBundle,
+  Health,
+  OpenMandate,
+  OrderView,
+  PhotosResult,
+  StepsPage,
+  type DemoTimer,
+  type HumanAction,
+  type MandateTermsInput,
+} from "./schemas";
+
+const id = encodeURIComponent;
+
+export const api = {
+  health: () => request("/health", Health),
+
+  // agent and mandate
+  chat: (message: string, sessionId: string) =>
+    request("/chat", ChatReply, {
+      method: "POST",
+      json: { session_id: sessionId, message },
+    }),
+  chatSteps: (sessionId: string, since = 0) =>
+    request(`/chat/${id(sessionId)}/steps`, StepsPage, { query: { since } }),
+  compare: (query = "", maxPrice?: number) =>
+    request("/products/compare", Comparison, {
+      query: { query, max_price: maxPrice },
+    }),
+  getMandate: (mandateId: string) =>
+    request(`/mandates/${id(mandateId)}`, OpenMandate),
+  createMandate: (terms: MandateTermsInput) =>
+    request("/mandates", OpenMandate, { method: "POST", json: terms }),
+  /** Signs the mandate (draft -> active). Pass terms to change them before signing. */
+  confirmMandate: (mandateId: string, terms?: MandateTermsInput) =>
+    request(`/mandates/${id(mandateId)}/confirm`, OpenMandate, {
+      method: "POST",
+      json: { terms: terms ?? null },
+    }),
+  /** Buy without the LLM: reserve -> checkout -> request_purchase. 409 carries ApiError.step. */
+  purchase: (mandateId: string, merchantId: string, productId: string) =>
+    request("/purchase", OrderView, {
+      method: "POST",
+      json: {
+        mandate_id: mandateId,
+        merchant_id: merchantId,
+        product_id: productId,
+      },
+    }),
+
+  // orders
+  orders: () => request("/orders", z.array(OrderView)),
+  order: (orderId: string) => request(`/orders/${id(orderId)}`, OrderView),
+  approve: (orderId: string) =>
+    request(`/orders/${id(orderId)}/approve`, OrderView, { method: "POST" }),
+  deny: (orderId: string) =>
+    request(`/orders/${id(orderId)}/deny`, OrderView, { method: "POST" }),
+  /** Re-read the TBC payment status now instead of waiting for the 5 s poll. */
+  refresh: (orderId: string) =>
+    request(`/orders/${id(orderId)}/refresh`, OrderView, { method: "POST" }),
+  /** "All good": delivered item accepted -> full capture. */
+  confirmOk: (orderId: string) =>
+    request(`/orders/${id(orderId)}/confirm-ok`, OrderView, { method: "POST" }),
+  uploadPhotos: (orderId: string, files: File[], complaint = "") => {
+    const form = new FormData();
+    for (const f of files) form.append("files", f);
+    form.append("complaint", complaint);
+    return request(`/orders/${id(orderId)}/photos`, PhotosResult, {
+      method: "POST",
+      body: form,
+    });
+  },
+  answerOffer: (orderId: string, accept: boolean) =>
+    request(`/orders/${id(orderId)}/offer`, OrderView, {
+      method: "POST",
+      json: { accept },
+    }),
+  humanDecision: (orderId: string, action: HumanAction, amount?: number) =>
+    request(`/orders/${id(orderId)}/human`, OrderView, {
+      method: "POST",
+      json: { action, amount: amount ?? null },
+    }),
+  bundle: (orderId: string) =>
+    request(`/orders/${id(orderId)}/bundle`, EvidenceBundle),
+
+  // audit: poll with afterSeq = last seq seen; full = re-hash the whole chain (verify button)
+  audit: (opts: { orderId?: string; afterSeq?: number; full?: boolean } = {}) =>
+    request("/audit", AuditPage, {
+      query: {
+        order_id: opts.orderId,
+        after_seq: opts.afterSeq || undefined,
+        full: opts.full || undefined,
+      },
+    }),
+
+  // demo buttons
+  demoReset: () => request("/demo/reset", DemoResetResult, { method: "POST" }),
+  demoDeliver: (orderId: string, damaged = false) =>
+    request(`/demo/orders/${id(orderId)}/deliver`, OrderView, {
+      method: "POST",
+      json: { damaged },
+    }),
+  fastForward: (orderId: string, timer: DemoTimer) =>
+    request(`/demo/orders/${id(orderId)}/fast-forward`, OrderView, {
+      method: "POST",
+      json: { timer },
+    }),
+};

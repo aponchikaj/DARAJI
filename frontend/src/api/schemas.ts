@@ -1,0 +1,352 @@
+// Zod schemas for every /api response. Mirrors backend/src/daraji_backend/contracts.py and the
+// dict shapes built in orchestrator/app.py, service.py, agent/shopper.py, audit/log.py, ap2/bundle.py.
+// contracts.test.ts re-reads contracts.py so enum drift fails the tests.
+// Timestamps stay plain strings: a strict date format check is not worth a broken demo.
+import { z } from "zod";
+
+// --- contracts.py ------------------------------------------------------------
+
+export const ORDER_STATES = [
+  "MANDATE_SET",
+  "CHECKOUT_READY",
+  "APPROVAL_PENDING",
+  "PAYMENT_CREATED",
+  "HELD",
+  "INSPECTING",
+  "CAPTURED",
+  "PARTIAL_CAPTURED",
+  "RELEASED",
+  "HUMAN_REVIEW",
+  "PAYMENT_FAILED",
+  "DENIED",
+] as const;
+export const OrderState = z.enum(ORDER_STATES);
+export type OrderState = z.infer<typeof OrderState>;
+
+export const TERMINAL_STATES: ReadonlySet<OrderState> = new Set([
+  "CAPTURED",
+  "PARTIAL_CAPTURED",
+  "RELEASED",
+]);
+
+export const MandateTerms = z.object({
+  max_amount: z.number().positive(),
+  currency: z.string(),
+  categories: z.array(z.string()),
+  deadline: z.string(), // YYYY-MM-DD
+  auto_approve_limit: z.number(),
+  auto_refund_limit: z.number(),
+  require_cashback: z.boolean(),
+  description_ka: z.string(),
+});
+export type MandateTerms = z.infer<typeof MandateTerms>;
+/** Request body: the backend fills defaults for everything except max_amount and deadline. */
+export type MandateTermsInput = Pick<MandateTerms, "max_amount" | "deadline"> &
+  Partial<MandateTerms>;
+
+export const OpenMandate = z.object({
+  mandate_id: z.string(),
+  terms: MandateTerms,
+  jwt: z.string().nullable(),
+  status: z.enum(["draft", "active", "closed"]),
+  created_at: z.string(),
+});
+export type OpenMandate = z.infer<typeof OpenMandate>;
+
+export const CheckoutItem = z.object({
+  product_id: z.string(),
+  name: z.string(),
+  category: z.string(),
+  qty: z.number().int(),
+  unit_price: z.number(),
+  old_price: z.number().nullable(),
+});
+export type CheckoutItem = z.infer<typeof CheckoutItem>;
+
+export const CheckoutClaims = z.object({
+  checkout_id: z.string(),
+  merchant_id: z.string(),
+  items: z.array(CheckoutItem),
+  total: z.number(),
+  currency: z.string(),
+  delivery_by: z.string(),
+  reservation_id: z.string(),
+  promo_id: z.string().nullable(),
+});
+export type CheckoutClaims = z.infer<typeof CheckoutClaims>;
+
+export const Outcome = z.enum(["ALLOW", "NEEDS_APPROVAL", "DENY"]);
+export type Outcome = z.infer<typeof Outcome>;
+
+export const RULE_CODES = [
+  "P1",
+  "P2",
+  "P3",
+  "P4",
+  "P5",
+  "P6",
+  "P7",
+  "P8",
+  "P9",
+  "P10",
+] as const;
+
+export const RuleResult = z.object({
+  code: z.string(),
+  ok: z.boolean(),
+  on_fail: Outcome,
+  reason_ka: z.string(),
+});
+export type RuleResult = z.infer<typeof RuleResult>;
+
+export const Decision = z.object({
+  outcome: Outcome,
+  failed_rules: z.array(z.string()),
+  reasons_ka: z.array(z.string()),
+  rules: z.array(RuleResult),
+});
+export type Decision = z.infer<typeof Decision>;
+
+export const Verdict = z.object({
+  product_match: z.enum(["match", "mismatch", "cannot_tell"]),
+  damage: z.enum(["none", "minor", "major", "cannot_tell"]),
+  evidence_quality: z.enum(["clear", "unclear"]),
+  confidence: z.number().min(0).max(1),
+  findings_ka: z.array(z.string()),
+  missing_evidence_ka: z.array(z.string()),
+});
+export type Verdict = z.infer<typeof Verdict>;
+
+export const SettlementAction = z.object({
+  kind: z.enum([
+    "capture_full",
+    "capture_partial",
+    "release",
+    "human_review",
+    "offer_discount",
+    "ask_more_evidence",
+  ]),
+  amount: z.number().nullable(),
+  reasons_ka: z.array(z.string()),
+});
+export type SettlementAction = z.infer<typeof SettlementAction>;
+
+export const HistoryEntry = z.object({
+  from: OrderState,
+  to: OrderState,
+  at: z.string(),
+  reason: z.string(),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+
+/** Order as app.py order_view() sends it: JWTs and receipts removed, receipts_count added. */
+export const OrderView = z.object({
+  order_id: z.string(),
+  mandate_id: z.string(),
+  state: OrderState,
+  merchant_id: z.string(),
+  checkout_id: z.string(),
+  checkout: CheckoutClaims,
+  total: z.number(),
+  decision: Decision.nullable(),
+  pay_id: z.string().nullable(),
+  approval_url: z.string().nullable(),
+  tbc_status: z.string().nullable(),
+  result_code: z.string().nullable(),
+  confirmed_amount: z.number().nullable(),
+  receipts_count: z.number().int(),
+  merchant_order_id: z.string().nullable(),
+  payment_created_at: z.string().nullable(),
+  held_at: z.string().nullable(),
+  delivered_at: z.string().nullable(),
+  inspection_attempts: z.number().int(),
+  complaint_count: z.number().int(),
+  verdict: Verdict.nullable(),
+  pending_offer: z.number().nullable(),
+  fraud_signals: z.array(z.string()),
+  warning: z.string().nullable(),
+  history: z.array(HistoryEntry),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type OrderView = z.infer<typeof OrderView>;
+
+// --- health ------------------------------------------------------------------
+
+export const Health = z.object({
+  status: z.string(),
+  ok: z.boolean(),
+  payment_mode: z.string(),
+  tbc_base_url: z.string(),
+  llm: z.string(),
+  audit_chain_ok: z.boolean(),
+  audit_broken_at: z.number().nullable(),
+});
+export type Health = z.infer<typeof Health>;
+
+// --- products/compare (service.compare_products) ------------------------------
+
+export const CompareItem = z.object({
+  merchant_id: z.string(),
+  merchant_name: z.string(),
+  product_id: z.string(),
+  name: z.string(),
+  category: z.string().nullish(),
+  price: z.number(),
+  old_price: z.number().nullish(),
+  claimed_discount_pct: z.number(),
+  real_discount_pct: z.number().nullable(),
+  median_30d: z.number().nullable(),
+  discount_honest: z.boolean().nullable(), // null = no discount claimed
+  in_stock_claimed: z.boolean().nullish(), // the merchant's claim; truth shows on reserve
+  delivery_days: z.number().nullish(),
+  promo_id: z.string().nullish(),
+});
+export type CompareItem = z.infer<typeof CompareItem>;
+
+export const Comparison = z.object({
+  query: z.string(),
+  max_price: z.number().nullable(),
+  items: z.array(CompareItem),
+  blocked_merchants: z.array(z.string()),
+  errors: z.record(z.string(), z.unknown()),
+});
+export type Comparison = z.infer<typeof Comparison>;
+
+// --- chat (agent/shopper.py) ---------------------------------------------------
+
+export const AgentStep = z.object({
+  i: z.number().int(),
+  turn: z.number().int(),
+  tool: z.string(),
+  status: z.enum(["running", "done", "error"]),
+  label_ka: z.string(),
+  result_ka: z.string().nullable(),
+  started_at: z.string(),
+});
+export type AgentStep = z.infer<typeof AgentStep>;
+
+const MandateDraftEvent = z.object({
+  type: z.literal("mandate_draft"),
+  mandate_id: z.string(),
+  terms: MandateTerms,
+});
+const ComparisonEvent = Comparison.extend({ type: z.literal("comparison") });
+const OutOfStockEvent = z.object({
+  type: z.literal("out_of_stock"),
+  merchant_id: z.string(),
+  product_id: z.string(),
+});
+const DecisionEvent = z.object({
+  type: z.literal("decision"),
+  order_id: z.string(),
+  outcome: Outcome,
+  failed_rules: z.array(z.string()),
+  reasons_ka: z.array(z.string()),
+  approval_url: z.string().nullable(),
+  state: OrderState,
+});
+const LoopLimitEvent = z.object({ type: z.literal("loop_limit") });
+// Unknown event types pass through instead of failing the whole reply.
+const OtherEvent = z.looseObject({ type: z.string() });
+
+export const ChatEvent = z.union([
+  MandateDraftEvent,
+  ComparisonEvent,
+  OutOfStockEvent,
+  DecisionEvent,
+  LoopLimitEvent,
+  OtherEvent,
+]);
+export type ChatEvent = z.infer<typeof ChatEvent>;
+export type DecisionEvent = z.infer<typeof DecisionEvent>;
+export type MandateDraftEvent = z.infer<typeof MandateDraftEvent>;
+
+/** POST /api/chat. error/busy replies carry no mandate_id or steps. */
+export const ChatReply = z.object({
+  reply: z.string(),
+  events: z.array(ChatEvent),
+  mandate_id: z.string().nullish(),
+  steps: z.array(AgentStep).optional(),
+  error: z.boolean().optional(),
+  busy: z.boolean().optional(),
+});
+export type ChatReply = z.infer<typeof ChatReply>;
+
+/** GET /api/chat/{session}/steps?since=n */
+export const StepsPage = z.object({
+  steps: z.array(AgentStep),
+  next: z.number().int(),
+  busy: z.boolean(),
+  turn: z.number().int(),
+});
+export type StepsPage = z.infer<typeof StepsPage>;
+
+// --- photos, bundle, audit, demo ------------------------------------------------
+
+export const PhotosResult = z.object({
+  order: OrderView,
+  verdict: Verdict.nullable(),
+  action: SettlementAction,
+});
+export type PhotosResult = z.infer<typeof PhotosResult>;
+
+export const AuditEntry = z.object({
+  seq: z.number().int(),
+  ts: z.string(),
+  order_id: z.string().nullable(),
+  actor: z.string(),
+  action: z.string(),
+  detail: z.unknown(),
+  prev_hash: z.string(),
+  hash: z.string(),
+});
+export type AuditEntry = z.infer<typeof AuditEntry>;
+
+export const AuditPage = z.object({
+  chain_ok: z.boolean(),
+  broken_at: z.number().nullable(),
+  entries: z.array(AuditEntry),
+});
+export type AuditPage = z.infer<typeof AuditPage>;
+
+export const EvidenceBundle = z.object({
+  bundle: z.object({
+    order_id: z.string(),
+    state: OrderState,
+    pay_id: z.string().nullable(),
+    open_mandate: z.string().nullable(),
+    checkout_jwt: z.string(),
+    checkout_mandate: z.string().nullable(),
+    payment_mandate: z.string().nullable(),
+    receipts: z.array(z.string()),
+    photos_sha256: z.array(z.string()),
+    inspector_verdict: Verdict.nullable(),
+    fraud_signals: z.array(z.string()),
+    audit: z.array(AuditEntry),
+    amounts: z.object({
+      authorized: z.number(),
+      pending_offer: z.number().nullable(),
+      confirmed: z.number().nullable(),
+      returned: z.number().nullable(),
+    }),
+  }),
+  verification: z.object({ ok: z.boolean(), problems: z.array(z.string()) }),
+});
+export type EvidenceBundle = z.infer<typeof EvidenceBundle>;
+
+export const DemoResetResult = z.object({
+  ok: z.boolean(),
+  schema: z.string(),
+  previous_schema: z.string(),
+  previous_last_hash: z.string().nullable(),
+  released_holds: z.array(z.string()),
+  not_released: z.array(z.string()),
+  merchants: z.record(z.string(), z.unknown()),
+});
+export type DemoResetResult = z.infer<typeof DemoResetResult>;
+
+// --- request bodies (app.py) ------------------------------------------------------
+
+export type HumanAction = "capture_full" | "capture_partial" | "release";
+export type DemoTimer = "auto_capture" | "hold_expiry";
