@@ -51,6 +51,22 @@ PostgreSQL 17 on Supabase. The schema comes only from `supabase/migrations/`; ap
 and Postgres enforces the order rules (state transitions, one active payment per mandate, amounts).
 Tables, diagram and rules: [docs/DATABASE.md](docs/DATABASE.md). Demo day: [docs/plans/database/demo-day-checklist.md](docs/plans/database/demo-day-checklist.md).
 
+## AI: models, agent and safety
+
+| Part | What | Real or mocked |
+| --- | --- | --- |
+| Shopper agent | LLM tool loop (max 12 steps), 7 tools: `propose_mandate`, `search_products`, `get_product`, `get_promo_terms`, `reserve`, `create_checkout`, `request_purchase`. Answers in Georgian or English (the language of the user's message). | Real (LLM tool calling) |
+| Primary LLM | Gemini via `google-genai` (default `gemini-3.5-flash-lite`) | Real |
+| Backup LLM | Groq: `openai/gpt-oss-120b` (chat), `openai/gpt-oss-20b` (injection classifier), `qwen/qwen3.8-27b` (vision, Groq preview model). Used only when Gemini is unavailable (429, 5xx, timeout), with a circuit breaker. The chat shows "backup model" when Groq answered. | Real |
+| Inspector | Vision verdict as strict JSON; 3 samples, money is captured only when every sample says "match, no damage, clear" | Real (vision LLM) |
+| Merchants | 2 MCP servers (FastMCP, streamable HTTP); merchant B lies (fake stock, inflated discount, injection text) | Mocked catalogs, real MCP |
+| Policy engine | P1-P10 + V1 (spend per hour/day) + K1 (kill switch), pure code; the only path to the payment adapter | Real |
+| Injection defence | Agent has no payment tool; every merchant string normalized (NFKC, zero-width, homoglyphs) and filtered; text that passes reaches the model inside per-session markers (spotlighting); optional LLM classifier | Real |
+| AP2 | ES256 JWT imitation of intent, checkout and payment mandates; `human_present` mode, `jti` replay protection. Plain JWT, not SD-JWT VC: see `docs/research/ai-agent/ap2-conformance.md` | Imitation |
+| Audit | Postgres, append-only, SHA-256 hash chain; every tool call carries provider, model and prompt hash | Real |
+
+The LLM never moves money: a fully manipulated agent can only ask `request_purchase`, and the deterministic Policy engine decides. Research and the AI task plan: `docs/research/ai-agent/`, implementation plans: `docs/plans/ai/`.
+
 ## Branches
 
 - `main`: stable, demo-ready
