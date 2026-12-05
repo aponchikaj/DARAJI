@@ -12,8 +12,9 @@ AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, b
 
 ## Stack
 
-- **Backend:** Python 3.11, FastAPI, MCP Python SDK (`mcp<2`), pydantic v2, PyJWT (ES256), httpx, SQLite. Managed with `uv`.
-- **Frontend:** Vite, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, GSAP (`@gsap/react`), React Router, TanStack Query, Zustand, Zod, React Hook Form, lucide-react, sonner.
+- **Backend:** Python 3.11, FastAPI, MCP Python SDK (`mcp<2`), pydantic v2, PyJWT (ES256), httpx. Managed with `uv`.
+- **Database:** PostgreSQL on Supabase (local stack via Supabase CLI + Docker). Backend uses `psycopg` 3 (pool) for SQL and `supabase-py` for Storage (inspection photos); schema changes are SQL migrations in `supabase/migrations/`.
+- **Frontend:** Vite, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, GSAP (`@gsap/react`), React Router, TanStack Query, Zustand, Zod, React Hook Form, lucide-react, sonner, `@supabase/supabase-js` (optional Realtime for order status).
 
 ## Layout
 
@@ -21,6 +22,7 @@ AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, b
 backend/    FastAPI orchestrator (:8000) + agent, merchants (MCP :8101/:8102),
             policy, payments, ap2, audit, emulator (TBC emulator :8200)
 frontend/   React UI (:5173), proxies /api to :8000
+supabase/   Supabase CLI project: config.toml, migrations/, seed.sql
 docs/       MVP technical doc and hackathon brief
 ```
 
@@ -28,6 +30,9 @@ docs/       MVP technical doc and hackathon brief
 
 ```bash
 cp .env.example .env
+
+# database (needs Docker): prints the local DB URL and keys for .env
+supabase start
 
 # backend
 cd backend && uv sync && uv run fastapi dev src/daraji_backend/main.py --port 8000

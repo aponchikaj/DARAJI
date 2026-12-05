@@ -5,7 +5,7 @@ AI shopping agent for Georgian sales. It buys on the user's behalf but only HOLD
 Source of truth for detail: `docs/00-source-mvp-doc.md` (Georgian). Brief: `docs/01-hackathon-brief.md`.
 
 ## Skill routing (required, every prompt)
-Before every prompt, open `.claude/skills/INDEX.md`, pick every project skill whose category and description fit the task, load each with the Skill tool before working, and start the reply with `Skills: <names>` (or `Skills: none matched`). When skills conflict, the more specific one wins. Project skills live in `.claude/skills/<skill>/SKILL.md` and are grouped by category in INDEX.md (design, frontend, backend, python, ai-agents/MCP, security, brainstorming/planning, debugging, coding/quality/review, testing, git, hackathon/pitch). Do not edit INDEX.md or the skills folder unless asked.
+Before every prompt, open `.claude/skills/INDEX.md`, pick every project skill whose category and description fit the task, load each with the Skill tool before working, and start the reply with `Skills: <names>` (or `Skills: none matched`). When skills conflict, the more specific one wins. Project skills live in `.claude/skills/<skill>/SKILL.md` and are grouped by category in INDEX.md (design, frontend, backend, python, ai-agents/MCP, database, security, brainstorming/planning, debugging, coding/quality/review, testing, git, hackathon/pitch). Do not edit INDEX.md or the skills folder unless asked.
 
 ## Core invariant (never break)
 - The LLM never moves money. Only the deterministic Policy engine may call the payment adapter.
@@ -23,7 +23,7 @@ Before every prompt, open `.claude/skills/INDEX.md`, pick every project skill wh
 - Branches: `main` (stable/demo, must always run), `lazare` (frontend), `nika` (backend, suggested). Work on your own branch, small commits, PR/merge into `main`.
 - Commits are currently unsigned: `git -c commit.gpgsign=false commit -m "..."`.
 - Stay in your own folder. Cross-boundary changes (contracts, API shape) need both owners' agreement.
-- Never commit `.env`, keys, tokens, `node_modules`, `dist`, `.venv`, `*.sqlite3`.
+- Never commit `.env`, keys, tokens, `node_modules`, `dist`, `.venv`, `supabase/.temp`.
 
 ## Repo map
 ```
@@ -35,6 +35,8 @@ docs/                         00-source-mvp-doc.md, 01-hackathon-brief.md
 Planned files (from the doc): `contracts.py`, `agent/shopper.py`, `agent/inspector.py`, `agent/llm.py`, `policy/rules.py`, `policy/injection.py`, `policy/settlement.py`, `policy/gateway.py`, `policy/data/price_history.json`, `merchants/data/merchant_*.json`, `ap2/mandates.py`, `audit/log.py`, `payments/tbc.py`, `tests/scenarios/`.
 
 ## Commands
+Database (repo root, needs Docker): `supabase start` (local Postgres + Studio; `supabase status` prints URL/keys for `.env`), `supabase migration new <name>`, `supabase db reset` (re-applies migrations + seed), `supabase stop`.
+
 Backend (`cd backend`, Python 3.11, uv):
 - Install: `uv sync`
 - Run: `uv run fastapi dev src/daraji_backend/main.py --port 8000`
@@ -49,7 +51,7 @@ Frontend (`cd frontend`):
 Run build/lint/tests for your side before saying a task is done.
 
 ## Architecture cheat-sheet
-Ports: orchestrator 8000, merchant MCP A/B 8101/8102 (`http://localhost:<port>/mcp`, streamable HTTP), TBC emulator 8200, frontend 5173.
+Ports: orchestrator 8000, merchant MCP A/B 8101/8102 (`http://localhost:<port>/mcp`, streamable HTTP), TBC emulator 8200, frontend 5173, Supabase API 54321, Postgres 54322, Supabase Studio 54323.
 
 Components: Shopper agent (LLM, tool loop, max 12 steps) -> Merchant MCP x2 (search_products, get_product, get_promo_terms, reserve, create_checkout, confirm_order, get_order_status) -> Policy engine (pure code) -> Payment adapter (TBC) ; Inspector agent (LLM vision, strict JSON verdict); Orchestrator + UI. Merchant A honest, merchant B lies (fake stock, fake discount, injection text). One adapter, two backends: `TBC_BASE_URL` selects sandbox or emulator.
 
@@ -108,7 +110,8 @@ Env vars (`.env.example`): `PAYMENT_MODE` (emulator|sandbox), `TBC_BASE_URL`, `T
 ## Coding rules: backend
 - All cross-component types are typed pydantic v2 models in one `contracts.py`. It is frozen once agreed; changes need both Nika and Jaba (frontend types follow).
 - Policy rules are pure functions: `(mandate, checkout, evidence) -> Decision(reasons)`. No I/O, no LLM, no clock reads inside rules (pass `now` in).
-- Audit log is SQLite, append-only, SHA-256 hash chain (`prev_hash`, `hash`); every decision, rule failure, TBC call, callback, verdict and human action is logged. No update/delete paths.
+- Database is PostgreSQL on Supabase (tables: orders, audit_log, photos; inspection photos in Supabase Storage). Access via `psycopg` 3 pool from `DATABASE_URL`; `supabase-py` only for Storage. Schema changes only as SQL files in `supabase/migrations/` (`supabase migration new <name>`), never ad-hoc DDL. Service role key stays in the backend; the frontend gets the anon key only, with RLS on.
+- Audit log is a Postgres table, append-only (revoke UPDATE/DELETE), SHA-256 hash chain (`prev_hash`, `hash`); every decision, rule failure, TBC call, callback, verdict and human action is logged. No update/delete paths.
 - Callbacks idempotent by `payId`; never trust callback body, re-read status via GET.
 - On completion/cancel 4xx/5xx: keep state, write audit entry, flag in human console.
 - Inspector returns schema-strict JSON; invalid -> one retry -> HUMAN_REVIEW. Run the 3 code checks (duplicate SHA-256, delivered state, first complaint) before the LLM verdict.

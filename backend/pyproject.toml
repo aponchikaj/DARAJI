@@ -11,9 +11,11 @@ dependencies = [
     "fastapi[standard]>=0.165.1",
     "httpx>=0.29.0",
     "mcp<2",
+    "psycopg[binary,pool]>=3.3.9",
     "pydantic-settings>=2.16.4",
     "pyjwt[crypto]>=2.15.1",
     "python-dotenv>=1.2.4",
+    "supabase>=3.0.0a1",
 ]
 
 [build-system]

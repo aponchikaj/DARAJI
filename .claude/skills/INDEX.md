@@ -11,6 +11,7 @@ Skills live flat in `.claude/skills/<name>/SKILL.md`; categories exist only here
 | New UI screen or component | design + ui-components-and-styling + motion + frontend |
 | UX flow, copy, accessibility | ux + design (review) |
 | New FastAPI endpoint | backend + python + testing |
+| Table, query or migration (Postgres/Supabase) | database + backend |
 | Payment hold / TBC preAuth flow | backend + security + testing (payment-testing) |
 | Agent, MCP tool, policy engine, injection filter | ai-agents-and-mcp + security + python |
 | Bug or failing test | debugging + testing |
@@ -86,6 +87,14 @@ Skills live flat in `.claude/skills/<name>/SKILL.md`; categories exist only here
 | `python-best-practices` | Python style, packaging and tooling conventions. |
 | `ecc-python-testing` | pytest fixtures, parametrization, mocking, coverage. |
 | `python-testing-strategies` | What and how to test in Python services. |
+
+## Database (PostgreSQL, Supabase)
+
+| skill | when to use |
+|---|---|
+| `postgresql-table-design` | Postgres schema, types, constraints, indexes for new tables. |
+| `ecc-postgres-patterns` | Queries, indexing, connection pooling, Supabase-friendly Postgres patterns. |
+| `ecc-database-migrations` | Writing safe, reversible SQL migrations in supabase/migrations. |
 
 ## AI agents and MCP
 
