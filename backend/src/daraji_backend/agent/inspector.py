@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from pydantic import ValidationError
 
 from daraji_backend.agent.llm import LLM, LLMError
+from daraji_backend.agent.prompt_version import llm_meta, prompt_sha
 from daraji_backend.contracts import Order, Verdict
 from daraji_backend.orchestrator.service import InvalidVerdict
 
@@ -37,27 +40,100 @@ def _describe(order: Order) -> str:
     return f"შეკვეთა {order.order_id}: {item.name} (product_id {item.product_id}), რაოდენობა {item.qty}."
 
 
+def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
+    """Several independent verdicts -> one verdict for the (unchanged) settlement table.
+
+    False capture is the costly error and verbalized confidence is poorly calibrated, so agreement
+    gates the money paths:
+    - "fine" (match + none + clear) only when every sample says so;
+    - a defect (major or mismatch, clear) when a majority agrees;
+    - minor damage when a majority says minor and nobody saw a severe defect;
+    - anything else is disagreement -> an "unclear" verdict, so settlement asks for more photos
+      (and after the last attempt sends the case to a human).
+    Returns (verdict, agreement label for the audit).
+    """
+    if len(samples) == 1:
+        return samples[0], "single"
+    n = len(samples)
+    majority = n // 2 + 1
+    conf = min(v.confidence for v in samples)
+    findings = list(dict.fromkeys(f for v in samples for f in v.findings_ka))
+
+    def ok(v: Verdict) -> bool:
+        return v.product_match == "match" and v.damage == "none" and v.evidence_quality == "clear"
+
+    def severe(v: Verdict) -> bool:
+        return v.evidence_quality == "clear" and (v.product_match == "mismatch" or v.damage == "major")
+
+    def minor(v: Verdict) -> bool:
+        return v.evidence_quality == "clear" and v.product_match == "match" and v.damage == "minor"
+
+    if all(ok(v) for v in samples):
+        return samples[0].model_copy(update={"confidence": conf, "findings_ka": findings}), f"fine {n}/{n}"
+    sev = [v for v in samples if severe(v)]
+    if len(sev) >= majority:
+        mism = sum(v.product_match == "mismatch" for v in sev) >= majority
+        base = next(v for v in sev if (v.product_match == "mismatch") == mism)
+        return base.model_copy(update={"confidence": conf, "findings_ka": findings}), f"defect {len(sev)}/{n}"
+    mins = [v for v in samples if minor(v)]
+    if len(mins) >= majority and not sev:
+        return mins[0].model_copy(update={"confidence": conf, "findings_ka": findings}), f"minor {len(mins)}/{n}"
+    missing = list(dict.fromkeys(m for v in samples for m in v.missing_evidence_ka)) or [
+        "შემოწმებამ ერთმნიშვნელოვანი პასუხი ვერ მისცა: გადაიღეთ ნივთი რამდენიმე კუთხიდან, კარგ შუქზე"
+    ]
+    unclear = Verdict(
+        product_match="cannot_tell",
+        damage="cannot_tell",
+        evidence_quality="unclear",
+        confidence=conf,
+        findings_ka=findings,
+        missing_evidence_ka=missing,
+    )
+    return unclear, "disagree"
+
+
 class LLMInspector:
-    def __init__(self, llm: LLM, catalog_lookup=None):
+    def __init__(self, llm: LLM, catalog_lookup=None, samples: int = 3):
         self.llm = llm
         self.catalog_lookup = catalog_lookup  # (merchant_id, product_id) -> {"model","color"}
+        self.samples = max(1, samples)
+        self.prompt_sha = prompt_sha(SYSTEM, schema=VERDICT_SCHEMA)
+        self.last_meta: dict = {}
+
+    async def _one(self, order: Order, photos: list[tuple[bytes, str]], extra: str) -> Verdict:
+        data = await self.llm.json_from_images(
+            system=SYSTEM,
+            prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
+            images=photos,
+            schema=VERDICT_SCHEMA,
+        )
+        data["confidence"] = min(max(float(data.get("confidence", 0)), 0.0), 1.0)
+        return Verdict.model_validate(data)
 
     async def inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict:
         extra = ""
         if self.catalog_lookup:
             info = self.catalog_lookup(order.merchant_id, order.checkout.items[0].product_id) or {}
             extra = f" მოდელი: {info.get('model', '?')}, ფერი: {info.get('color', '?')}."
-        try:
-            data = await self.llm.json_from_images(
-                system=SYSTEM,
-                prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
-                images=photos,
-                schema=VERDICT_SCHEMA,
-            )
-            data["confidence"] = min(max(float(data.get("confidence", 0)), 0.0), 1.0)
-            return Verdict.model_validate(data)
-        except (LLMError, ValidationError, ValueError) as exc:
-            raise InvalidVerdict(str(exc)) from exc
+        results = await asyncio.gather(
+            *(self._one(order, photos, extra) for _ in range(self.samples)), return_exceptions=True
+        )
+        verdicts = [r for r in results if isinstance(r, Verdict)]
+        errors = [r for r in results if not isinstance(r, Verdict)]
+        for err in errors:
+            if not isinstance(err, (LLMError, ValidationError, ValueError, TypeError)):
+                raise err
+        # every sample must answer: a missing vote could hide the one sample that saw the damage
+        if len(verdicts) < self.samples:
+            raise InvalidVerdict("; ".join(str(e) for e in errors)[:300] or "no verdict")
+        verdict, agreement = aggregate(verdicts)
+        self.last_meta = {
+            "samples": len(verdicts),
+            "agreement": agreement,
+            "prompt_sha": self.prompt_sha,
+            **llm_meta(self.llm, use_context=False),  # samples ran in child tasks
+        }
+        return verdict
 
 
 class MockInspector:

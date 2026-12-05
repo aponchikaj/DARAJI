@@ -8,15 +8,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from daraji_backend.agent.inspector import LLMInspector, MockInspector
-from daraji_backend.agent.llm import LLM, GeminiLLM, classify_instruction, make_llm
+from daraji_backend.agent.llm import AnyLLM, classify_instruction, make_llm
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
 from daraji_backend.ap2.bundle import verify_bundle
@@ -41,7 +42,7 @@ def build_service(
     merchants=None,
     tbc_transport=None,
     inspector=None,
-    llm: LLM | GeminiLLM | None = None,
+    llm: AnyLLM | None = None,
 ) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
     db = DB(s.DATABASE_URL, load_active_schema(s))
@@ -71,7 +72,9 @@ def build_service(
             llm = llm or make_llm(s)
             catalogs = {mid: MerchantCore(mid).catalog for mid in s.MERCHANT_URLS}
             vision = make_llm(s, model=s.vision_model) if s.vision_model != llm.model else llm
-            inspector = LLMInspector(vision, lambda mid, pid: catalogs.get(mid, {}).get(pid))
+            inspector = LLMInspector(
+                vision, lambda mid, pid: catalogs.get(mid, {}).get(pid), samples=s.INSPECTOR_SAMPLES
+            )
     service = Daraji(db, gateway, merchants, inspector, s)
     shopper = Shopper(service, llm or make_llm(s)) if s.LLM_PROVIDER != "mock" else None
     return service, shopper
@@ -83,6 +86,7 @@ def build_service(
 class ChatIn(BaseModel):
     session_id: str = "demo"
     message: str
+    lang: Literal["ka", "en"] = "ka"  # UI language; the agent answers in the message's language, this is the fallback
 
 
 class ConfirmMandateIn(BaseModel):
@@ -106,6 +110,11 @@ class HumanIn(BaseModel):
 
 class DeliverIn(BaseModel):
     damaged: bool = False
+
+
+class PaymentsSwitchIn(BaseModel):
+    enabled: bool
+    reason: str = Field("", max_length=200)
 
 
 class FastForwardIn(BaseModel):
@@ -172,6 +181,8 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
             "payment_mode": service.s.PAYMENT_MODE,
             "tbc_base_url": service.s.TBC_BASE_URL,
             "llm": service.s.LLM_PROVIDER,
+            "llm_fallback": service.s.LLM_FALLBACK_PROVIDER if service.s.GROQ_API_KEY else "",
+            "payments_enabled": service.s.PAYMENTS_ENABLED,
             "audit_chain_ok": ok,
             "audit_broken_at": broken,
         }
@@ -181,7 +192,7 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
     async def chat(body: ChatIn):
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
-        return await shopper.chat(body.session_id, body.message)
+        return await shopper.chat(body.session_id, body.message, body.lang)
 
     @app.get("/api/chat/{session_id}/steps")
     async def chat_steps(session_id: str, since: int = 0):
@@ -286,6 +297,15 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         """Polling: pass after_seq=<last seq seen>. full=true re-hashes the whole chain (the UI verify button)."""
         ok, broken, entries = service.audit.poll(order_id, after_seq=after_seq, full=full)  # one DB round trip
         return {"chain_ok": ok, "broken_at": broken, "entries": entries}
+
+    # --- human oversight: kill switch (K1). Payments stop before any signing or TBC call. ---
+    @app.post("/api/admin/payments")
+    async def payments_switch(body: PaymentsSwitchIn):
+        service.s.PAYMENTS_ENABLED = body.enabled
+        service.audit.append(
+            None, "human", "kill_switch_on" if not body.enabled else "kill_switch_off", {"reason": body.reason}
+        )
+        return {"payments_enabled": service.s.PAYMENTS_ENABLED}
 
     # --- demo buttons ---
     @app.post("/api/demo/reset")
