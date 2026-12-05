@@ -32,7 +32,7 @@ import { formatGel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { agreementBadge } from "./agreement";
-import { checkPhotos, PHOTO_ACCEPT } from "./photo-rules";
+import { checkPhotos, MAX_COMPLAINT_CHARS, PHOTO_ACCEPT } from "./photo-rules";
 import { signalLabel } from "./signal-label";
 
 export function FraudSignals({ signals }: { signals: string[] }) {
@@ -305,6 +305,7 @@ function PhotoUpload({
           onChange={(e) => setComplaint(e.target.value)}
           placeholder={t.delivery.complaint}
           aria-label={t.delivery.complaint}
+          maxLength={MAX_COMPLAINT_CHARS}
           rows={2}
         />
       )}

@@ -338,6 +338,8 @@ export function useChatSteps(sessionId: string, active: boolean, poll = true) {
 }
 
 export const POLL_AUDIT_HEAD_MS = 10_000;
+/** LLM usage is a 24 h aggregate: a 10 s poll mostly re-read the same numbers. */
+export const POLL_LLM_USAGE_MS = 30_000;
 
 /** AI-25: what the agent remembers for this chat (allowlisted keys only). */
 export function usePreferences(sessionId: string, enabled = true) {
@@ -369,12 +371,12 @@ export function useChatCost(sessionId: string, enabled = true) {
   });
 }
 
-/** AI-70: LLM usage over the last `hours`, refreshed every 10 s on the audit page. */
+/** AI-70: LLM usage over the last `hours`, refreshed every 30 s on the audit page. */
 export function useLlmUsage(hours = 24) {
   return useQuery({
     queryKey: qk.llmUsage(hours),
     queryFn: () => api.llmUsage(hours),
-    refetchInterval: POLL_AUDIT_HEAD_MS,
+    refetchInterval: POLL_LLM_USAGE_MS,
   });
 }
 

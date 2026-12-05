@@ -13,7 +13,7 @@ import {
   User,
   XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
 import { useIsMutating } from "@tanstack/react-query";
@@ -190,7 +190,11 @@ function EventLine({ e }: { e: ChatEvent }) {
   }
 }
 
-function Message({
+/**
+ * One transcript entry. Memoized: every keystroke in the textarea and every 1 s steps poll re-rendered
+ * the whole transcript (citation parsing included); a turn object only changes when its message does.
+ */
+export const Message = memo(function Message({
   turn,
   onRetry,
   retrying,
@@ -282,7 +286,7 @@ function Message({
       </div>
     </li>
   );
-}
+});
 
 /** Chat with the shopping agent: live tool steps while it works, events when it answers. */
 export function ChatPanel() {

@@ -51,6 +51,10 @@ SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"  # the UI sends "web-<8 hex>"; "de
 CHAT_RATE_WINDOW_S = 60.0  # AI-66: CHAT_RATE_PER_SESSION / CHAT_RATE_PER_IP count messages per this window
 ADMIN_AUDIT_EVERY_S = 10.0  # AI-65: at most one admin_auth_failed entry per path per this many seconds
 MAX_TRACKED_KEYS = 256  # bounded in-memory maps (rate limiter, audit throttles)
+MAX_COMPLAINT_CHARS = 1000  # the complaint lands in the order history and the audit entry
+MAX_PHOTO_REQUEST_BYTES = MAX_PHOTO_FILES * MAX_PHOTO_BYTES + 64 * 1024  # whole multipart body, before parsing
+MAX_SSE_PER_SESSION = 4  # open event streams per chat session (a tab or two, StrictMode remounts)
+MAX_QUERY_CHARS = 200  # /api/products/compare?query=
 
 OPENAPI_TAGS = [  # AI-74: /docs groups every route under one of these
     {"name": "health", "description": "Liveness, payment mode, LLM status, audit chain, admin lock"},
@@ -79,19 +83,26 @@ class SlidingWindow:
     def __len__(self) -> int:
         return len(self._hits)
 
-    def hit(self, key: str) -> float | None:
-        """Record one request. None = allowed; otherwise seconds until a slot frees (refused hits are not recorded)."""
+    def check(self, key: str) -> float | None:
+        """Like hit() but records nothing (and creates no key): None = a request would be allowed now."""
         if self.limit <= 0:
             return None
         now = self.clock()
-        if len(self._hits) > MAX_TRACKED_KEYS:
-            self.prune()
-        q = self._hits.setdefault(key, deque())
+        q = self._hits.get(key)
+        if q is None:
+            return None
         while q and now - q[0] >= self.window_s:
             q.popleft()
-        if len(q) >= self.limit:
-            return max(self.window_s - (now - q[0]), 0.0)
-        q.append(now)
+        return max(self.window_s - (now - q[0]), 0.0) if len(q) >= self.limit else None
+
+    def hit(self, key: str) -> float | None:
+        """Record one request. None = allowed; otherwise seconds until a slot frees (refused hits are not recorded)."""
+        wait = self.check(key)
+        if self.limit <= 0 or wait is not None:
+            return wait
+        if len(self._hits) > MAX_TRACKED_KEYS:
+            self.prune()
+        self._hits.setdefault(key, deque()).append(self.clock())
         return None
 
     def prune(self) -> None:
@@ -109,6 +120,25 @@ def _throttled(seen: dict[str, float], key: str, now: float, every_s: float) -> 
             del seen[k]
     seen[key] = now
     return False
+
+
+class PhotoBodyLimit:
+    """413 for a photo upload whose Content-Length exceeds MAX_PHOTO_REQUEST_BYTES, before multipart parsing.
+
+    FastAPI parses (and spools to disk) the whole form before the route runs, so the per-file checks in the
+    route come too late for a huge body. Pure ASGI (no BaseHTTPMiddleware): SSE streaming is untouched.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"].endswith("/photos"):
+            length = dict(scope.get("headers") or []).get(b"content-length", b"")
+            if length.isdigit() and int(length) > MAX_PHOTO_REQUEST_BYTES:
+                res = JSONResponse({"detail": "ფოტოები ძალიან დიდია"}, status_code=413)
+                return await res(scope, receive, send)
+        return await self.app(scope, receive, send)
 
 
 def build_service(
@@ -246,15 +276,20 @@ def create_app(
             kb.configure(service.db, emb)
             await rebuild_indexes(service.db, emb)
         task = asyncio.create_task(ticker()) if run_background else None
-        yield
-        if task:
-            task.cancel()
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task  # a tick in flight must not outlive the app (DB closed under it)
 
     app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan, openapi_tags=OPENAPI_TAGS)
     if service.s.cors_origins:  # the Vite proxy makes CORS unnecessary in dev; this covers direct calls
         app.add_middleware(
             CORSMiddleware, allow_origins=service.s.cors_origins, allow_methods=["*"], allow_headers=["*"]
         )
+    app.add_middleware(PhotoBodyLimit)
     app.state.service = service
 
     @app.exception_handler(ServiceError)
@@ -281,11 +316,15 @@ def create_app(
     # --- AI-66: chat rate limit per session and per client address (in memory; restart resets it) ---
     per_session = SlidingWindow(service.s.CHAT_RATE_PER_SESSION, CHAT_RATE_WINDOW_S, clock)
     per_ip = SlidingWindow(service.s.CHAT_RATE_PER_IP, CHAT_RATE_WINDOW_S, clock)
+    app.state.rate_windows = {"session": per_session, "ip": per_ip}  # tests read the key counts
     limited_audited: dict[str, float] = {}
 
     def chat_rate_limit(session_id: str, ip: str) -> JSONResponse | None:
-        for scope, win, key in (("session", per_session, session_id), ("ip", per_ip, ip)):
-            wait = win.hit(key)
+        # check both windows first, record only an allowed request: a refusal by one window must neither use
+        # a slot of the other nor add a key to it (one IP cycling fresh session ids grew the session map)
+        checks = (("session", per_session, session_id), ("ip", per_ip, ip))
+        for scope, win, key in checks:
+            wait = win.check(key)
             if wait is None:
                 continue
             digest = hashlib.sha256(key.encode()).hexdigest()[:8]  # never the raw IP in the audit
@@ -299,6 +338,8 @@ def create_app(
                 status_code=429,
                 headers={"Retry-After": str(secs)},
             )
+        for _scope, win, key in checks:
+            win.hit(key)
         return None
 
     # --- UI ---
@@ -382,6 +423,10 @@ def create_app(
         """
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
+        if shopper.event_hub.subscribers(session_id) >= MAX_SSE_PER_SESSION:
+            return JSONResponse(
+                {"detail": "ძალიან ბევრი ღია ნაკადი ამ საუბარზე"}, status_code=429, headers={"Retry-After": "5"}
+            )
         if last_event_id and last_event_id.isdigit():
             since = int(last_event_id) + 1
         gen = shopper.event_hub.stream(
@@ -406,7 +451,9 @@ def create_app(
         return {"session_id": session_id, "key": key, "deleted": n > 0}
 
     @app.get("/api/products/compare", tags=["agent"], summary="Compare both merchants (claimed vs real discount)")
-    async def compare(query: str = "", max_price: float | None = None):
+    async def compare(
+        query: str = Query("", max_length=MAX_QUERY_CHARS), max_price: float | None = Query(None, ge=0, le=1e7)
+    ):
         """Both merchants in one list: claimed vs real discount. No LLM needed."""
         return await service.compare_products(query, max_price)
 
@@ -481,7 +528,11 @@ def create_app(
         return order_view(await service.confirm_ok(order_id))
 
     @app.post("/api/orders/{order_id}/photos", tags=["orders"], summary="Upload delivery photos for inspection")
-    async def photos(order_id: str, files: list[UploadFile] = File(...), complaint: str = Form("")):
+    async def photos(
+        order_id: str,
+        files: list[UploadFile] = File(...),
+        complaint: str = Form("", max_length=MAX_COMPLAINT_CHARS),
+    ):
         if len(files) > MAX_PHOTO_FILES:
             raise HTTPException(413, f"ერთ ჯერზე მაქსიმუმ {MAX_PHOTO_FILES} ფოტო")
         bad = [f.filename for f in files if (f.content_type or "") not in PHOTO_TYPES]
@@ -489,7 +540,7 @@ def create_app(
             raise HTTPException(415, f"მხოლოდ JPEG, PNG ან WebP ფოტო: {', '.join(map(str, bad))}")
         items = []
         for f in files:
-            data = await f.read()
+            data = await f.read(MAX_PHOTO_BYTES + 1)  # never the whole (possibly huge) part in memory
             if len(data) > MAX_PHOTO_BYTES:
                 raise HTTPException(413, f"{f.filename}: ფოტო 8 მბ-ზე დიდია")
             items.append((data, f.content_type))
@@ -649,8 +700,10 @@ def create_app(
             body = await request.json()
         except ValueError:
             body = {}
+        if not isinstance(body, dict):  # a JSON list/string/number must not turn into a 500
+            body = {}
         pay_id = body.get("PaymentId") or body.get("paymentId") or body.get("payId")
-        if pay_id:
+        if isinstance(pay_id, str) and 0 < len(pay_id) <= 128:
             await _safe_callback(service, pay_id)
         return JSONResponse({}, status_code=200)
 

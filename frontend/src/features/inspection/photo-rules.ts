@@ -4,6 +4,8 @@ export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 export const MAX_PHOTO_FILES = 6;
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const PHOTO_ACCEPT = PHOTO_TYPES.join(",");
+/** app.py MAX_COMPLAINT_CHARS: a longer complaint is refused with 422. */
+export const MAX_COMPLAINT_CHARS = 1000;
 
 type FileLike = { name: string; type: string; size: number };
 export type Rejection<F> = { file: F; reason: "type" | "size" | "count" };

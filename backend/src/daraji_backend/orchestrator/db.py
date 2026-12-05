@@ -34,7 +34,13 @@ class DB:
 
     @property
     def conn(self) -> psycopg.Connection:
-        """The shared connection, reopened on the same schema if the last one died (wifi drop, DB restart)."""
+        """The shared connection, reopened on the same schema if the last one died (wifi drop, DB restart).
+
+        Never after close(): a reopen would run CREATE SCHEMA again and could recreate a schema the caller
+        dropped (test teardown, a late tick after shutdown) and write rows into it.
+        """
+        if getattr(self, "_closed", False):
+            raise psycopg.OperationalError("DB is closed")
         if self._conn.closed or self._conn.broken:
             with self.lock:
                 if self._conn.closed or self._conn.broken:

@@ -300,7 +300,9 @@ const DecisionEvent = z.object({
   outcome: Outcome,
   failed_rules: z.array(z.string()),
   reasons_ka: z.array(capped(MAX_TEXT.reason)),
-  approval_url: z.string().nullable(),
+  // the chat history (GET /api/chat/{id}) drops approval_url; required here, such an event slipped into
+  // OtherEvent and its reasons_ka lost the text cap
+  approval_url: z.string().nullish(),
   state: OrderState,
 });
 const LoopLimitEvent = z.object({ type: z.literal("loop_limit") });
