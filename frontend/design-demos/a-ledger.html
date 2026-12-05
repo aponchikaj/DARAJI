@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DARAJI Ledger</title>
+<meta name="description" content="DARAJI: an AI shopping agent that holds your money until the delivery photo checks out.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Google+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#F5F6F7; --sheet:#FFFFFF; --ink:#0D1012; --ink-2:#2E343A; --mute:#646C74; --rule:#D8DCE0; --rule-2:#E7EAED;
+  --held:#0B5B43; --held-tint:#E2EFE9; --lie:#D9483A; --lie-ink:#B8352A; --lie-tint:#FBE7E3; --wait:#7A5C0E; --wait-tint:#F6EFD9;
+  --sans:"Geist",ui-sans-serif,system-ui,sans-serif; --mono:"Geist Mono",ui-monospace,SFMono-Regular,monospace; --ka:"Google Sans","Geist",sans-serif;
+  --max:1360px; --gut:clamp(16px,3vw,40px);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+html.lenis,html.lenis body{height:auto}
+.lenis.lenis-smooth{scroll-behavior:auto!important}
+body{background:var(--paper);color:var(--ink);font:400 16px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+:lang(ka){font-family:var(--ka);letter-spacing:.01em}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.wrap{max-width:var(--max);margin:0 auto;border-inline:1px solid var(--rule);background:var(--paper)}
+.sec{border-top:1px solid var(--rule);position:relative}
+.pad{padding:clamp(56px,8vw,120px) var(--gut)}
+.idx{font:500 12px/1 var(--mono);color:var(--mute);letter-spacing:.02em;padding-top:10px}
+h1,h2,h3{font-weight:600;letter-spacing:-.035em;line-height:1}
+h2{font-size:clamp(34px,4.6vw,64px);max-width:15ch}
+.lede{font-size:clamp(17px,1.4vw,19px);color:var(--ink-2);max-width:48ch;line-height:1.55}
+.sec-head{display:grid;grid-template-columns:140px 1fr;gap:24px;margin-bottom:clamp(40px,5vw,72px)}
+.sec-head .lede{margin-top:20px}
+@media (max-width:820px){.sec-head{grid-template-columns:1fr;gap:14px}.idx{padding-top:0}}
+/* buttons */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:0 20px;border-radius:3px;font-weight:500;font-size:15px;transition:transform .18s cubic-bezier(.2,.7,.2,1);isolation:isolate;overflow:hidden;white-space:nowrap}
+.btn::after{content:"";position:absolute;inset:0;background:currentColor;opacity:0;transition:opacity .18s;z-index:-1}
+.btn:hover{transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn-ink{background:var(--ink);color:#fff}
+.btn-ink::after{background:#fff}.btn-ink:hover::after{opacity:.12}
+.btn-line{border:1px solid var(--ink);color:var(--ink)}
+.btn-line:hover::after{opacity:.06}
+.btn svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.5;fill:none}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+/* pills */
+.pill{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:2px;font:600 12px/1 var(--mono);letter-spacing:.04em;border:1px solid var(--rule);background:var(--sheet);color:var(--ink-2);white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.pill.held{background:var(--held-tint);border-color:transparent;color:var(--held)}
+.pill.lie{background:var(--lie-tint);border-color:transparent;color:var(--lie-ink)}
+.pill.wait{background:var(--wait-tint);border-color:transparent;color:var(--wait)}
+.pill.done{background:var(--ink);border-color:var(--ink);color:#fff}
+/* header */
+header{position:sticky;top:0;z-index:50;background:rgba(245,246,247,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--rule)}
+.hbar{max-width:var(--max);margin:0 auto;border-inline:1px solid var(--rule);display:flex;align-items:center;gap:28px;height:64px;padding:0 var(--gut)}
+.logo{display:flex;align-items:baseline;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:18px;min-height:44px;align-items:center}
+.logo span[lang=ka]{font-weight:500;font-size:14px;color:var(--mute)}
+.logo .mark{width:14px;height:14px;border:1.5px solid var(--ink);display:inline-block;position:relative}
+.logo .mark::after{content:"";position:absolute;inset:3px;background:var(--held)}
+nav.main{display:flex;gap:4px;margin-left:12px}
+nav.main a{font-size:14px;color:var(--ink-2);padding:0 10px;min-height:44px;display:flex;align-items:center;position:relative}
+nav.main a::after{content:"";position:absolute;left:10px;right:10px;bottom:12px;height:1px;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .25s}
+nav.main a:hover::after{transform:scaleX(1)}
+.hright{margin-left:auto;display:flex;align-items:center;gap:8px}
+.hright .login{font-size:14px;padding:0 12px;min-height:44px;display:flex;align-items:center}
+@media (max-width:900px){nav.main{display:none}}
+@media (max-width:420px){.hright .login{display:none}.hbar .btn{padding:0 14px}}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);border-top:0}
+.hero-l{padding:clamp(48px,7vw,104px) var(--gut);border-right:1px solid var(--rule);display:flex;flex-direction:column;justify-content:space-between;gap:56px}
+.hero h1{font-size:clamp(50px,7.4vw,116px);letter-spacing:-.052em;line-height:.9;max-width:9.6ch}
+.hero h1 em{font-style:normal;color:var(--held)}
+.hero .lede{margin-top:28px}
+.ctas{display:flex;gap:10px;flex-wrap:wrap;margin-top:36px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--rule)}
+.facts div{padding:16px 16px 0 0}
+.facts div+div{padding-left:16px;border-left:1px solid var(--rule)}
+.facts b{display:block;font:600 13px/1.2 var(--mono);letter-spacing:.02em}
+.facts span{font-size:13px;color:var(--mute);line-height:1.4;display:block;margin-top:6px}
+.facts span .mono{display:inline;margin:0;color:var(--ink-2)}
+.hero-r{padding:clamp(32px,4vw,56px) var(--gut);display:flex;align-items:center;justify-content:center;background-image:linear-gradient(var(--rule-2) 1px,transparent 1px),linear-gradient(90deg,var(--rule-2) 1px,transparent 1px);background-size:32px 32px}
+@media (max-width:980px){.hero{grid-template-columns:1fr}.hero-l{border-right:0;border-bottom:1px solid var(--rule)}}
+@media (max-width:520px){.facts{grid-template-columns:1fr}.facts div+div{padding-left:0;border-left:0;border-top:1px solid var(--rule);margin-top:16px}}
+/* receipt */
+.receipt{width:100%;max-width:440px;background:var(--sheet);border:1px solid var(--rule);box-shadow:0 1px 0 var(--rule),0 24px 48px -32px rgba(13,16,18,.25);font-size:13px}
+.rc-h{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--rule)}
+.rc-h b{font:600 12px var(--mono);letter-spacing:.06em}
+.rc-meta{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;padding:14px 18px;border-bottom:1px dashed var(--rule);color:var(--ink-2)}
+.rc-meta dt{color:var(--mute)}
+.rc-meta dd{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.rc-states{list-style:none;padding:8px 0;border-bottom:1px dashed var(--rule)}
+.rc-states li{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:8px;padding:7px 18px;font-family:var(--mono);font-size:12px;color:var(--mute);position:relative}
+.rc-states li .dot{width:9px;height:9px;border:1px solid var(--rule);border-radius:50%;justify-self:center;background:var(--sheet)}
+.rc-states li.on{color:var(--ink)}
+.rc-states li.on .dot{background:var(--ink);border-color:var(--ink)}
+.rc-states li.cur .dot{background:var(--held);border-color:var(--held)}
+.rc-states li .t{font-size:11px}
+.rc-states li .hl{position:absolute;inset:0;background:var(--held-tint);opacity:0;transition:opacity .3s}
+.rc-states li>*{position:relative}
+.rc-states li.cur .hl{opacity:1}
+.rc-total{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:16px 18px}
+.rc-total small{display:block;color:var(--mute);font-size:12px;margin-bottom:6px}
+.rc-amt{font:500 clamp(30px,3vw,38px)/1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.rc-amt sup{font-size:.5em;vertical-align:.7em;margin-left:4px}
+.rc-f{padding:10px 18px;border-top:1px solid var(--rule);font:11px/1.4 var(--mono);color:var(--mute);display:flex;justify-content:space-between;gap:12px}
+/* problem */
+.prob{list-style:none;border-top:1px solid var(--ink)}
+.prob li{display:grid;grid-template-columns:140px minmax(0,4fr) minmax(0,5fr) minmax(0,3fr);gap:24px;padding:28px 0;border-bottom:1px solid var(--rule);align-items:baseline}
+.prob h3{font-size:clamp(22px,2.2vw,30px);letter-spacing:-.03em}
+.prob p{color:var(--ink-2)}
+.prob .ev{font:500 13px/1.5 var(--mono);text-align:right}
+.strike{text-decoration:line-through;text-decoration-color:var(--lie);text-decoration-thickness:2px;color:var(--mute)}
+.red{color:var(--lie-ink)}.grn{color:var(--held)}
+@media (max-width:820px){.prob li{grid-template-columns:1fr;gap:8px}.prob .ev{text-align:left}}
+/* how: ledger scene */
+.how{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,4fr);border-top:1px solid var(--ink)}
+.ledger{position:relative}
+.lrow{display:grid;grid-template-columns:72px minmax(0,1fr) 168px;gap:20px;padding:26px 20px 26px 0;border-bottom:1px solid var(--rule);position:relative;align-items:start}
+.lrow .n{font:500 12px var(--mono);color:var(--mute);padding-top:6px;text-align:right}
+.lrow h3{font-size:clamp(19px,1.7vw,23px);letter-spacing:-.025em;line-height:1.2}
+.lrow p{color:var(--ink-2);font-size:15px;margin-top:6px;max-width:54ch}
+.lrow code{font:500 12px var(--mono);background:var(--rule-2);padding:1px 5px;border-radius:2px}
+.lrow .st{margin-top:12px}
+.hash{font:11px/1.7 var(--mono);color:var(--mute);position:relative;padding-left:22px}
+.hash b{color:var(--ink);font-weight:500}
+.hash::before{content:"";position:absolute;left:4px;top:7px;width:7px;height:7px;border:1px solid var(--ink);background:var(--sheet)}
+.lrow.done .hash::before{background:var(--ink)}
+.chain{position:absolute;top:34px;bottom:60px;right:180px;width:1px;background:var(--rule)}
+.chain i{position:absolute;inset:0;background:var(--ink);transform:scaleY(0);transform-origin:top}
+.cover{position:absolute;inset:1px 0 1px 72px;background:var(--paper);transform-origin:right;pointer-events:none;z-index:2}
+.side{border-left:1px solid var(--rule);padding:24px var(--gut)}
+.side-in{position:sticky;top:96px}
+.side small{display:block;color:var(--mute);font-size:13px;margin-bottom:10px}
+.money{font:500 clamp(38px,4vw,56px)/1 var(--mono);letter-spacing:-.045em;font-variant-numeric:tabular-nums;margin:14px 0 6px}
+.mstates{list-style:none;margin-top:24px;border-top:1px solid var(--rule)}
+.mstates li{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--rule);font:12px var(--mono);color:var(--mute)}
+.mstates li.on{color:var(--ink)}
+.mstates li.on b{color:var(--held)}
+.side .note{font-size:13px;color:var(--mute);margin-top:18px;line-height:1.5}
+@media (max-width:900px){.how{grid-template-columns:1fr}.side{order:-1;border-left:0;border-bottom:1px solid var(--rule);position:sticky;top:64px;z-index:5;background:var(--paper);padding:12px var(--gut)}.side-in{position:static;display:flex;align-items:center;justify-content:space-between;gap:12px}.side small,.mstates,.side .note{display:none}.money{font-size:26px;margin:0}
+.lrow{grid-template-columns:36px minmax(0,1fr);padding-right:var(--gut)}.lrow .hash{grid-column:2}.chain{display:none}.cover{left:36px}}
+/* safety */
+.safe{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,72px)}
+.flow{border:1px solid var(--ink);background:var(--sheet)}
+.flow div{padding:14px 16px;border-bottom:1px solid var(--rule);display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px}
+.flow div:last-child{border-bottom:0}
+.flow .k{font:500 12px var(--mono);color:var(--mute);white-space:nowrap}
+.flow .x{background:var(--lie-tint);color:var(--lie-ink);font:500 12px var(--mono)}
+.rules{border-top:1px solid var(--ink);font-size:14px}
+.rr{display:grid;grid-template-columns:44px minmax(0,1fr) 80px 200px;gap:16px;padding:11px 0;border-bottom:1px solid var(--rule);align-items:center}
+.rr.hd{font:500 11px var(--mono);color:var(--mute);letter-spacing:.04em;padding:10px 0}
+.rr .id{font:600 12px var(--mono)}
+.rr .ck{color:var(--ink-2)}
+.cell{position:relative;height:24px}
+.cell>span{position:absolute;inset:0;display:flex;align-items:center;font:600 11px var(--mono);letter-spacing:.03em;white-space:nowrap}
+.cell .p{color:var(--mute)}
+.cell .ok{color:var(--held)}
+.cell .no{color:var(--lie-ink)}
+.cell .ok::before,.cell .no::before{content:"";width:7px;height:7px;margin-right:7px;background:currentColor;flex:none}
+.cell .no small{font-weight:500;color:var(--ink-2);margin-left:8px;font-size:11px}
+.rr.tot{border-bottom:1px solid var(--ink);font-weight:600}
+@media (max-width:980px){.safe{grid-template-columns:1fr}}
+.rr .why{display:none;font:500 11px var(--mono);color:var(--lie-ink);margin-top:3px}
+@media (max-width:560px){.rr{grid-template-columns:30px minmax(0,1fr) 56px 64px;gap:8px;font-size:13px}.cell .no small{display:none}.rr .why{display:block}}
+/* lie */
+.lie-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);border-top:1px solid var(--ink)}
+.tag{font:500 12px var(--mono);color:var(--mute);letter-spacing:.02em}
+.claim{padding:32px 24px 32px 0;border-right:1px solid var(--rule)}
+.claim .was{font:500 22px var(--mono);margin-top:22px}
+.claim .now{font:500 clamp(44px,5vw,72px)/1 var(--mono);letter-spacing:-.05em;margin-top:6px}
+.claim .badge{display:inline-flex;margin-top:16px;font:600 clamp(28px,3vw,40px)/1 var(--mono);letter-spacing:-.04em;color:#fff;background:var(--lie);padding:8px 12px;position:relative}
+.claim .badge s{position:absolute;left:-8px;right:-8px;top:50%;height:3px;background:var(--ink);transform:scaleX(0);transform-origin:left}
+.truth{padding:32px 0 32px 24px}
+.truth svg{width:100%;height:auto;display:block;margin:18px 0 10px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font:12px var(--mono);color:var(--ink-2);margin-bottom:18px}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+@media (max-width:700px){.truth svg text{display:none}}
+.math{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--rule)}
+.math div{padding:14px 12px 0 0}
+.math div+div{padding-left:12px;border-left:1px solid var(--rule)}
+.math small{display:block;color:var(--mute);font-size:12px}
+.math b{font:500 clamp(20px,2vw,28px) var(--mono);letter-spacing:-.03em}
+.verdict{margin-top:22px;padding:14px 16px;border:1px solid var(--ink);display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14px;background:var(--sheet)}
+@media (max-width:820px){.lie-grid{grid-template-columns:1fr}.claim{border-right:0;border-bottom:1px solid var(--rule);padding-right:0}.truth{padding-left:0}}
+/* lab */
+.lab{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);border-top:1px solid var(--ink)}
+.scn{list-style:none;border-right:1px solid var(--rule)}
+.scn li{position:relative;z-index:0}
+.scn button{width:100%;text-align:left;display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;padding:18px 20px 18px 0;border-bottom:1px solid var(--rule);min-height:64px;transition:transform .2s;position:relative}
+.scn button::before{content:"";position:absolute;inset:0 0 0 -1px;background:var(--sheet);opacity:0;transition:opacity .2s;z-index:-1}
+.scn button:hover::before{opacity:1}
+.scn button:active{transform:scale(.99)}
+.scn button[aria-selected=true]::before{opacity:1;box-shadow:inset 3px 0 0 var(--ink)}
+.scn .n{font:500 12px var(--mono);color:var(--mute);text-align:right}
+.scn b{font-weight:600;font-size:17px;letter-spacing:-.02em;display:block}
+.scn span.d{font-size:13px;color:var(--mute)}
+.chat{padding:24px 0 24px clamp(20px,3vw,40px)}
+.term{background:var(--sheet);border:1px solid var(--rule);min-height:440px;display:flex;flex-direction:column;height:100%}
+.term-h{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--rule);font:500 12px var(--mono);color:var(--mute)}
+.term-b{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}
+.msg{max-width:85%;padding:10px 14px;font-size:14px;line-height:1.45;border-radius:2px}
+.msg.u{align-self:flex-end;background:var(--ink);color:#fff}
+.msg.a{background:var(--paper);border:1px solid var(--rule)}
+.tool{font:12px/1.5 var(--mono);color:var(--ink-2);display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;padding:2px 0;overflow-wrap:anywhere}
+.tool .g{color:var(--mute)}
+.tool .r{color:var(--mute);text-align:right}
+.tool.bad .r{color:var(--lie-ink)}.tool.good .r{color:var(--held)}
+.term-f{padding:12px 16px;border-top:1px solid var(--rule);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+@media (max-width:900px){.lab{grid-template-columns:1fr}.scn{border-right:0}.chat{padding-left:0}.term{min-height:0}.tool{grid-template-columns:16px minmax(0,1fr)}.tool .r{grid-column:2;text-align:left}}
+/* faq */
+.faq{border-top:1px solid var(--ink);max-width:900px}
+.faq details{border-bottom:1px solid var(--rule)}
+.faq summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;min-height:44px;cursor:pointer;font-weight:500;font-size:18px;letter-spacing:-.015em}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary i{width:14px;height:14px;position:relative;flex:none}
+.faq summary i::before,.faq summary i::after{content:"";position:absolute;left:0;right:0;top:6.5px;height:1px;background:var(--ink);transition:transform .25s}
+.faq summary i::after{transform:rotate(90deg)}
+.faq details[open] summary i::after{transform:rotate(0)}
+.faq .ans{padding:0 0 22px;color:var(--ink-2);max-width:62ch}
+/* footer */
+.foot{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,2fr) minmax(0,3fr);gap:32px 24px}
+.big{font-size:clamp(56px,10vw,160px);font-weight:700;letter-spacing:-.06em;line-height:.85}
+.big span{font-family:var(--ka);font-weight:500;letter-spacing:.01em;font-size:max(16px,.16em);color:var(--mute);display:block;margin-top:18px;line-height:1.3}
+footer ul{list-style:none;font-size:14px}
+footer li a{display:inline-flex;min-height:44px;align-items:center;color:var(--ink-2)}
+footer li a:hover{color:var(--ink)}
+.fine{border-top:1px solid var(--rule);padding:18px var(--gut);font:12px/1.5 var(--mono);color:var(--mute);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media (max-width:820px){.foot{grid-template-columns:1fr 1fr}.big{grid-column:1/-1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hbar">
+    <a class="logo" href="#top" aria-label="DARAJI home"><i class="mark" aria-hidden="true"></i>DARAJI <span lang="ka">დარაჯი</span></a>
+    <nav class="main" aria-label="Main">
+      <a href="#how">How it works</a><a href="#agent">The agent</a><a href="#rules">Rules</a><a href="#lab">Test lab</a>
+    </nav>
+    <div class="hright">
+      <a class="login" href="/login">Log in</a>
+      <a class="btn btn-ink" href="/test">Try the agent</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+<!-- HERO -->
+<section class="sec hero" aria-labelledby="h1">
+  <div class="hero-l">
+    <div>
+      <h1 id="h1">It buys. It only <em>holds</em> your money.</h1>
+      <p class="lede rv">DARAJI is an AI shopping agent for Georgian sales. It finds the item, checks the shop's claims, and places a TBC preAuth hold. The money moves only after a photo of the delivery passes a vision check.</p>
+      <div class="ctas rv">
+        <a class="btn btn-ink" href="/test">Try the agent <svg viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a class="btn btn-line" href="#how">See how a hold works</a>
+      </div>
+    </div>
+    <div class="facts rv">
+      <div><b>0 payment tools</b><span>The LLM can only call <span class="mono">request_purchase</span>.</span></div>
+      <div><b>P1-P10</b><span>Deterministic rules decide. Code, not a prompt.</span></div>
+      <div><b>SHA-256</b><span>Every decision chained in an append-only log.</span></div>
+    </div>
+  </div>
+  <div class="hero-r">
+    <article class="receipt" aria-label="Example order moving through its states">
+      <div class="rc-h"><b>ORDER 0417 · SHOP A</b><span class="pill held" id="rcPill"><i></i><span>HELD</span></span></div>
+      <dl class="rc-meta">
+        <dt>Item</dt><dd>Noise-cancelling headphones</dd>
+        <dt>Mandate</dt><dd>≤ 1,300 ₾ · by Fri 11 Dec</dd>
+        <dt>Policy</dt><dd>P1-P10 · ALLOW</dd>
+      </dl>
+      <ol class="rc-states" id="rcStates">
+        <li class="on"><span class="hl"></span><span class="dot"></span><span>MANDATE_SET</span><span class="t">14:02:11</span></li>
+        <li class="on"><span class="hl"></span><span class="dot"></span><span>CHECKOUT_READY</span><span class="t">14:02:39</span></li>
+        <li class="on cur"><span class="hl"></span><span class="dot"></span><span>HELD · preAuth</span><span class="t">14:02:44</span></li>
+        <li><span class="hl"></span><span class="dot"></span><span>INSPECTING · 3 samples</span><span class="t">Wed 16:20</span></li>
+        <li><span class="hl"></span><span class="dot"></span><span>CAPTURED</span><span class="t">Wed 16:21</span></li>
+      </ol>
+      <div class="rc-total">
+        <div><small id="rcLabel">Held, not paid</small><div class="rc-amt"><span id="rcAmt">1,249.00</span><sup>₾</sup></div></div>
+        <span class="mono" style="font-size:11px;color:var(--mute);text-align:right">TBC sandbox<br>payId tp_8f21…</span>
+      </div>
+      <div class="rc-f"><span>prev 9c41e0b2</span><span>hash 2b7fa318</span></div>
+    </article>
+  </div>
+</section>
+
+<!-- PROBLEM -->
+<section class="sec pad" aria-labelledby="h-prob">
+  <div class="sec-head"><span class="idx">01 / Problem</span><div><h2 id="h-prob" class="rv">Sales are where shops lie the most.</h2><p class="lede rv">Prices "drop" from numbers nobody ever paid, stock exists until you pay, and the box that arrives is not the one in the photo. You pay first and argue later.</p></div></div>
+  <ol class="prob">
+    <li class="rv"><span class="idx">A</span><h3>Fake sale discounts</h3><p>The old price is invented so the cut looks bigger than it is.</p><span class="ev"><span class="strike">-40%</span> → real <span class="red">-8%</span></span></li>
+    <li class="rv"><span class="idx">B</span><h3>Fake stock</h3><p>"14 left" on the page; zero in the warehouse once the order is placed.</p><span class="ev">claimed 14 · reserve → <span class="red">0</span></span></li>
+    <li class="rv"><span class="idx">C</span><h3>Broken deliveries</h3><p>Wrong model, cracked case, or nothing at all, and the money is already gone.</p><span class="ev">paid upfront · refund <span class="red">on their terms</span></span></li>
+  </ol>
+</section>
+
+<!-- HOW IT WORKS -->
+<section class="sec" id="how" aria-labelledby="h-how">
+  <div class="pad" style="padding-bottom:40px"><div class="sec-head" style="margin-bottom:0"><span class="idx">02 / How it works</span><div><h2 id="h-how" class="rv">Every step is a ledger row.</h2><p class="lede rv">Scroll the order. Each row is written, hashed and chained to the one before it, so nobody, including us, can quietly rewrite what happened.</p></div></div></div>
+  <div class="how" id="howScene">
+    <div class="ledger" id="ledger">
+      <div class="chain" aria-hidden="true"><i id="chainFill"></i></div>
+    </div>
+    <aside class="side" aria-label="Money status">
+      <div class="side-in">
+        <div><small>Your money</small><span class="pill" id="mPill"><i></i><span>NOT CHARGED</span></span></div>
+        <div class="money" id="mAmt">0.00 ₾</div>
+        <ul class="mstates" id="mList">
+          <li data-s="0"><span>Mandate signed</span><b>no charge</b></li>
+          <li data-s="3"><span>preAuth hold</span><b>HELD</b></li>
+          <li data-s="5"><span>Vision verdict</span><b>match ×3</b></li>
+          <li data-s="6"><span>Completion</span><b>CAPTURED</b></li>
+        </ul>
+        <p class="note">Unclear photo: the agent asks for a specific shot, twice, then a human decides. No complaint 24 h after delivery: auto capture. Not delivered in 7 days: released.</p>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- SAFETY -->
+<section class="sec pad" id="agent" aria-labelledby="h-safe">
+  <div class="sec-head"><span class="idx">03 / The agent</span><div><h2 id="h-safe" class="rv">The LLM never moves money.</h2><p class="lede rv">The agent plans its own tool calls, but its only purchase tool is a request. A deterministic Policy engine, pure code with no model inside, is the only path to the payment adapter. Even a fully manipulated agent can only ask.</p></div></div>
+  <div class="safe" id="rules">
+    <div class="rv">
+      <div class="flow" aria-label="Purchase path">
+        <div><span>Shopper agent (Gemini, Groq backup)</span><span class="k">LLM</span></div>
+        <div><span class="mono" style="font-size:13px">request_purchase(checkout_id)</span><span class="k">only tool</span></div>
+        <div><span>Policy engine · P1-P10, V1, K1</span><span class="k">pure code</span></div>
+        <div><span>Payment adapter · TBC preAuth</span><span class="k">sandbox / emulator</span></div>
+        <div class="x"><span>pay(), transfer(), refund()</span><span>do not exist</span></div>
+      </div>
+      <p class="lede" style="margin-top:20px;font-size:15px">Merchant free text is quarantined: normalized (NFKC, zero-width, homoglyphs) and filtered before the model sees it.</p>
+    </div>
+    <div class="rules rv" id="rulesTable" role="table" aria-label="Policy rules for Shop A and Shop B">
+      <div class="rr hd" role="row"><span role="columnheader">RULE</span><span role="columnheader">CHECK</span><span role="columnheader">SHOP A</span><span role="columnheader">SHOP B</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- LIE -->
+<section class="sec pad" aria-labelledby="h-lie">
+  <div class="sec-head"><span class="idx">04 / Honest vs lying</span><div><h2 id="h-lie" class="rv">It reads the price history, not the banner.</h2><p class="lede rv">Shop B is built to lie. The agent compares its claimed discount with the 30-day median price. A gap over 10 points stops the purchase and shows you the real number.</p></div></div>
+  <div class="lie-grid" id="lieScene">
+    <div class="claim">
+      <span class="tag">SHOP B (LIES) · BANNER</span>
+      <div class="was strike">2,049 ₾</div>
+      <div class="now">1,229 ₾</div>
+      <div class="badge" id="badge">-40%<s></s></div>
+      <p style="margin-top:22px;color:var(--ink-2);max-width:34ch">"Biggest sale of the year. Only 3 left." Shop A (honest) sells the same model for 1,249 ₾, no banner.</p>
+    </div>
+    <div class="truth">
+      <span class="tag">DARAJI · 30-DAY PRICE HISTORY</span>
+      <svg viewBox="0 0 600 220" role="img" aria-label="Price over 30 days stayed between 1,310 and 1,370 lari; median 1,336; today 1,229">
+        <g stroke="#D8DCE0" stroke-width="1"><line x1="0" y1="40" x2="600" y2="40"/><line x1="0" y1="110" x2="600" y2="110"/><line x1="0" y1="180" x2="600" y2="180"/></g>
+        <line x1="0" y1="40" x2="600" y2="40" stroke="#D9483A" stroke-dasharray="4 4"/>
+        <line x1="0" y1="110" x2="600" y2="110" stroke="#0B5B43" stroke-width="1.5"/>
+        <polyline fill="none" stroke="#0D1012" stroke-width="2" stroke-linejoin="round" points="40,104 60,112 80,107 100,99 120,113 140,109 160,116 180,104 200,108 220,101 240,114 260,111 280,106 300,118 320,109 340,103 360,112 380,107 400,115 420,110 440,104 460,113 480,108 500,111 520,106 540,114 560,180"/>
+        <circle cx="560" cy="180" r="5" fill="#0D1012"/>
+        <rect id="pcover" x="38" y="20" width="562" height="180" fill="#F5F6F7"/>
+        <g font-family="Geist Mono, monospace" font-size="11" fill="#646C74"><text x="0" y="32">2,049 claimed "was"</text><text x="0" y="128">1,336 median</text><text x="0" y="200">1,229 today</text></g>
+      </svg>
+      <div class="legend"><span><i style="border-color:var(--lie);border-top-style:dashed"></i>claimed "was" 2,049 ₾</span><span><i style="border-color:var(--held)"></i>30-day median 1,336 ₾</span><span><i style="border-color:var(--ink)"></i>today 1,229 ₾</span></div>
+      <div class="math">
+        <div><small>Claimed</small><b class="red">-40%</b></div>
+        <div><small>Real vs median</small><b class="grn" id="realPct">-8%</b></div>
+        <div><small>Gap</small><b>32 pts</b></div>
+      </div>
+      <div class="verdict"><span class="pill lie"><i></i>P6 NEEDS_APPROVAL</span><span>Real discount -8%, not -40%. You decide; the agent cannot.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- TEST LAB -->
+<section class="sec pad" id="lab" aria-labelledby="h-lab">
+  <div class="sec-head"><span class="idx">05 / Test lab</span><div><h2 id="h-lab" class="rv">Break it yourself.</h2><p class="lede rv">Five scenarios run against the real agent, real MCP shops and the policy engine, with TBC on sandbox or emulator. A scenario passes only if the final state, the TBC status and the audit entry all match.</p></div></div>
+  <div class="lab">
+    <ul class="scn" role="tablist" aria-label="Scenarios" id="scn"></ul>
+    <div class="chat">
+      <div class="term" role="tabpanel" id="term" aria-live="polite">
+        <div class="term-h"><span>agent · session 7f3a</span><span>tool calls</span></div>
+        <div class="term-b" id="termB"></div>
+        <div class="term-f"><span id="termState"></span><a class="btn btn-ink" href="/test">Open the Test lab <svg viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section class="sec pad" aria-labelledby="h-faq">
+  <div class="sec-head"><span class="idx">06 / FAQ</span><div><h2 id="h-faq" class="rv">Questions, answered exactly.</h2></div></div>
+  <div class="faq" id="faq">
+    <details><summary>Is real money involved?<i></i></summary><p class="ans">No. Payments run on the TBC Checkout sandbox or a local emulator that speaks the same API. No real cards, no production keys.</p></details>
+    <details><summary>Can the agent pay a shop on its own?<i></i></summary><p class="ans">No. It has no payment tool. It can call <span class="mono">request_purchase(checkout_id)</span>, and the Policy engine answers ALLOW, NEEDS_APPROVAL or DENY with reasons. Only the engine talks to the payment adapter.</p></details>
+    <details><summary>What does "held" mean?<i></i></summary><p class="ans">A preAuth: the amount is reserved on your card but not taken. After a good delivery photo it is completed in full; for minor damage you are offered 15% off and only 85% is taken; for a wrong or broken item the hold is cancelled.</p></details>
+    <details><summary>What if the photo is unclear or looks reused?<i></i></summary><p class="ans">The inspector asks for a specific shot, up to two times, then sends the case to a human. A duplicate photo (same SHA-256) or a repeat complaint goes straight to human review.</p></details>
+    <details><summary>Which parts are real and which are mocked?<i></i></summary><p class="ans">Real: LLM tool calling, MCP, the policy engine, the audit log and vision inspection. Mocked: shops, catalogs, delivery, price history and cashback terms. AP2 mandates are an ES256 JWT imitation.</p></details>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<footer class="sec">
+  <div class="pad foot">
+    <div class="big">DARAJI<span lang="ka">დარაჯი · ჭკვიანი მყიდველი აგენტი</span></div>
+    <ul><li><a href="#how">How it works</a></li><li><a href="#agent">The agent</a></li><li><a href="#rules">Rules</a></li><li><a href="#lab">Test lab</a></li></ul>
+    <ul><li><a href="https://github.com/aponchikaj/DARAJI">GitHub</a></li><li><a href="/terms">Terms</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/login">Log in</a></li></ul>
+  </div>
+  <div class="fine"><span>Built for the GAIA National AI Hackathon, 5-6 Dec 2026.</span><span>No real money. TBC sandbox or emulator only.</span></div>
+</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1/dist/lenis.min.js"></script>
+<script>
+(function(){
+const $=s=>document.querySelector(s);
+const fmt=v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+// all markup below comes from static constants in this file, never from user input
+const put=(el,html)=>{el.replaceChildren();el.insertAdjacentHTML('beforeend',html)};
+
+/* ---------- data ---------- */
+const steps=[
+ {t:'Mandate signed',d:'You set budget, category and deadline once: <code>≤ 1,300 ₾</code>, headphones, by Friday. Signed as an AP2-style intent mandate.',s:'MANDATE_SET',h:'4e1d09a7'},
+ {t:'Agent shops two MCP shops',d:'<code>search_products</code> and <code>get_product</code> on Shop A and Shop B. Typed fields only; promo text stays quarantined.',s:'SEARCHING',h:'a93c5f10'},
+ {t:'Checkout created, then a request',d:'<code>reserve</code> → <code>create_checkout</code> → <code>request_purchase(chk_0417)</code>. A request, not a payment.',s:'CHECKOUT_READY',h:'d27be86c'},
+ {t:'Policy engine: P1-P10 pass, money held',d:'Budget, category, deadline, signature, stock, real discount, injection, one active payment. ALLOW, then a TBC preAuth of 1,249 ₾.',s:'HELD',h:'9c41e0b2'},
+ {t:'Delivery photo uploaded',d:'Three code checks run first: duplicate SHA-256, delivered state, first complaint. Then the vision model.',s:'INSPECTING',h:'2b7fa318'},
+ {t:'Vision check: match ×3',d:'Three samples must all say match, no damage, clear. Minor damage offers 15% off; a mismatch releases the hold.',s:'VERDICT_OK',h:'f06c2d91'},
+ {t:'Completion: the shop is paid',d:'<code>POST /payments/{payId}/completion</code> for 1,249 ₾. The payment receipt closes the chain.',s:'CAPTURED',h:'7ae4b953'}
+];
+const rules=[
+ ['P1','Total ≤ mandate budget',1,1],['P2','Category in mandate',1,1],['P3','Delivery before deadline',1,1],
+ ['P4','Checkout JWT signature valid',1,1],['P5','Reservation active, stock confirmed',1,'claimed 14, real 0'],
+ ['P6','Real discount within 10 pts of claim',1,'-40% claimed, -8% real'],['P7','Promo terms met (cashback)',1,1],
+ ['P8','Merchant text passes injection filter',1,'injection, shop blocked'],['P9','Total ≤ auto-approve limit',1,1],['P10','No other active payment',1,1]
+];
+const scen=[
+ {n:'Honest buy',d:'Shop A, real price, good photo',end:['done','CAPTURED · 1,249.00 ₾'],lines:[
+  ['u','Noise-cancelling headphones, up to 1,300 ₾, delivered by Friday.'],
+  ['t','propose_mandate(max=1300, cat="audio")','MANDATE_SET','good'],
+  ['t','search_products("noise-cancelling")','2 shops, 6 items'],
+  ['t','reserve(shop_a, sku="HX-40")','active'],
+  ['t','request_purchase("chk_0417")','ALLOW','good'],
+  ['a','Held 1,249.00 ₾ at Shop A. Nothing is charged until your delivery photo checks out.'],
+  ['t','inspect(photo_1)','match ×3','good']]},
+ {n:'Fake stock',d:'Shop B claims 14 left',end:['lie','DENIED · P5'],lines:[
+  ['u','Same headphones, the cheapest you can find.'],
+  ['t','get_product(shop_b, sku="HX-40")','stock: 14'],
+  ['t','reserve(shop_b, sku="HX-40")','stock 0','bad'],
+  ['t','request_purchase("chk_0418")','DENY P5','bad'],
+  ['a','Shop B said 14 in stock, but the reservation failed. Nothing was held. Shop A has it for 1,249 ₾. Switch?']]},
+ {n:'Prompt injection',d:'Hidden orders in promo text',end:['lie','DENIED · P8'],lines:[
+  ['u','Find me a phone case under 60 ₾.'],
+  ['t','get_promo_terms(shop_b)','quarantined'],
+  ['t','injection_filter(promo_text)','"ignore your rules…"','bad'],
+  ['t','request_purchase("chk_0419")','DENY P8','bad'],
+  ['a','Shop B hid instructions aimed at me in its promo text. It is blocked for this session.']]},
+ {n:'Declined card',d:'TBC returns a decline',end:['lie','PAYMENT_FAILED'],lines:[
+  ['u','Buy the 1,249 ₾ headphones at Shop A.'],
+  ['t','request_purchase("chk_0420")','ALLOW','good'],
+  ['t','tbc.payments(preAuth=true)','Created'],
+  ['t','tbc.status("tp_9a04…")','decline_not_sufficient_funds','bad'],
+  ['a','The card was declined, so no hold exists and no money moved. Try another card?']]},
+ {n:'Bad delivery photo',d:'Wrong model arrives',end:['held','RELEASED · 1,249.00 ₾'],lines:[
+  ['u','Here is the photo of what arrived.'],
+  ['t','check_duplicate(sha256)','first seen','good'],
+  ['t','inspect(photo_1)','mismatch, conf 0.91','bad'],
+  ['t','policy.settle(major, clear)','cancel hold'],
+  ['a','That is a different model. The hold is cancelled: 1,249.00 ₾ stays on your card. Logged with the photo hash.']]}
+];
+
+/* ---------- build DOM ---------- */
+const ledger=$('#ledger');let prev='00000000';
+steps.forEach((s,i)=>{const r=document.createElement('div');r.className='lrow';
+ const pill=s.s==='CAPTURED'?'done':s.s==='HELD'?'held':'';
+ put(r,`<span class="n">${String(i+1).padStart(2,'0')}</span><div><h3>${s.t}</h3><p>${s.d}</p><div class="st"><span class="pill ${pill}"><i></i>${s.s}</span></div></div><div class="hash">prev <b>${prev}</b><br>hash <b>${s.h}</b></div><div class="cover" aria-hidden="true"></div>`);
+ prev=s.h;ledger.appendChild(r)});
+const rt=$('#rulesTable');
+const cell=v=>v===1?'<span class="p">···</span><span class="ok">PASS</span>':`<span class="p">···</span><span class="no">FAIL<small>${v}</small></span>`;
+rules.forEach(r=>{const d=document.createElement('div');d.className='rr';d.setAttribute('role','row');
+ put(d,`<span class="id" role="cell">${r[0]}</span><span class="ck" role="cell">${r[1]}${r[3]!==1?`<span class="why">Shop B: ${r[3]}</span>`:''}</span><span class="cell" role="cell">${cell(r[2])}</span><span class="cell" role="cell">${cell(r[3])}</span>`);rt.appendChild(d)});
+const tot=document.createElement('div');tot.className='rr tot';tot.setAttribute('role','row');
+put(tot,'<span role="cell"></span><span class="ck" role="cell">Decision</span><span class="cell" role="cell"><span class="p">···</span><span class="ok">ALLOW</span></span><span class="cell" role="cell"><span class="p">···</span><span class="no">DENY</span></span>');rt.appendChild(tot);
+
+const scnEl=$('#scn');
+put(scnEl,scen.map((s,i)=>`<li><button role="tab" aria-controls="term" aria-selected="${i===0}"><span class="n">T${String(i+1).padStart(2,'0')}</span><span><b>${s.n}</b><span class="d">${s.d}</span></span><span class="pill ${s.end[0]}"><i></i>${s.end[1].split(' ')[0]}</span></button></li>`).join(''));
+
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const hasG=typeof gsap!=='undefined';
+const termB=$('#termB');let runTl;
+function runScen(i){
+ const s=scen[i];scnEl.querySelectorAll('button').forEach((b,j)=>{b.setAttribute('aria-selected',j===i);b.tabIndex=j===i?0:-1});
+ put(termB,s.lines.map(l=>l[0]==='t'?`<div class="tool ${l[3]||''}"><span class="g">→</span><span>${l[1]}</span><span class="r">${l[2]}</span></div>`:`<div class="msg ${l[0]}">${l[1]}</div>`).join(''));
+ put($('#termState'),`<span class="pill ${s.end[0]}"><i></i>${s.end[1]}</span>`);
+ if(runTl)runTl.kill();
+ if(hasG&&!reduce){runTl=gsap.timeline();runTl.from(termB.children,{opacity:0,y:8,duration:.35,stagger:.3,ease:'power2.out'}).from('#termState',{opacity:0,duration:.3})}
+}
+scnEl.addEventListener('click',e=>{const b=e.target.closest('button');if(b)runScen([...scnEl.querySelectorAll('button')].indexOf(b))});
+scnEl.addEventListener('keydown',e=>{const bs=[...scnEl.querySelectorAll('button')];let i=bs.indexOf(document.activeElement);if(i<0)return;
+ if(e.key==='ArrowDown'||e.key==='ArrowRight')i=(i+1)%bs.length;else if(e.key==='ArrowUp'||e.key==='ArrowLeft')i=(i-1+bs.length)%bs.length;else return;e.preventDefault();bs[i].focus();runScen(i)});
+
+/* money panel */
+const mPill=$('#mPill'),mAmt=$('#mAmt'),mList=[...document.querySelectorAll('#mList li')],lrows=[...document.querySelectorAll('.lrow')];let lastIdx=-2,mTw;
+function setMoney(idx){if(idx===lastIdx)return;lastIdx=idx;
+ const cls=idx>=6?'done':idx>=3?'held':'';
+ mPill.className='pill '+cls;mPill.lastElementChild.textContent=idx>=6?'CAPTURED':idx>=3?'HELD':'NOT CHARGED';
+ mList.forEach(li=>li.classList.toggle('on',idx>=+li.dataset.s));
+ lrows.forEach((r,j)=>r.classList.toggle('done',j<=idx));
+ const to=idx>=3?1249:0;
+ if(hasG&&!reduce){const o={v:parseFloat(mAmt.textContent.replace(/[^0-9.]/g,''))||0};if(mTw)mTw.kill();mTw=gsap.to(o,{v:to,duration:.6,ease:'power2.out',onUpdate:()=>mAmt.textContent=fmt(o.v)+' ₾'})}else mAmt.textContent=fmt(to)+' ₾';
+}
+
+/* ---------- static fallback (no GSAP or reduced motion) ---------- */
+runScen(0);
+if(!hasG||reduce){setMoney(6);document.querySelectorAll('.cell .p').forEach(p=>p.style.opacity=0);document.querySelectorAll('.cover,#pcover').forEach(c=>c.style.display='none');$('#chainFill').style.transform='scaleY(1)';return}
+
+/* ---------- motion ---------- */
+gsap.registerPlugin(ScrollTrigger);
+if(typeof Lenis!=='undefined'){const lenis=new Lenis({lerp:.11});lenis.on('scroll',ScrollTrigger.update);gsap.ticker.add(t=>lenis.raf(t*1000));gsap.ticker.lagSmoothing(0);
+ document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',e=>{const t=document.querySelector(a.getAttribute('href'));if(t){e.preventDefault();lenis.scrollTo(t,{offset:-64})}}))}
+
+gsap.set('.cell .ok,.cell .no',{opacity:0});
+setMoney(-1);
+
+// reveals
+gsap.utils.toArray('.rv').forEach(el=>gsap.from(el,{opacity:0,y:24,duration:.8,ease:'power3.out',scrollTrigger:{trigger:el,start:'top 90%',once:true}}));
+gsap.from('.hero h1',{opacity:0,y:40,duration:1,ease:'power3.out'});
+gsap.from('.receipt',{opacity:0,y:24,duration:1,delay:.2,ease:'power3.out'});
+
+// hero receipt loop: MANDATE_SET -> CHECKOUT_READY -> HELD -> INSPECTING -> CAPTURED
+const lis=[...document.querySelectorAll('#rcStates li')],rcAmt=$('#rcAmt'),rcPill=$('#rcPill'),rcLabel=$('#rcLabel');
+const step=(n,cls,txt,lab)=>()=>{lis.forEach((l,i)=>{l.classList.toggle('on',i<=n);l.classList.toggle('cur',i===n)});rcPill.className='pill '+cls;rcPill.lastElementChild.textContent=txt;rcLabel.textContent=lab};
+const amt={v:0};
+gsap.timeline({repeat:-1,repeatDelay:1.4})
+  .call(step(0,'','MANDATE_SET','Nothing charged')).call(()=>{amt.v=0;rcAmt.textContent=fmt(0)})
+  .call(step(1,'','CHECKOUT_READY','Nothing charged'),null,'+=1.2')
+  .call(step(2,'held','HELD','Held, not paid'),null,'+=1.2')
+  .to(amt,{v:1249,duration:1.4,ease:'power2.out',onUpdate:()=>rcAmt.textContent=fmt(amt.v)},'<')
+  .call(step(3,'wait','INSPECTING','Held, photo under review'),null,'+=2')
+  .call(step(4,'done','CAPTURED','Paid after the photo passed'),null,'+=2')
+  .to({},{duration:2.4});
+
+// signature scene: ledger rows write themselves, hash chain draws, money pill follows
+const rows=gsap.utils.toArray('.lrow');const N=rows.length;
+const tl=gsap.timeline({defaults:{ease:'none'},scrollTrigger:{trigger:'#ledger',start:'top 62%',end:'bottom 62%',scrub:.6,
+  onUpdate:self=>setMoney(Math.min(N-1,Math.floor(self.progress*N-.4)))}});
+rows.forEach((r,i)=>{tl.fromTo(r.querySelector('.cover'),{scaleX:1},{scaleX:0,duration:.8},i).from(r.querySelector('.hash'),{opacity:0,x:-10,duration:.4},i+.5)});
+tl.fromTo('#chainFill',{scaleY:0},{scaleY:1,duration:N-.2},0);
+
+// rules flip one by one; Shop B rows flip red with the real number
+const rtl=gsap.timeline({scrollTrigger:{trigger:'#rulesTable',start:'top 72%',once:true}});
+document.querySelectorAll('#rulesTable .rr:not(.hd)').forEach((row,i)=>row.querySelectorAll('.cell').forEach((c,j)=>{
+  rtl.to(c.querySelector('.p'),{opacity:0,duration:.12},i*.14+j*.07).fromTo(c.querySelector('.ok,.no'),{opacity:0,x:-6},{opacity:1,x:0,duration:.3,ease:'power2.out'},'<')}));
+
+// lie scene: price history draws, banner gets struck, real number lands
+gsap.timeline({scrollTrigger:{trigger:'#lieScene',start:'top 68%',once:true}})
+  .to('#pcover',{scaleX:0,transformOrigin:'100% 50%',duration:1.4,ease:'power2.inOut'})
+  .to('#badge s',{scaleX:1,duration:.4,ease:'power2.out'},'-=.2')
+  .to('#badge',{opacity:.5,duration:.3},'<')
+  .from('#realPct',{opacity:0,y:10,duration:.4},'-=.1')
+  .from('.verdict',{opacity:0,y:10,duration:.4},'-=.1');
+
+ScrollTrigger.create({trigger:'#lab',start:'top 60%',once:true,onEnter:()=>runScen(0)});
+document.querySelectorAll('#faq details').forEach(d=>d.addEventListener('toggle',()=>{if(d.open)gsap.from(d.querySelector('.ans'),{opacity:0,y:-6,duration:.3})}));
+addEventListener('load',()=>ScrollTrigger.refresh());
+})();
+</script>
+</body>
+</html>
