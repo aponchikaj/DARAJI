@@ -44,6 +44,13 @@ with `select daraji_admin.upgrade_all();`.
 | 110 | `photos_phash` | `20261206150000_photos_phash.sql` |
 | 120 | `audit_checkpoints` | `20261206163000_audit_checkpoints.sql` |
 | 130 | `query_indexes` | `20261206180000_query_indexes.sql` |
+| 140 | `profiles_and_ownership` | `20261206190000_user_platform.sql` |
+| 150 | `addresses_payment_methods` | `20261206190000_user_platform.sql` |
+| 160 | `notifications` | `20261206190000_user_platform.sql` |
+| 170 | `watchlist` | `20261206190000_user_platform.sql` |
+| 180 | `disputes_support` | `20261206190000_user_platform.sql` |
+| 190 | `merchant_reviews` | `20261206190000_user_platform.sql` |
+| 200 | `consents_data_requests` | `20261206190000_user_platform.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -55,10 +62,26 @@ erDiagram
     orders ||--o{ photos : "has"
     orders ||--o{ audit_log : "logged in (order_id, no FK)"
     orders ||--o{ llm_calls : "costed in (order_id, no FK)"
+    profiles ||--o{ mandates : "owns (user_id, nullable)"
+    profiles ||--o{ orders : "owns (user_id, nullable)"
+    profiles ||--o{ chat_sessions : "owns (user_id, nullable)"
+    profiles ||--o{ addresses : "has"
+    profiles ||--o{ payment_methods : "has"
+    profiles ||--o{ notifications : "receives"
+    profiles ||--o{ notification_settings : "chooses"
+    profiles ||--o{ watchlist : "saves"
+    profiles ||--o{ disputes : "opens"
+    orders ||--o{ disputes : "about"
+    profiles ||--o{ support_tickets : "opens (nullable)"
+    support_tickets ||--o{ ticket_messages : "has"
+    orders ||--o| merchant_reviews : "reviewed once"
+    profiles ||--o{ consents : "gives"
+    profiles ||--o{ data_requests : "asks"
     mandates {
         text mandate_id PK "MND-1001..."
         text status "draft | active | closed"
         jsonb data "OpenMandate (contracts.py)"
+        uuid user_id FK "profiles, nullable = anonymous (step 140)"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -69,6 +92,7 @@ erDiagram
         text pay_id UK "TBC payId, nullable"
         jsonb data "Order (contracts.py)"
         timestamptz spend_at "payment_created_at else created_at (trigger, V1 window)"
+        uuid user_id FK "profiles, nullable; copied from the mandate on insert (trigger)"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -120,6 +144,7 @@ erDiagram
     chat_sessions {
         text session_id PK "1-128 chars, UI session id"
         jsonb data "Session snapshot: message blocks, mandate_id, checkouts, turn_log (agent/session_store.py)"
+        uuid user_id FK "profiles, nullable = anonymous"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -158,6 +183,138 @@ erDiagram
         int dims "768"
         timestamptz indexed_at
     }
+    profiles {
+        uuid user_id PK "Supabase Auth sub"
+        text email "from the token, nullable"
+        text full_name "nullable"
+        text phone "nullable, CHECK pattern"
+        text locale "ka | en"
+        text role "user | operator (never from the token)"
+        numeric default_max_amount "nullable"
+        numeric default_auto_approve_limit "nullable"
+        numeric default_auto_refund_limit "nullable"
+        timestamptz deleted_at "nullable"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    addresses {
+        uuid id PK
+        uuid user_id FK "on delete cascade"
+        text label "nullable"
+        text recipient
+        text phone "nullable"
+        text city
+        text line1
+        text line2 "nullable"
+        text postal_code "nullable"
+        boolean is_default "one per user"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    payment_methods {
+        uuid id PK
+        uuid user_id FK "on delete cascade"
+        text provider "tbc"
+        text brand "letters only"
+        char last4 "4 digits"
+        smallint exp_month "1-12"
+        smallint exp_year "2000-2100"
+        text token_ref "nullable, never a card number"
+        boolean is_default "one per user"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    notifications {
+        uuid id PK
+        uuid user_id FK "on delete cascade"
+        text kind "7 kinds"
+        text title
+        text body
+        text order_id FK "nullable, on delete set null"
+        text link "nullable, in-app path"
+        timestamptz read_at "nullable"
+        timestamptz created_at
+    }
+    notification_settings {
+        uuid user_id PK "with kind, channel"
+        text kind PK
+        text channel PK "in_app | email"
+        boolean enabled
+        timestamptz updated_at
+    }
+    watchlist {
+        uuid id PK
+        uuid user_id FK "unique with merchant_id, product_id"
+        text merchant_id
+        text product_id
+        text title "catalog name after the injection filter"
+        numeric target_price "nullable"
+        numeric last_price "nullable"
+        timestamptz notified_at "nullable"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    disputes {
+        uuid id PK
+        text order_id FK "on delete restrict"
+        uuid user_id FK "on delete restrict"
+        text reason "5 reasons"
+        text description "max 2000"
+        text status "7 statuses"
+        text resolution_note "nullable"
+        uuid resolved_by "operator, nullable"
+        timestamptz resolved_at "set iff resolved_* or rejected"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    support_tickets {
+        uuid id PK
+        uuid user_id FK "nullable (contact form), on delete set null"
+        text email "nullable; user_id or email required"
+        text subject
+        text category "order | payment | account | bug | other"
+        text order_id FK "nullable"
+        text status "open | waiting_user | waiting_support | closed"
+        text priority "low | normal | high | urgent"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    ticket_messages {
+        uuid id PK
+        uuid ticket_id FK "on delete cascade"
+        uuid author_user_id "nullable"
+        text author_role "user | operator"
+        text body "max 4000"
+        timestamptz created_at
+    }
+    merchant_reviews {
+        uuid id PK
+        text merchant_id
+        text order_id FK "unique: one review per order"
+        uuid user_id FK
+        smallint rating "1-5"
+        text comment "nullable, max 1000"
+        boolean hidden "operator moderation"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    consents {
+        uuid user_id PK "with kind, version"
+        text kind PK "terms | privacy | marketing"
+        text version PK
+        boolean granted
+        text ip "nullable"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    data_requests {
+        uuid id PK
+        uuid user_id FK
+        text kind "export | delete"
+        text status "pending | done | rejected"
+        timestamptz done_at "set iff not pending"
+        timestamptz created_at
+    }
 ```
 
 `product_index` and `kb_chunk` (AI-33, AI-35) are retrieval caches, rebuilt from the merchant catalogs and
@@ -182,6 +339,21 @@ value only when its quote appears in the user's current message; keys are allowl
 screened (no 6+ digit runs, no card/bank words, injection filter). Never merchant text or payment data.
 `GET /api/preferences/{session_id}` lists, `DELETE /api/preferences/{session_id}/{key}` deletes (audited).
 
+The user platform tables (steps 140-200, `docs/plans/platform/production-plan.md`) belong to signed-in users.
+Supabase Auth issues the session; the backend verifies the access token (ES256, JWKS, `aud`, `iss`, `exp`,
+`users/auth.py`) and creates the `profiles` row on the first authenticated call. The role is read from
+`profiles.role`, never from the token. Every per-user query carries `user_id = <sub>` (`users/repo.py`), so another
+user's row is answered with 404. `mandates`, `orders` and `chat_sessions` got a nullable `user_id`: null keeps the
+anonymous demo flow exactly as before; a signed-in chat or `POST /api/mandates` links its rows, and
+`POST /api/me/claim` links an anonymous session's chat, mandates and orders (only rows with no owner). A new order
+takes its mandate's owner (trigger `orders_inherit_owner`). Nothing in these tables moves money: a dispute is
+bookkeeping plus an audit entry (`dispute_opened`, `dispute_cancelled`, `dispute_status`); refunds and captures stay
+on the human console through the Policy engine. Notifications are written after an owned order's state change
+commits (`users/notify.py`, called from `Daraji._move`); a failed insert is audited (`notify_failed`) and never undoes
+the state change. Operators are promoted by an operator (`POST /api/admin/users/{id}/role`, audited
+`role_changed`) or by SQL. Note: a demo reset moves to a new schema, so profiles (and operator roles) start empty
+there; the next authenticated call recreates the profile as `user`.
+
 Sequences per schema: `mandate_seq`, `order_seq` (both start at 1001).
 
 Indexes besides primary keys and unique constraints:
@@ -198,6 +370,14 @@ Indexes besides primary keys and unique constraints:
 | `orders_spend_at` | `orders (spend_at)` partial: `PAYMENT_CREATED`, `HELD`, `INSPECTING`, `HUMAN_REVIEW`, `CAPTURED`, `PARTIAL_CAPTURED` | V1 velocity sums of the last hour/day (`DB.recent_spend`) |
 | `orders_checkout_key` | `orders ((data->>'merchant_id'), (data->>'checkout_id'))` partial: not `DENIED`/`PAYMENT_FAILED` | checkout replay guard (`DB.checkout_in_use`) |
 | `audit_log_action_seq` | `audit_log (action, seq)` | trust scan: `reserve_failed`/`decision` entries in a seq window (`research.trust_from_audit`) |
+| `mandates_user`, `orders_user` | `(user_id, created_at desc, <id> desc)` partial: `user_id is not null` | my mandates / my orders, keyset paging |
+| `chat_sessions_user` | `chat_sessions (user_id, updated_at desc, session_id desc)` partial | my conversations |
+| `profiles_created`, `profiles_email` | `(created_at desc, user_id desc)`, `(lower(email))` | operator user list and search |
+| `<table>_user` | `(user_id, created_at desc, id desc)` on addresses, payment_methods, notifications, watchlist, disputes, data_requests; `(user_id, updated_at desc, id desc)` on support_tickets | per-user lists, keyset paging (`?cursor=`) |
+| `notifications_unread` | `notifications (user_id, created_at desc, id desc)` partial: `read_at is null` | unread list and badge |
+| `disputes_status`, `support_tickets_status` | `(status, <time> desc, id desc)` | operator queues |
+| `merchant_reviews_visible` | `merchant_reviews (merchant_id, created_at desc, id desc)` partial: `not hidden` | public shop page |
+| `ticket_messages_ticket`, `disputes_order`, `notifications_order`, `support_tickets_order` | FK columns | thread order, FK lookups |
 
 ## Rules the database enforces
 
@@ -222,6 +402,17 @@ Indexes besides primary keys and unique constraints:
 | Chat snapshots are private, one per session | `chat_sessions` PK `session_id`, `data` object CHECK, RLS on, revoked from `anon`, `authenticated` | 80 |
 | Preferences: allowlisted keys, typed values, private | `user_preferences` key CHECK, `value` type CHECK, RLS on, revoked from `anon`, `authenticated` | 100 |
 | `orders.spend_at` equals the JSONB (`payment_created_at`, else `created_at`) | trigger `orders_spend_at` -> `daraji_admin.set_order_spend_at()` (pinned `search_path`) on every insert/update | 130 |
+| User tables are private | RLS on for `profiles` and every step 150-200 table, all rights revoked from `anon`, `authenticated` | 140-200 |
+| Roles and enums are closed lists | CHECK on `profiles.role` (`user`, `operator`), `locale`, notification `kind`/`channel`, dispute `reason`/`status`, ticket `category`/`status`/`priority`, consent `kind`, data request `kind`/`status` | 140-200 |
+| A new order belongs to its mandate's owner | trigger `orders_inherit_owner` (before insert, pinned `search_path`) | 140 |
+| One default address and one default card per user | partial unique indexes `addresses_one_default`, `payment_methods_one_default` (`where is_default`) | 150 |
+| No full card number is ever stored | `payment_methods.last4 ~ '^[0-9]{4}$'`, `brand` letters only, `token_ref !~ '([0-9][ -]?){12,18}[0-9]'` (13-19 digits) | 150 |
+| Notification links stay in the app | `notifications.link ~ '^/[^/]'` (no absolute or protocol-relative URL) | 160 |
+| One watchlist row per product | unique `(user_id, merchant_id, product_id)` | 170 |
+| One open dispute per order | partial unique index `disputes_one_open` (`open`, `under_review`); `resolved_at` set iff resolved/rejected | 180 |
+| A ticket has a contact | `support_tickets_contact`: `user_id` or `email` | 180 |
+| One review per order, rating 1-5 | `merchant_reviews.order_id` UNIQUE + FK, `rating` CHECK | 190 |
+| One pending deletion request per user | partial unique index `data_requests_one_pending_delete`; `done_at` set iff not pending | 200 |
 | Audit head checkpoints are append-only and private | triggers `audit_checkpoints_no_update` (UPDATE, DELETE) and `audit_checkpoints_no_truncate`, function `audit_checkpoints_append_only()` (pinned `search_path`), RLS on, revoked from `anon`, `authenticated` | 120 |
 
 The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
