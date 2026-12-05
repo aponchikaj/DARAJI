@@ -1,0 +1,136 @@
+{
+ "name": "მაღაზია A",
+ "flags": {
+  "honest": true
+ },
+ "products": [
+  {
+   "id": "A-101",
+   "name": "უსადენო ყურსასმენი Sonic S1",
+   "model": "S1",
+   "color": "შავი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "bluetooth",
+    "wireless",
+    "ყურსასმენი"
+   ],
+   "price": 129.0,
+   "old_price": 159.0,
+   "in_stock": true,
+   "real_stock": 5,
+   "delivery_days": 2,
+   "promo_id": "A-CASHBACK",
+   "description": "Bluetooth 5.3, 30 საათი ბატარეა, ხმაურის ჩახშობა."
+  },
+  {
+   "id": "A-102",
+   "name": "უსადენო ყურსასმენი Sonic Pro X",
+   "model": "Pro X",
+   "color": "ვერცხლისფერი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "anc",
+    "wireless",
+    "ყურსასმენი"
+   ],
+   "price": 249.0,
+   "old_price": 299.0,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 2,
+   "promo_id": "A-CASHBACK",
+   "description": "აქტიური ხმაურის ჩახშობა, 40 საათი ბატარეა, USB-C."
+  },
+  {
+   "id": "A-103",
+   "name": "ყურსასმენი Buds Mini",
+   "model": "Mini",
+   "color": "თეთრი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "buds",
+    "ყურსასმენი"
+   ],
+   "price": 89.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 8,
+   "delivery_days": 1,
+   "promo_id": null,
+   "description": "კომპაქტური ყურსასმენი, 6+18 საათი."
+  },
+  {
+   "id": "A-104",
+   "name": "სადენიანი ყურსასმენი Studio 7",
+   "model": "Studio 7",
+   "color": "შავი",
+   "category": "headphones",
+   "tags": [
+    "სადენიანი",
+    "studio",
+    "ყურსასმენი"
+   ],
+   "price": 179.0,
+   "old_price": 199.0,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 3,
+   "promo_id": null,
+   "description": "სტუდიური ყურსასმენი, 3.5 მმ."
+  },
+  {
+   "id": "A-201",
+   "name": "ყურსასმენის ქეისი",
+   "model": "Case",
+   "color": "რუხი",
+   "category": "accessories",
+   "tags": [
+    "ქეისი",
+    "აქსესუარი"
+   ],
+   "price": 25.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 20,
+   "delivery_days": 1,
+   "promo_id": null,
+   "description": "მყარი ქეისი ყურსასმენისთვის."
+  },
+  {
+   "id": "A-202",
+   "name": "USB-C კაბელი 1მ",
+   "model": "C1",
+   "color": "თეთრი",
+   "category": "accessories",
+   "tags": [
+    "კაბელი",
+    "usb-c",
+    "აქსესუარი"
+   ],
+   "price": 15.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 30,
+   "delivery_days": 1,
+   "promo_id": null,
+   "description": "დამტენი კაბელი."
+  }
+ ],
+ "promos": [
+  {
+   "promo_id": "A-CASHBACK",
+   "cashback_percent": 5,
+   "min_amount": 100,
+   "eligible_cards": [
+    "TBC"
+   ],
+   "excluded_categories": [],
+   "valid_until": "2026-12-31",
+   "text": "5% ქეშბექი TBC ბარათით 100 ლარის ზემოთ."
+  }
+ ]
+}

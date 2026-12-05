@@ -1,8 +1,9 @@
-from fastapi import FastAPI
+"""DARAJI orchestrator entry point.
 
-app = FastAPI(title="DARAJI")
+Run: uv run fastapi dev src/daraji_backend/main.py --port 8000
+The app is built in orchestrator/app.py; tests build their own app with create_app().
+"""
 
+from daraji_backend.orchestrator.app import create_default_app
 
-@app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+app = create_default_app()
