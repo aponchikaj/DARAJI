@@ -172,6 +172,25 @@ class DB:
             ).fetchall()
         return [{"sha256": r[0], "path": r[1], "created_at": r[2].isoformat()} for r in rows]
 
+    # --- chat sessions (AI-20): one JSON snapshot per chat (agent/session_store.py)
+    def save_session(self, session_id: str, data: dict) -> None:
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO chat_sessions (session_id, data) VALUES (%s,%s) "
+                "ON CONFLICT (session_id) DO UPDATE SET data=EXCLUDED.data, updated_at=now()",
+                (session_id, Jsonb(data)),
+            )
+
+    def load_session(self, session_id: str) -> dict | None:
+        with self.lock:
+            row = self.conn.execute("SELECT data FROM chat_sessions WHERE session_id=%s", (session_id,)).fetchone()
+        return row[0] if row else None
+
+    def delete_session(self, session_id: str) -> bool:
+        with self.lock:
+            cur = self.conn.execute("DELETE FROM chat_sessions WHERE session_id=%s", (session_id,))
+        return cur.rowcount > 0
+
     # --- llm_calls (AI-49): the usage sink. Counts and ids only, never prompt text.
     def insert_llm_call(self, row: dict) -> None:
         """agent.usage sink. Never raises: a lost usage row must not break the LLM call that produced it."""

@@ -7,12 +7,19 @@ filter reaches the model wrapped in per-session markers (agent/spotlight.py).
 Each LLM call gets the stored history with old tool results masked and a <state> block on the
 current user turn (agent/context.py). The stored history is rewritten only by compaction (AI-22):
 above COMPACT_AT_TOKENS, turns before the last two user turns become one Georgian summary message.
-Idle sessions expire after SESSION_TTL_S (AI-67).
+Idle sessions expire from memory after SESSION_TTL_S (AI-67).
+
+AI-20: every session is saved as JSON blocks to daraji.chat_sessions after each turn (agent/session_store.py)
+and loaded on first access after a restart. Gemini raw Content (thought signatures) is not stored, so the
+restored history is rebuilt from blocks. If Gemini 3 rejects that rebuilt history (an `invalid` LLMError on
+the first call after a restore), the turn is retried once with only the current user message (plus the
+<state> block, which carries the mandate, checkouts and last decision); the older messages are then dropped.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from collections.abc import Callable
@@ -20,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from daraji_backend.agent import usage
+from daraji_backend.agent import session_store, usage
 from daraji_backend.agent.context import (
     BACKUP_INPUT_TOKENS_EST,
     COMPACT_AT_TOKENS,
@@ -46,6 +53,8 @@ from daraji_backend.orchestrator.service import Daraji, ServiceError
 from daraji_backend.policy.injection import quarantine_product_async, scan_with_classifier
 
 MAX_STEPS = 12
+MAX_TURN_LOG = 100  # AI-68: UI history kept per session (user + agent per entry)
+log = logging.getLogger("daraji.shopper")
 LANGS = ("ka", "en")
 MERCHANTS = ["merchant_a", "merchant_b", "merchant_c"]
 CATEGORIES = ["headphones", "accessories"]
@@ -401,6 +410,9 @@ class Session:
     buy_best: bool = False
     user_text: str = ""
     last_active: datetime = field(default_factory=lambda: datetime.now(UTC))  # AI-67: idle TTL
+    # AI-68: UI history, one entry per turn {turn, user, reply, events, error?}; typed events only
+    turn_log: list[dict] = field(default_factory=list)
+    restored: bool = False  # AI-20: loaded from the DB, no provider raw yet (not persisted)
 
 
 class Shopper:
@@ -419,8 +431,81 @@ class Shopper:
     def session(self, session_id: str) -> Session:
         s = self.sessions.get(session_id)
         if s is None:
-            s = self.sessions[session_id] = Session(session_id, last_active=self.clock())
+            s = self._restore(session_id) or Session(session_id, last_active=self.clock())
+            self.sessions[session_id] = s
         return s
+
+    # --- persistence (AI-20) ----------------------------------------------------
+
+    def _store(self) -> Any:
+        """The DB when it can hold chat sessions (test doubles without it simply skip persistence)."""
+        db = getattr(self.service, "db", None)
+        return db if db is not None and hasattr(db, "save_session") else None
+
+    def _restore(self, session_id: str) -> Session | None:
+        db = self._store()
+        if db is None:
+            return None
+        try:
+            data = db.load_session(session_id)
+            if not data:
+                return None
+            s = session_store.load(data, Session)
+        except Exception as exc:  # noqa: BLE001 - a broken snapshot means a fresh session, not a failed turn
+            log.warning("chat session load failed: %s", type(exc).__name__)
+            return None
+        s.session_id = session_id
+        s.last_active = self.clock()
+        s.restored = True
+        return s
+
+    def _persist(self, s: Session) -> None:
+        db = self._store()
+        if db is None:
+            return
+        try:
+            db.save_session(s.session_id, session_store.dump(s))
+        except Exception as exc:  # noqa: BLE001 - a lost snapshot must not fail the chat turn
+            log.warning("chat session save failed: %s", type(exc).__name__)
+            try:
+                self.service.audit.append(
+                    None, "shopper", "session_save_failed", {"session": s.session_id, "error": type(exc).__name__}
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+    def history(self, session_id: str) -> dict:
+        """AI-68: UI history. Never creates a session for an unknown id (memory or DB)."""
+        s = self.sessions.get(session_id)
+        if s is None:
+            s = self._restore(session_id)
+            if s is not None:
+                self.sessions[session_id] = s
+        turns: list[dict] = []
+        for entry in s.turn_log if s else []:
+            turns.append({"turn": entry.get("turn"), "role": "user", "text": entry.get("user", ""), "events": []})
+            agent = {
+                "turn": entry.get("turn"),
+                "role": "agent",
+                "text": entry.get("reply", ""),
+                "events": list(entry.get("events") or []),
+            }
+            if entry.get("error"):
+                agent["error"] = True
+            turns.append(agent)
+        return {"session_id": session_id, "busy": bool(s and s.busy), "turns": turns}
+
+    def reset(self, session_id: str) -> bool:
+        """AI-68: forget the conversation (memory + DB row). False while a turn is running."""
+        s = self.sessions.get(session_id)
+        if s is not None and s.busy:
+            return False
+        self.sessions.pop(session_id, None)
+        usage.forget_session(session_id)
+        db = self._store()
+        if db is not None:
+            db.delete_session(session_id)
+        return True
 
     def cleanup(self, now: datetime | None = None, ttl: float | None = None) -> list[str]:
         """AI-67: drop sessions idle longer than ttl seconds, and their cost counters. Busy sessions stay."""
@@ -469,6 +554,7 @@ class Shopper:
         finally:
             s.busy = False
             s.last_active = self.clock()
+            self._persist(s)
 
     def _budget(self) -> int:
         """Tight token budget when the next call will be answered by the backup (Groq free-tier TPM)."""
@@ -504,7 +590,19 @@ class Shopper:
         max_steps = self.service.s.AGENT_MAX_STEPS
         budget = self.service.s.SESSION_BUDGET_USD
         with usage.llm_context(session_id=session_id, purpose="shopper", prompt_sha=self.prompt_sha):
-            return await self._loop(s, session_id, start_len, max_steps, budget)
+            out = await self._loop(s, session_id, start_len, max_steps, budget)
+        self._log_turn(s, user_text, out)
+        return out
+
+    @staticmethod
+    def _log_turn(s: Session, user_text: str, out: dict) -> None:
+        """AI-68: the UI history entry. Typed UI events only (no tool args/results, no merchant raw text)."""
+        events = [{k: v for k, v in e.items() if k != "approval_url"} for e in out.get("events") or []]
+        entry: dict[str, Any] = {"turn": s.turn, "user": user_text, "reply": out.get("reply", ""), "events": events}
+        if out.get("error"):
+            entry["error"] = True
+        s.turn_log.append(entry)
+        del s.turn_log[:-MAX_TURN_LOG]
 
     async def _maybe_compact(self, s: Session, session_id: str) -> bool:
         """AI-22: summarize turns before the last COMPACT_KEEP_USER_TURNS user turns into one message.
@@ -556,6 +654,7 @@ class Shopper:
 
     async def _loop(self, s: Session, session_id: str, start_len: int, max_steps: int, budget: float) -> dict:
         reply = ""
+        dropped: list[dict] | None = None  # AI-20: older history set aside for the one post-restore retry
         for _ in range(max_steps):
             if usage.budget_exceeded(session_id, budget):
                 spent = round(usage.session_cost(session_id), 6)
@@ -572,6 +671,13 @@ class Shopper:
                     tools=TOOLS,
                 )
             except LLMError as exc:
+                if s.restored and dropped is None and getattr(exc, "kind", "invalid") == "invalid" and start_len:
+                    # Restored history without Gemini thought signatures may be rejected: retry once with
+                    # only the current turn; the <state> block still carries mandate, checkouts, decision.
+                    dropped, s.messages[:start_len], start_len = s.messages[:start_len], [], 0
+                    continue
+                if dropped:
+                    s.messages[:0], start_len = dropped, start_len + len(dropped)  # retry failed too: keep it
                 del s.messages[start_len:]  # keep the history consistent
                 return {
                     "reply": f"აგენტი დროებით მიუწვდომელია: {exc}",
@@ -580,6 +686,13 @@ class Shopper:
                     "error_kind": getattr(exc, "kind", "invalid"),
                     "retryable": bool(getattr(exc, "retryable", False)),
                 }
+            if s.restored:
+                s.restored = False
+                if dropped:
+                    self.service.audit.append(
+                        None, "shopper", "restored_history_dropped", {"session": session_id, "messages": len(dropped)}
+                    )
+                    dropped = []  # committed: the retry worked without the old history
             s.messages.append({"role": "assistant", "content": response.content})
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             reply = "\n".join(b.text for b in response.content if b.type == "text").strip()

@@ -37,6 +37,7 @@ with `select daraji_admin.upgrade_all();`.
 | 50 | `audit_append_fn` | `20261205170820_audit_append_function.sql` |
 | 60 | `pin_function_search_path` | `20261205171116_pin_function_search_path.sql` |
 | 70 | `llm_calls` | `20261205190000_llm_calls.sql` |
+| 80 | `chat_sessions` | `20261206120000_chat_sessions.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -102,7 +103,18 @@ erDiagram
         text prompt_sha "nullable"
         numeric cost_usd "estimate, nullable"
     }
+    chat_sessions {
+        text session_id PK "1-128 chars, UI session id"
+        jsonb data "Session snapshot: message blocks, mandate_id, checkouts, turn_log (agent/session_store.py)"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
+
+`chat_sessions` (AI-20) has no foreign key: a chat exists before its mandate. It stores provider-neutral message
+blocks only (never Gemini raw Content / thought signatures, never keys); checkout JWTs are kept because
+`request_purchase` needs them after a restart. `POST /api/chat/{id}/reset` deletes the row; demo reset switches
+schema, so old rows stay with the old schema. Rows are not deleted on the in-memory idle TTL.
 
 Sequences per schema: `mandate_seq`, `order_seq` (both start at 1001).
 
@@ -135,9 +147,10 @@ Indexes besides primary keys and unique constraints:
 | P10: one active payment per mandate | partial unique index `orders_one_active_payment` (`PAYMENT_CREATED`, `HELD`, `INSPECTING`, `HUMAN_REVIEW`) | 30 |
 | One open checkout per mandate (AP2) | partial unique index `orders_one_open_checkout` (`CHECKOUT_READY`, `APPROVAL_PENDING`) | 30 |
 | `total > 0`, `confirmed_amount <= total` | `orders_amounts_valid` CHECK on `data` | 30 |
-| No access for the public API roles | RLS on for all 4 tables (no policies), all rights on tables, sequences, functions and the schema revoked from `anon`, `authenticated`; same for `daraji_admin` | 40 |
+| No access for the public API roles | RLS on for every app table (no policies), all rights on tables, sequences, functions and the schema revoked from `anon`, `authenticated`; same for `daraji_admin` | 40 |
 | Audit entries are written only through `audit_append()` (lock, link to newest hash, insert in one call) | function per schema; Python re-verifies every hash | 50 |
 | No DB function can be hijacked through `search_path` | every DARAJI function pins `search_path = pg_catalog, pg_temp` | 60 |
+| Chat snapshots are private, one per session | `chat_sessions` PK `session_id`, `data` object CHECK, RLS on, revoked from `anon`, `authenticated` | 80 |
 
 The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
 
