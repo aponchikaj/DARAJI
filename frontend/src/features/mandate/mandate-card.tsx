@@ -71,6 +71,13 @@ export function MandateCard({
             {mandate.error.message}
           </Ka>
         </CardContent>
+        {onNew && (
+          <CardFooter>
+            <Button variant="outline" onClick={onNew}>
+              <T>{t.mandate.newMandate}</T>
+            </Button>
+          </CardFooter>
+        )}
       </Card>
     );
   }

@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import { useCreateMandate } from "@/api/hooks";
@@ -38,7 +38,7 @@ function FieldError({ message }: { message?: string }) {
 /** Fallback without the agent: the user sets the limits directly. */
 export function MandateForm() {
   const t = useT();
-  const today = useMemo(() => new Date(), []);
+  const [today] = useState(() => new Date());
   const schema = useMemo(
     () => makeMandateFormSchema(today, t.validation),
     [today, t],

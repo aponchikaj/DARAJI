@@ -102,9 +102,16 @@ export const en: Dict = {
     flagged:
       "The bank operation failed. The order is waiting for human review.",
     none: "No order yet",
+    dismiss: "Dismiss",
     timeline: "Order path",
   },
   resultCode: {
+    decline_suspected_fraud: "The bank suspected fraud",
+    decline_restricted_card: "The card is restricted",
+    decline_invalid_card_number: "Invalid card number",
+    decline_card_not_effective: "The card is not active yet",
+    decline_general: "The bank declined the operation",
+    check_with_acquirer: "Contact your bank",
     decline_not_sufficient_funds: "Not enough money on the card",
     decline_expired_card: "The card has expired",
     decline_do_not_honor: "The bank declined the operation",
