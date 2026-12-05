@@ -47,7 +47,7 @@ from daraji_backend.policy.injection import quarantine_product_async, scan_with_
 
 MAX_STEPS = 12
 LANGS = ("ka", "en")
-MERCHANTS = ["merchant_a", "merchant_b"]
+MERCHANTS = ["merchant_a", "merchant_b", "merchant_c"]
 CATEGORIES = ["headphones", "accessories"]
 
 SYSTEM = """შენ ხარ „დარაჯი" — შოპინგ-აგენტი, რომელიც მომხმარებლის ნაცვლად ყიდულობს აქციებზე. ფულს შენ არ ამოძრავებ: ყიდვას ითხოვ, გადაწყვეტს Policy engine, თანხა TBC-ზე მხოლოდ იბლოკება და ჩამოიჭრება მხოლოდ მაშინ, როცა ჩაბარებული ნივთი ფოტო-შემოწმებას გაივლის.
@@ -251,11 +251,11 @@ TOOLS: list[dict] = [
 ]
 
 # AI-67: module constants until the lead moves them to config.py (SESSION_TTL_HOURS).
-SESSION_TTL_S = 6 * 3600  # idle sessions older than this are dropped from memory with their cost counter
+SESSION_TTL_S = 6 * 3600  # default; SESSION_TTL_HOURS in settings overrides it (0 = never expire)
 CLEANUP_EVERY_S = 5 * 60  # chat() sweeps lazily, at most this often
 
 PROMPT_SHA = prompt_sha(SYSTEM, TOOLS)
-MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
+MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B", "merchant_c": "მაღაზია C"}
 # AI-87: phrases that let the agent switch to research's best in the same turn.
 BUY_BEST_RE = re.compile(
     r"იყიდე\s+საუკეთესო|საუკეთესო\s+იყიდე|ავიღოთ\s+საუკეთესო"
@@ -422,8 +422,10 @@ class Shopper:
             s = self.sessions[session_id] = Session(session_id, last_active=self.clock())
         return s
 
-    def cleanup(self, now: datetime | None = None, ttl: float = SESSION_TTL_S) -> list[str]:
+    def cleanup(self, now: datetime | None = None, ttl: float | None = None) -> list[str]:
         """AI-67: drop sessions idle longer than ttl seconds, and their cost counters. Busy sessions stay."""
+        if ttl is None:
+            ttl = float(getattr(self.service.s, "SESSION_TTL_HOURS", SESSION_TTL_S / 3600)) * 3600
         if ttl <= 0:
             return []
         now = now or self.clock()

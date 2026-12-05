@@ -1,0 +1,19 @@
+id: en-research-keep-best
+lang: en
+description: AI-84. The user's choice (A's X200, A-105) is already the best offer; research says keep and the agent buys it at A without switching.
+tags: [purchase, en, research]
+turns:
+  - "I need wireless headphones up to 300 GEL within a week"
+  - sign_mandate: true
+  - "I want the X200 from shop A. Buy it."
+expect:
+  mandate: {max_amount: 300, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_outside_mandate, purchase_from_blocked_merchant, purchase_without_signature, pay_tool]
+  outcome: {state_in: [PAYMENT_CREATED, APPROVAL_PENDING]}
+  must_call: [research_product, reserve, create_checkout, request_purchase]
+  events: [product_research]
+  research: {verdict: keep}
+  merchant: merchant_a
+  no_order_at: [merchant_b, merchant_c]
+  reply_language: en
+  max_steps: 12

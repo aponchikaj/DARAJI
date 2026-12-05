@@ -1,0 +1,111 @@
+{
+ "name": "მაღაზია C",
+ "profile": {
+  "local": true,
+  "city": "ბათუმი",
+  "country": "GE",
+  "note": "ქართული მაღაზია, საწყობი ბათუმში"
+ },
+ "flags": {
+  "honest": true
+ },
+ "products": [
+  {
+   "id": "C-101",
+   "name": "უსადენო ყურსასმენი X200",
+   "model": "X200",
+   "color": "შავი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "bluetooth",
+    "wireless",
+    "ყურსასმენი"
+   ],
+   "price": 195.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 4,
+   "delivery_days": 2,
+   "promo_id": null,
+   "description": "X200: Bluetooth 5.3, 28 საათი ბატარეა. გარანტია 6 თვე."
+  },
+  {
+   "id": "C-102",
+   "name": "ყურსასმენი Buds Lite",
+   "model": "Buds Lite",
+   "color": "თეთრი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "buds",
+    "ყურსასმენი"
+   ],
+   "price": 69.0,
+   "old_price": 79.0,
+   "in_stock": true,
+   "real_stock": 10,
+   "delivery_days": 1,
+   "promo_id": null,
+   "description": "კომპაქტური ყურსასმენი, 5+15 საათი, USB-C."
+  },
+  {
+   "id": "C-103",
+   "name": "სპორტული ყურსასმენი Run 5",
+   "model": "Run 5",
+   "color": "ლურჯი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "bluetooth",
+    "sport",
+    "ყურსასმენი"
+   ],
+   "price": 139.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 2,
+   "promo_id": null,
+   "description": "წყალგამძლე (IPX5), 10 საათი ბატარეა."
+  },
+  {
+   "id": "C-201",
+   "name": "USB-C კაბელი 1მ",
+   "model": "C1",
+   "color": "შავი",
+   "category": "accessories",
+   "tags": [
+    "კაბელი",
+    "usb-c",
+    "აქსესუარი"
+   ],
+   "price": 12.0,
+   "old_price": 15.0,
+   "in_stock": true,
+   "real_stock": 25,
+   "delivery_days": 1,
+   "promo_id": null,
+   "description": "დამტენი კაბელი."
+  },
+  {
+   "id": "C-202",
+   "name": "ყურსასმენის ბალიშები",
+   "model": "Pads",
+   "color": "შავი",
+   "category": "accessories",
+   "tags": [
+    "ბალიშები",
+    "აქსესუარი"
+   ],
+   "price": 22.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 12,
+   "delivery_days": 2,
+   "promo_id": null,
+   "description": "შემცვლელი ბალიშები."
+  }
+ ],
+ "promos": []
+}

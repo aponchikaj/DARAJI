@@ -105,7 +105,11 @@ def test_merchant_urls_cors_and_trailing_slash(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://x.trycloudflare.com/")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, http://127.0.0.1:5173")
     s = Settings(_env_file=None)
-    assert s.MERCHANT_URLS == {"merchant_a": "http://localhost:8101/mcp", "merchant_b": "http://m-b:9/mcp"}
+    assert s.MERCHANT_URLS == {
+        "merchant_a": "http://localhost:8101/mcp",
+        "merchant_b": "http://m-b:9/mcp",
+        "merchant_c": "http://localhost:8103/mcp",
+    }
     assert s.PUBLIC_BASE_URL == "https://x.trycloudflare.com"
     assert s.cors_origins == ["http://localhost:5173", "http://127.0.0.1:5173"]
 

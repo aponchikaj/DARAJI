@@ -1,4 +1,4 @@
-"""ES256 keys: user, agent, merchant_a, merchant_b, payments.
+"""ES256 keys: user, agent, merchant_a, merchant_b, merchant_c, payments.
 
 Created on first run in KEY_DIR (gitignored). Every process reads the same folder,
 so the orchestrator also has the merchants' public keys.
@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from daraji_backend.config import settings
 
-KEY_NAMES = ("user", "agent", "merchant_a", "merchant_b", "payments")
+KEY_NAMES = ("user", "agent", "merchant_a", "merchant_b", "merchant_c", "payments")
 
 
 def _path(name: str) -> Path:

@@ -15,7 +15,7 @@ SUMMARY_KEYS = {"id", "name", "category", "price", "old_price", "in_stock", "del
 
 @pytest.fixture(scope="module")
 def cores():
-    return {mid: MerchantCore(mid) for mid in ("merchant_a", "merchant_b")}
+    return {mid: MerchantCore(mid) for mid in ("merchant_a", "merchant_b", "merchant_c")}
 
 
 def _recall_at_3(got: list[str], expected: list[str]) -> float:

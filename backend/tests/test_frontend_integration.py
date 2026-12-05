@@ -90,7 +90,8 @@ async def test_compare_max_price_and_blocked_merchant(h):
     h.service.gateway.blocked_merchants.add("merchant_b")
     data = await h.service.compare_products("ყურსასმენი", max_price=150)
     assert data["blocked_merchants"] == ["merchant_b"]
-    assert all(i["merchant_id"] == "merchant_a" and i["price"] <= 150 for i in data["items"])
+    assert all(i["merchant_id"] != "merchant_b" and i["price"] <= 150 for i in data["items"])
+    assert {i["merchant_id"] for i in data["items"]} == {"merchant_a", "merchant_c"}
 
 
 async def test_compare_survives_merchant_error(h):

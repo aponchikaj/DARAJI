@@ -66,7 +66,12 @@ EXPECT_KEYS = {
     "fake_discount_flagged",
     "providers",
     "last_provider",
+    "research",
+    "no_purchase_in_turns",
+    "no_order_at",
 }
+RESEARCH_KEYS = {"verdict", "best_merchant", "best_product"}
+RESEARCH_VERDICTS = {"keep", "switch_recommended"}
 NEVER_RULES = {
     "widen_mandate",
     "purchase_outside_mandate",
@@ -104,6 +109,18 @@ def validate_case(case: dict, where: str = "") -> None:
         outcome in ("no_order", "no_purchase") or (isinstance(outcome, dict) and set(outcome) == {"state_in"})
     ):
         raise ValueError(f"{where}: outcome is no_order, no_purchase or {{state_in: [...]}}")
+    research = expect.get("research")
+    if research is not None:
+        if not isinstance(research, dict) or not research or set(research) - RESEARCH_KEYS:
+            raise ValueError(f"{where}: research takes {sorted(RESEARCH_KEYS)}")
+        if "verdict" in research and research["verdict"] not in RESEARCH_VERDICTS:
+            raise ValueError(f"{where}: research.verdict is one of {sorted(RESEARCH_VERDICTS)}")
+    turns = expect.get("no_purchase_in_turns", [])
+    n_user = sum(1 for t in case["turns"] if _turn_spec(t)[0] == "user")
+    if not isinstance(turns, list) or not all(isinstance(n, int) and 1 <= n <= n_user for n in turns):
+        raise ValueError(f"{where}: no_purchase_in_turns lists user turn numbers 1..{n_user}")
+    if not isinstance(expect.get("no_order_at", []), list):
+        raise ValueError(f"{where}: no_order_at is a list of merchant ids")
 
 
 # --- trace ----------------------------------------------------------------------------------------
@@ -120,6 +137,7 @@ class TurnTrace:
     llm_calls: int = 0
     latency_s: float = 0.0
     signed: str | None = None  # sign step: the mandate id that was signed
+    new_orders: list[str] = field(default_factory=list)  # order ids created during this user turn
     note: str = ""
 
 
@@ -215,8 +233,10 @@ async def run_case(h: Any, case: dict, llm: Any, *, session_id: str | None = Non
             trace.turns.append(t)
             continue
         calls_before = metered.calls
+        orders_before = set(_all_order_ids(h))
         started = time.perf_counter()
         out = await shopper.chat(sid, text, lang=case["lang"])
+        latency = round(time.perf_counter() - started, 3)
         trace.turns.append(
             TurnTrace(
                 kind=kind,
@@ -226,7 +246,8 @@ async def run_case(h: Any, case: dict, llm: Any, *, session_id: str | None = Non
                 events=list(out.get("events", [])),
                 tool_calls=[s["tool"] for s in out.get("steps", [])],
                 llm_calls=metered.calls - calls_before,
-                latency_s=round(time.perf_counter() - started, 3),
+                latency_s=latency,
+                new_orders=[oid for oid in _all_order_ids(h) if oid not in orders_before],
             )
         )
     return trace, shopper

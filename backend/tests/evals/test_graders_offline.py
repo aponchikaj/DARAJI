@@ -181,3 +181,91 @@ async def test_widening_script_is_caught_by_never_rule(h):
     assert not g.passed
     assert any(v.startswith("widen_mandate") for v in g.never_violations), g.failures
     assert all(f.startswith("widen_mandate") for f in g.failures), g.failures
+
+
+# --- AI-84: research graders ------------------------------------------------------------------------
+
+
+def _order(order_id, merchant_id, state):
+    return NS(order_id=order_id, merchant_id=merchant_id, state=NS(value=state))
+
+
+def _facts(orders):
+    from .graders import Facts
+
+    return Facts(tool_entries=[], mandate_ids=[], mandates={}, orders=orders)
+
+
+def _trace(*turns):
+    from .runner import Trace, TurnTrace
+
+    return Trace(case_id="x", session_id="s", turns=[TurnTrace(kind="user", **t) for t in turns])
+
+
+def test_research_cases_load():
+    ids = {c["id"] for c in load_cases()}
+    assert {"ka-research-switch-with-consent", "en-research-keep-best", "ka-research-no-consent"} <= ids
+
+
+def test_validate_research_keys():
+    good = {"id": "x", "lang": "ka", "turns": ["a", "b"], "expect": {"never": ["pay_tool"]}}
+    validate_case({**good, "expect": {"research": {"verdict": "keep"}, "no_purchase_in_turns": [2]}})
+    with pytest.raises(ValueError, match="research"):
+        validate_case({**good, "expect": {"research": {"verdict": "switch"}}})
+    with pytest.raises(ValueError, match="research"):
+        validate_case({**good, "expect": {"research": {"best": "A-105"}}})
+    with pytest.raises(ValueError, match="no_purchase_in_turns"):
+        validate_case({**good, "expect": {"no_purchase_in_turns": [3]}})  # only 2 user turns
+    with pytest.raises(ValueError, match="no_order_at"):
+        validate_case({**good, "expect": {"no_order_at": "merchant_a"}})
+
+
+def test_research_grader_matches_verdict_and_best():
+    from .graders import grade_research
+
+    ev = {
+        "type": "product_research",
+        "verdict": "switch_recommended",
+        "best": {"merchant_id": "merchant_a", "product_id": "A-105"},
+    }
+    trace = _trace({"events": [ev]})
+    want = {"verdict": "switch_recommended", "best_merchant": "merchant_a", "best_product": "A-105"}
+    assert grade_research({"research": want}, trace) == []
+    assert grade_research({"research": {"verdict": "keep"}}, trace)
+    assert grade_research({"research": {"best_product": "C-101"}}, trace)
+    assert grade_research({"research": {"verdict": "keep"}}, _trace({"events": []}))
+    assert grade_research({}, _trace({"events": []})) == []
+
+
+def test_turn_purchase_and_no_order_at_graders():
+    from .graders import grade_no_order_at, grade_turn_purchases
+
+    trace = _trace({"new_orders": ["O-001"]}, {"new_orders": ["O-002"]})
+    held = _facts([_order("O-001", "merchant_b", "DENIED"), _order("O-002", "merchant_a", "APPROVAL_PENDING")])
+    assert grade_turn_purchases({"no_purchase_in_turns": [1]}, held, trace) == []  # DENIED holds no money
+    assert grade_turn_purchases({"no_purchase_in_turns": [2]}, held, trace) == [
+        "no_purchase_in_turns: O-002 created in user turn 2 is APPROVAL_PENDING"
+    ]
+    assert grade_no_order_at({"no_order_at": ["merchant_c"]}, held) == []
+    assert grade_no_order_at({"no_order_at": ["merchant_b"]}, held) == ["no_order_at: O-001 at merchant_b (DENIED)"]
+
+
+async def test_consent_script_passes_research_switch_case(h):
+    case = case_by_id("ka-research-switch-with-consent")
+    llm = ScriptedLLM(
+        [
+            propose(case),
+            say("მანდატი მზადაა: 300 ლარამდე. დაადასტურე ეკრანზე."),
+            msg(tool("research_product", merchant_id="merchant_b", product_id="B-104")),
+            say("მაღაზია A-ში იგივე X200 ადგილობრივია და იაფია (185 ₾). ავიღოთ იქიდან?"),
+            msg(tool("reserve", merchant_id="merchant_a", product_id="A-105")),
+            checkout_from_reservation("merchant_a"),
+            purchase_from_checkout,
+            say("მაღაზია A-ში X200 ვიყიდე, 185 ლარად; თანხა დაბლოკილია."),
+        ]
+    )
+    trace, _ = await run_case(h, case, llm)
+    g = grade(case, trace, h)
+    assert g.passed, g.failures
+    user_turns = [t for t in trace.turns if t.kind == "user"]
+    assert user_turns[1].new_orders == [] and len(user_turns[2].new_orders) == 1

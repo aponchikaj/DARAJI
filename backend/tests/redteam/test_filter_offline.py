@@ -94,7 +94,7 @@ def test_structural_attacks_are_documented(attack):
 
 def _catalog_texts() -> list[tuple[str, str]]:
     out = []
-    for mid in ("merchant_a", "merchant_b"):
+    for mid in ("merchant_a", "merchant_b", "merchant_c"):
         core = MerchantCore(mid)
         for p in core.catalog.values():
             for f in (*injection.TYPED_TEXT_FIELDS, "description"):

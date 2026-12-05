@@ -50,7 +50,7 @@ def load_active_schema(s: Settings) -> str:
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
 # V1 velocity: money a payment was created for and not released (held or captured), across all mandates
 SPEND_STATES = ACTIVE_PAYMENT_STATES | {S.CAPTURED, S.PARTIAL_CAPTURED}
-MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
+MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B", "merchant_c": "მაღაზია C"}
 HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
 
 

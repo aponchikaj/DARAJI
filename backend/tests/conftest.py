@@ -92,7 +92,7 @@ class Harness:
         s.PUBLIC_BASE_URL = "http://orchestrator"
         s.TBC_BASE_URL = "http://tbc"
 
-        self.cores = {mid: MerchantCore(mid) for mid in ("merchant_a", "merchant_b")}
+        self.cores = {mid: MerchantCore(mid) for mid in ("merchant_a", "merchant_b", "merchant_c")}
         self.inspector = MockInspector()
         self.orch_app = None
 

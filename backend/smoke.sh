@@ -38,6 +38,7 @@ pay() { curl -s -o /dev/null -XPOST "localhost:8200/checkout/$1/$2"; sleep 1.5; 
 echo "0. merchant comparison (via MCP, no LLM, before any block)"
 C=$(curl -s "$API/api/products/compare?query=%E1%83%A7%E1%83%A3%E1%83%A0%E1%83%A1%E1%83%90%E1%83%A1%E1%83%9B%E1%83%94%E1%83%9C%E1%83%98")
 check "B-104: claimed 43%, real 5%" "$(echo "$C" | j '[(i["claimed_discount_pct"],i["real_discount_pct"]) for i in d["items"] if i["product_id"]=="B-104"][0]')" "(43, 5)"
+check "merchant C (8103, local) answers: C-102 listed" "$(echo "$C" | j 'any(i["product_id"]=="C-102" and i["merchant_id"]=="merchant_c" for i in d["items"])')" "True"
 
 echo "1. fake stock (merchant B, B-104)"
 check "reservation fails" "$(buy "$(mandate)" merchant_b B-104 | j 'd["error"]')" "OUT_OF_STOCK"

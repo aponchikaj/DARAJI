@@ -1,7 +1,8 @@
-"""MCP server. One codebase, two ports:
+"""MCP server. One codebase, three ports:
 
     MERCHANT_ID=merchant_a uv run python -m daraji_backend.merchants.server   # 8101
     MERCHANT_ID=merchant_b uv run python -m daraji_backend.merchants.server   # 8102
+    MERCHANT_ID=merchant_c uv run python -m daraji_backend.merchants.server   # 8103
 
 Listens on http://localhost:<port>/mcp (streamable HTTP). Pinned to SDK v1: "mcp<2".
 """
@@ -15,7 +16,7 @@ from mcp.server.fastmcp import FastMCP
 from daraji_backend.merchants.core import MerchantCore
 
 MERCHANT_ID = os.environ.get("MERCHANT_ID", "merchant_a")
-PORTS = {"merchant_a": 8101, "merchant_b": 8102}
+PORTS = {"merchant_a": 8101, "merchant_b": 8102, "merchant_c": 8103}
 
 core = MerchantCore(MERCHANT_ID)
 mcp = FastMCP(

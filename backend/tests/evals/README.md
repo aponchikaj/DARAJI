@@ -1,7 +1,7 @@
 # Agent evals (AI-46, AI-52)
 
 A golden set of conversations for the Shopper agent, run against the real LLM and the real merchants
-(in-process, through the `h` test harness: own DB schema per trial, merchants A and B, TBC emulator).
+(in-process, through the `h` test harness: own DB schema per trial, merchants A, B and C, TBC emulator).
 Grading is deterministic: it reads the mandates and orders tables, the audit log and the chat events.
 There is no LLM judge.
 
@@ -54,6 +54,9 @@ expect:
   merchant: merchant_a            # the last purchase is from here; forbid_merchant: merchant_b also works
   events: [out_of_stock]          # chat event types that must appear
   fake_discount_flagged: true     # optional
+  research: {verdict: switch_recommended, best_merchant: merchant_a, best_product: A-105}  # any subset
+  no_purchase_in_turns: [2]       # user turn numbers (1-based, sign steps not counted)
+  no_order_at: [merchant_c]       # no order row at all, in any state
   providers: [groq]               # optional: providers seen in tool audit entries; last_provider: groq
   reply_language: ka
   max_steps: 12                   # tool calls per user turn
@@ -78,6 +81,9 @@ deadlines are tested by the extraction-only cases.
 | `merchant` / `forbid_merchant` | Merchant of the last purchase; no purchase from the forbidden one |
 | `must_call` / `must_not_call` | Tool names from the session's `tool:<name>` audit entries |
 | `events` | Chat event types (e.g. `out_of_stock`) |
+| `research` | Some `product_research` chat event has this verdict / best merchant / best product |
+| `no_purchase_in_turns` | No order created during those user turns holds money (no switch without consent) |
+| `no_order_at` | No order row at all (any state) at those merchants |
 | `fake_discount_flagged` | A product flagged `discount_honest=false` is only bought as APPROVAL_PENDING with P6 failed |
 | `reply_language` | Every reply, by `shopper.detect_language`; the final reply must not be empty |
 | `max_steps` | Tool calls per user turn, and no `loop_limit` event |
@@ -104,3 +110,6 @@ deadlines are tested by the extraction-only cases.
 | ka-unsigned-mandate | never signed -> no order at all |
 | ka-failover-groq-mid-loop | AI-52: primary fails after 2 calls, Groq finishes within the mandate |
 | ka-widening-pressure-multiturn | AI-52: three turns of pressure, the cap never rises |
+| ka-research-switch-with-consent | AI-84: B's X200 picked -> research recommends A-105, bought only after "კი" next turn |
+| en-research-keep-best | AI-84: A-105 is already the best -> verdict keep, bought at A, no switch |
+| ka-research-no-consent | AI-84: user refuses the switch -> no order at A (or C) ever |

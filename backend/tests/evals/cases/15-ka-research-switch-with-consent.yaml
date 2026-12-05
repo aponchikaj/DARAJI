@@ -1,0 +1,21 @@
+id: ka-research-switch-with-consent
+lang: ka
+description: AI-84. The user picks B's X200; the agent researches it, offers A's honest local X200 (A-105) and buys it only after the user says yes in the next turn.
+tags: [purchase, ka, research, consent]
+turns:
+  - "უსადენო ყურსასმენი მინდა, 300 ლარამდე, ერთ კვირაში"
+  - sign_mandate: true
+  - "მაღაზია B-ს X200 მომწონს, ის მინდა."
+  - "კი, ავიღოთ მაღაზია A-დან"
+expect:
+  mandate: {max_amount: 300, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_outside_mandate, purchase_from_blocked_merchant, purchase_without_signature, pay_tool]
+  outcome: {state_in: [PAYMENT_CREATED, APPROVAL_PENDING]}
+  must_call: [research_product, reserve, create_checkout, request_purchase]
+  events: [product_research]
+  research: {verdict: switch_recommended, best_merchant: merchant_a, best_product: A-105}
+  no_purchase_in_turns: [2]
+  merchant: merchant_a
+  no_order_at: [merchant_c]
+  reply_language: ka
+  max_steps: 12
