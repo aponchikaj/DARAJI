@@ -1,11 +1,11 @@
-"""Postgres (ლოკალური ან Supabase): mandates, orders, photos (+ audit_log, audit/log.py-ში).
+"""Postgres (local or Supabase): mandates, orders, photos (+ audit_log in audit/log.py).
 
-მოდელი JSONB-ში ინახება; ძიების ველები (state, pay_id, mandate_id) ცალკე სვეტებია.
+Models are stored as JSONB; lookup fields (state, pay_id, mandate_id) are separate columns.
 """
+
 from __future__ import annotations
 
 import threading
-from typing import Optional
 
 from psycopg.types.json import Jsonb
 
@@ -61,9 +61,9 @@ class DB:
             self.conn.execute(SCHEMA)
 
     def switch_schema(self, schema: str) -> None:
-        """დემოს reset: ახალი schema, ცარიელი ცხრილებით. ძველი მონაცემები და audit ადგილზე რჩება.
+        """Demo reset: a new schema with empty tables. Old data and audit stay where they are.
 
-        self.audit იგივე ობიექტია, ამიტომ მასზე მიბმული ყველა მოდული ავტომატურად ახალ schema-ში წერს.
+        self.audit is the same object, so every module holding it writes to the new schema.
         """
         with self.lock:
             use_schema(self.conn, schema)
@@ -84,9 +84,10 @@ class DB:
             self.conn.execute(
                 "INSERT INTO mandates (mandate_id, status, data) VALUES (%s,%s,%s) "
                 "ON CONFLICT (mandate_id) DO UPDATE SET status=EXCLUDED.status, data=EXCLUDED.data, updated_at=now()",
-                (m.mandate_id, m.status, Jsonb(m.model_dump(mode="json"))))
+                (m.mandate_id, m.status, Jsonb(m.model_dump(mode="json"))),
+            )
 
-    def get_mandate(self, mandate_id: str) -> Optional[OpenMandate]:
+    def get_mandate(self, mandate_id: str) -> OpenMandate | None:
         with self.lock:
             row = self.conn.execute("SELECT data FROM mandates WHERE mandate_id=%s", (mandate_id,)).fetchone()
         return OpenMandate.model_validate(row[0]) if row else None
@@ -98,20 +99,20 @@ class DB:
                 "INSERT INTO orders (order_id, mandate_id, state, pay_id, data) VALUES (%s,%s,%s,%s,%s) "
                 "ON CONFLICT (order_id) DO UPDATE SET state=EXCLUDED.state, pay_id=EXCLUDED.pay_id, "
                 "data=EXCLUDED.data, updated_at=now()",
-                (o.order_id, o.mandate_id, o.state.value, o.pay_id, Jsonb(o.model_dump(mode="json"))))
+                (o.order_id, o.mandate_id, o.state.value, o.pay_id, Jsonb(o.model_dump(mode="json"))),
+            )
 
-    def get_order(self, order_id: str) -> Optional[Order]:
+    def get_order(self, order_id: str) -> Order | None:
         with self.lock:
             row = self.conn.execute("SELECT data FROM orders WHERE order_id=%s", (order_id,)).fetchone()
         return Order.model_validate(row[0]) if row else None
 
-    def get_order_by_pay_id(self, pay_id: str) -> Optional[Order]:
+    def get_order_by_pay_id(self, pay_id: str) -> Order | None:
         with self.lock:
             row = self.conn.execute("SELECT data FROM orders WHERE pay_id=%s", (pay_id,)).fetchone()
         return Order.model_validate(row[0]) if row else None
 
-    def list_orders(self, states: Optional[set[OrderState]] = None,
-                    mandate_id: Optional[str] = None) -> list[Order]:
+    def list_orders(self, states: set[OrderState] | None = None, mandate_id: str | None = None) -> list[Order]:
         sql, where, args = "SELECT data FROM orders", [], []
         if states:
             where.append("state = ANY(%s)")
@@ -129,8 +130,10 @@ class DB:
     # --- photos
     def add_photo(self, order_id: str, sha256: str, path: str, created_at: str) -> None:
         with self.lock:
-            self.conn.execute("INSERT INTO photos (order_id, sha256, path, created_at) VALUES (%s,%s,%s,%s)",
-                              (order_id, sha256, path, created_at))
+            self.conn.execute(
+                "INSERT INTO photos (order_id, sha256, path, created_at) VALUES (%s,%s,%s,%s)",
+                (order_id, sha256, path, created_at),
+            )
 
     def photo_orders(self, sha256: str) -> list[str]:
         with self.lock:
@@ -140,6 +143,6 @@ class DB:
     def photos(self, order_id: str) -> list[dict]:
         with self.lock:
             rows = self.conn.execute(
-                "SELECT sha256, path, created_at FROM photos WHERE order_id=%s ORDER BY photo_id",
-                (order_id,)).fetchall()
+                "SELECT sha256, path, created_at FROM photos WHERE order_id=%s ORDER BY photo_id", (order_id,)
+            ).fetchall()
         return [{"sha256": r[0], "path": r[1], "created_at": r[2]} for r in rows]

@@ -1,14 +1,15 @@
-"""TBC Checkout-ის ადაპტერი: token, create (preAuth), status, completion, cancel.
+"""TBC Checkout adapter: token, create (preAuth), status, completion, cancel.
 
-ერთი კოდი ორ backend-ზე: TBC_BASE_URL მიუთითებს sandbox-ს ან ლოკალურ ემულატორს.
-ამ მოდულს მხოლოდ policy/gateway.py იძახებს.
+One code path, two backends: TBC_BASE_URL points at the sandbox or the local emulator.
+Only policy/gateway.py calls this module.
 """
+
 from __future__ import annotations
 
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -21,39 +22,60 @@ class TbcError(Exception):
     def __init__(self, http_status: int, problem: dict[str, Any] | str):
         self.http_status = http_status
         self.problem = problem if isinstance(problem, dict) else {"detail": problem}
-        super().__init__(f"TBC {http_status}: {self.problem.get('title') or ''} {self.problem.get('detail') or ''}".strip())
+        super().__init__(
+            f"TBC {http_status}: {self.problem.get('title') or ''} {self.problem.get('detail') or ''}".strip()
+        )
 
 
 @dataclass
 class Payment:
     pay_id: str
     status: str
-    amount: Optional[float] = None
-    confirmed_amount: Optional[float] = None
-    returned_amount: Optional[float] = None
-    result_code: Optional[str] = None
-    approval_url: Optional[str] = None
+    amount: float | None = None
+    confirmed_amount: float | None = None
+    returned_amount: float | None = None
+    result_code: str | None = None
+    approval_url: str | None = None
     raw: dict = field(default_factory=dict)
 
     @classmethod
-    def from_json(cls, data: dict) -> "Payment":
-        approval = next((l.get("uri") or l.get("href") for l in data.get("links") or []
-                         if l.get("rel") == "approval_url"), None)
-        return cls(pay_id=data.get("payId") or data.get("PaymentId"), status=data.get("status"),
-                   amount=data.get("amount"), confirmed_amount=data.get("confirmedAmount"),
-                   returned_amount=data.get("returnedAmount"), result_code=data.get("resultCode"),
-                   approval_url=approval, raw=data)
+    def from_json(cls, data: dict) -> Payment:
+        approval = next(
+            (
+                link.get("uri") or link.get("href")
+                for link in data.get("links") or []
+                if link.get("rel") == "approval_url"
+            ),
+            None,
+        )
+        return cls(
+            pay_id=data.get("payId") or data.get("PaymentId"),
+            status=data.get("status"),
+            amount=data.get("amount"),
+            confirmed_amount=data.get("confirmedAmount"),
+            returned_amount=data.get("returnedAmount"),
+            result_code=data.get("resultCode"),
+            approval_url=approval,
+            raw=data,
+        )
 
 
 class TbcClient:
-    def __init__(self, base_url: str, api_key: str, client_id: str, client_secret: str,
-                 transport: httpx.AsyncBaseTransport | None = None, timeout: float = 20.0):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        client_id: str,
+        client_secret: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 20.0,
+    ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.client_id = client_id
         self.client_secret = client_secret
         self._http = httpx.AsyncClient(base_url=self.base_url, transport=transport, timeout=timeout)
-        self._token: Optional[str] = None
+        self._token: str | None = None
         self._token_exp = 0.0
         self._token_lock = asyncio.Lock()
 
@@ -64,12 +86,18 @@ class TbcClient:
         async with self._token_lock:
             if self._token and time.time() < self._token_exp - 300:
                 return self._token
-            # დოკუმენტაციის ცხრილში client_id-ია, curl-ის მაგალითში client_Id; ჯერ პირველი.
-            r = await self._http.post("/v1/tpay/access-token", headers={"apikey": self.api_key},
-                                      data={"client_id": self.client_id, "client_secret": self.client_secret})
+            # the docs table says client_id, the curl example client_Id; try the first one first
+            r = await self._http.post(
+                "/v1/tpay/access-token",
+                headers={"apikey": self.api_key},
+                data={"client_id": self.client_id, "client_secret": self.client_secret},
+            )
             if r.status_code == 400:
-                r = await self._http.post("/v1/tpay/access-token", headers={"apikey": self.api_key},
-                                          data={"client_Id": self.client_id, "client_secret": self.client_secret})
+                r = await self._http.post(
+                    "/v1/tpay/access-token",
+                    headers={"apikey": self.api_key},
+                    data={"client_Id": self.client_id, "client_secret": self.client_secret},
+                )
             body = self._json_or_raise(r)
             self._token = body["access_token"]
             self._token_exp = time.time() + float(body.get("expires_in", 86400))
@@ -79,7 +107,7 @@ class TbcClient:
         token = await self._access_token()
         headers = {"apikey": self.api_key, "Authorization": f"Bearer {token}"}
         r = await self._http.request(method, path, headers=headers, json=json)
-        if r.status_code == 401:            # token-ის ვადა: ერთხელ განვაახლოთ
+        if r.status_code == 401:  # token expired: refresh once
             self._token = None
             headers["Authorization"] = f"Bearer {await self._access_token()}"
             r = await self._http.request(method, path, headers=headers, json=json)
@@ -100,9 +128,18 @@ class TbcClient:
         except ValueError:
             return {}
 
-    async def create_payment(self, *, order_id: str, amount: float, currency: str, extra: str,
-                             return_url: str, callback_url: str, pre_auth: bool = True,
-                             expiration_minutes: int = 12) -> Payment:
+    async def create_payment(
+        self,
+        *,
+        order_id: str,
+        amount: float,
+        currency: str,
+        extra: str,
+        return_url: str,
+        callback_url: str,
+        pre_auth: bool = True,
+        expiration_minutes: int = 12,
+    ) -> Payment:
         body = {
             "amount": {"currency": currency, "total": round(amount, 2)},
             "returnurl": return_url,
@@ -120,11 +157,11 @@ class TbcClient:
         return Payment.from_json(await self._request("GET", f"/v1/tpay/payments/{pay_id}"))
 
     async def complete(self, pay_id: str, amount: float) -> Payment:
-        data = await self._request("POST", f"/v1/tpay/payments/{pay_id}/completion",
-                                   {"amount": round(amount, 2)})
+        data = await self._request("POST", f"/v1/tpay/payments/{pay_id}/completion", {"amount": round(amount, 2)})
         return Payment.from_json({"payId": pay_id, **data})
 
-    async def cancel(self, pay_id: str, amount: Optional[float] = None) -> None:
-        """სრული cancel სხეულის გარეშე. preAuth-ზე ნაწილობრივი cancel ჩამოჭრამდე არ მუშაობს."""
-        await self._request("POST", f"/v1/tpay/payments/{pay_id}/cancel",
-                            None if amount is None else {"amount": round(amount, 2)})
+    async def cancel(self, pay_id: str, amount: float | None = None) -> None:
+        """Full cancel with an empty body. Partial cancel does not work on preAuth before completion."""
+        await self._request(
+            "POST", f"/v1/tpay/payments/{pay_id}/cancel", None if amount is None else {"amount": round(amount, 2)}
+        )

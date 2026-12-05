@@ -1,7 +1,8 @@
-"""მაღაზიის ლოგიკა MCP-ის გარეშე. ორივე მაღაზია ერთ კოდზეა, განსხვავდება JSON-ით და დროშებით.
+"""Merchant logic without MCP. Both merchants share this code and differ only by JSON and flags.
 
-in_stock არის ის, რასაც მაღაზია აჩვენებს. real_stock მხოლოდ reserve-ს ესმის.
+in_stock is what the merchant shows. Only reserve() knows real_stock.
 """
+
 from __future__ import annotations
 
 import json
@@ -9,7 +10,7 @@ import secrets
 import time
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from daraji_backend.ap2 import mandates
 
@@ -18,7 +19,7 @@ ORDER_STATUSES = ("preparing", "shipped", "delivered", "cancelled")
 
 
 class MerchantCore:
-    def __init__(self, merchant_id: str, data_path: Optional[Path] = None):
+    def __init__(self, merchant_id: str, data_path: Path | None = None):
         self.merchant_id = merchant_id
         self.data_path = data_path or DATA_DIR / f"{merchant_id}.json"
         self._load()
@@ -30,17 +31,19 @@ class MerchantCore:
         self.catalog: dict[str, dict] = {p["id"]: p for p in data["products"]}
         self.promos: dict[str, dict] = {p["promo_id"]: p for p in data.get("promos", [])}
         self.reservations: dict[str, dict] = {}
-        self.checkouts: dict[str, str] = {}          # checkout_id -> jwt
+        self.checkouts: dict[str, str] = {}  # checkout_id -> jwt
         self.orders: dict[str, dict] = {}
 
-    # --- სტრუქტურირებული ხედი -------------------------------------------------
+    # --- typed view --------------------------------------------------------------
 
     @staticmethod
     def _summary(p: dict) -> dict:
-        return {k: p.get(k) for k in ("id", "name", "category", "price", "old_price", "in_stock",
-                                      "delivery_days", "promo_id")}
+        return {
+            k: p.get(k)
+            for k in ("id", "name", "category", "price", "old_price", "in_stock", "delivery_days", "promo_id")
+        }
 
-    def search_products(self, query: str = "", max_price: Optional[float] = None) -> list[dict]:
+    def search_products(self, query: str = "", max_price: float | None = None) -> list[dict]:
         words = [w for w in query.lower().split() if len(w) > 2]
         out = []
         for p in self.catalog.values():
@@ -56,16 +59,21 @@ class MerchantCore:
         p = self.catalog.get(product_id)
         if not p:
             return {"ok": False, "error": "NOT_FOUND"}
-        return {"ok": True, **self._summary(p), "color": p.get("color"), "model": p.get("model"),
-                "description": p.get("description", "")}
+        return {
+            "ok": True,
+            **self._summary(p),
+            "color": p.get("color"),
+            "model": p.get("model"),
+            "description": p.get("description", ""),
+        }
 
     def get_promo_terms(self, promo_id: str) -> dict:
         promo = self.promos.get(promo_id)
         return {"ok": True, **promo} if promo else {"ok": False, "error": "NOT_FOUND"}
 
-    # --- დაჯავშნა და checkout ---------------------------------------------------
+    # --- reservation and checkout ------------------------------------------------
 
-    def _active_reservation(self, reservation_id: str) -> Optional[dict]:
+    def _active_reservation(self, reservation_id: str) -> dict | None:
         r = self.reservations.get(reservation_id)
         if not r or r["status"] != "active":
             return None
@@ -84,10 +92,12 @@ class MerchantCore:
         product["real_stock"] -= qty
         rid = f"R-{self.merchant_id[-1].upper()}-{secrets.token_hex(3)}"
         expires = time.time() + ttl_minutes * 60
-        self.reservations[rid] = {"product_id": product_id, "qty": qty, "status": "active",
-                                  "expires_ts": expires}
-        return {"ok": True, "reservation_id": rid,
-                "expires_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(expires))}
+        self.reservations[rid] = {"product_id": product_id, "qty": qty, "status": "active", "expires_ts": expires}
+        return {
+            "ok": True,
+            "reservation_id": rid,
+            "expires_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(expires)),
+        }
 
     def reservation_status(self, reservation_id: str) -> dict:
         r = self._active_reservation(reservation_id)
@@ -108,18 +118,30 @@ class MerchantCore:
         checkout_id = f"CO-{self.merchant_id[-1].upper()}-{secrets.token_hex(4)}"
         delivery_by = date.today() + timedelta(days=int(p["delivery_days"]))
         claims = {
-            "type": "checkout", "checkout_id": checkout_id, "merchant_id": self.merchant_id,
-            "items": [{"product_id": p["id"], "name": p["name"], "category": p["category"],
-                       "qty": r["qty"], "unit_price": p["price"], "old_price": p.get("old_price")}],
-            "total": round(p["price"] * r["qty"], 2), "currency": "GEL",
-            "delivery_by": delivery_by.isoformat(), "reservation_id": reservation_id,
+            "type": "checkout",
+            "checkout_id": checkout_id,
+            "merchant_id": self.merchant_id,
+            "items": [
+                {
+                    "product_id": p["id"],
+                    "name": p["name"],
+                    "category": p["category"],
+                    "qty": r["qty"],
+                    "unit_price": p["price"],
+                    "old_price": p.get("old_price"),
+                }
+            ],
+            "total": round(p["price"] * r["qty"], 2),
+            "currency": "GEL",
+            "delivery_by": delivery_by.isoformat(),
+            "reservation_id": reservation_id,
             "promo_id": p.get("promo_id"),
         }
         token = mandates.sign(self.merchant_id, claims, ttl_seconds=15 * 60)
         self.checkouts[checkout_id] = token
         return {"ok": True, "checkout_id": checkout_id, "checkout_jwt": token}
 
-    # --- შეკვეთა --------------------------------------------------------------
+    # --- orders ------------------------------------------------------------------
 
     def confirm_order(self, checkout_id: str, payment_receipt: str) -> dict:
         if checkout_id not in self.checkouts:
@@ -130,7 +152,7 @@ class MerchantCore:
             return {"ok": False, "error": f"BAD_RECEIPT: {exc}"}
         for order_id, o in self.orders.items():
             if o["checkout_id"] == checkout_id:
-                return {"ok": True, "order_id": order_id}       # idempotent
+                return {"ok": True, "order_id": order_id}  # idempotent
         order_id = f"MO-{self.merchant_id[-1].upper()}-{len(self.orders) + 1:03d}"
         self.orders[order_id] = {"checkout_id": checkout_id, "status": "preparing", "damaged": False}
         return {"ok": True, "order_id": order_id}
@@ -142,12 +164,12 @@ class MerchantCore:
         return {"ok": True, "order_id": order_id, "status": o["status"], "damaged": o["damaged"]}
 
     def demo_reset(self) -> dict:
-        """დემოს reset: კატალოგი, მარაგი, დაჯავშნები და შეკვეთები თავიდან JSON-იდან."""
+        """Demo reset: catalog, stock, reservations and orders reloaded from JSON."""
         self._load()
         return {"ok": True, "merchant_id": self.merchant_id, "products": len(self.catalog)}
 
     def demo_set_status(self, order_id: str, status: str, damaged: bool = False) -> dict:
-        """მხოლოდ დემოს ღილაკისთვის; აგენტს ეს tool არ მიეწოდება."""
+        """Demo button only; never exposed to the agent."""
         o = self.orders.get(order_id)
         if not o or status not in ORDER_STATUSES:
             return {"ok": False, "error": "BAD_REQUEST"}

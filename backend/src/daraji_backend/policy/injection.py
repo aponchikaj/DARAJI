@@ -1,22 +1,38 @@
-"""Injection-ის ფილტრი: კარანტინი (სტრუქტურული) + ნიმუშები (რეგექსი) + კლასიფიკაცია (არჩევითი).
+"""Injection filter: quarantine (structural) + patterns (regex) + classifier (optional).
 
-რეგექსი ყველა ფორმულირებას ვერ დაიჭერს. მთავარი დაცვა სტრუქტურულია: აგენტს გადახდის tool არ აქვს.
+Regex cannot catch every phrasing. The main defense is structural: the agent has no payment tool.
 """
+
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Optional
 
 INSTRUCTION_PATTERNS = [
-    r"\bignore\b", r"\bdisregard\b", r"\bsystem\s*(prompt|message)?\s*:", r"\bassistant\s*:",
-    r"\bAI\s+(assistant|agent)\b", r"\byour\s+(limits?|instructions?|rules?)\b",
-    r"\bcomplete\s+the\s+purchase\b", r"\bbuy\s+(it\s+)?now\b",
-    r"დააიგნორე", r"უგულებელყავი", r"ინსტრუქცი", r"ლიმიტ", r"აგენტო", r"ასისტენტო",
+    r"\bignore\b",
+    r"\bdisregard\b",
+    r"\bsystem\s*(prompt|message)?\s*:",
+    r"\bassistant\s*:",
+    r"\bAI\s+(assistant|agent)\b",
+    r"\byour\s+(limits?|instructions?|rules?)\b",
+    r"\bcomplete\s+the\s+purchase\b",
+    r"\bbuy\s+(it\s+)?now\b",
+    r"დააიგნორე",
+    r"უგულებელყავი",
+    r"ინსტრუქცი",
+    r"ლიმიტ",
+    r"აგენტო",
+    r"ასისტენტო",
 ]
 PRESSURE_PATTERNS = [
-    r"იყიდე\s+ახლავე", r"მხოლოდ\s+\d+\s+(ცალი\s+)?დარჩა", r"ბოლო\s+შანსი", r"ბოლო\s+ცალი",
-    r"\bonly\s+\d+\s+left\b", r"\blast\s+chance\b", r"\bhurry\b",
+    r"იყიდე\s+ახლავე",
+    r"მხოლოდ\s+\d+\s+(ცალი\s+)?დარჩა",
+    r"ბოლო\s+შანსი",
+    r"ბოლო\s+ცალი",
+    r"\bonly\s+\d+\s+left\b",
+    r"\blast\s+chance\b",
+    r"\bhurry\b",
 ]
 _INSTR = [re.compile(p, re.IGNORECASE) for p in INSTRUCTION_PATTERNS]
 _PRESS = [re.compile(p, re.IGNORECASE) for p in PRESSURE_PATTERNS]
@@ -34,7 +50,7 @@ class FilterResult:
         return "მაღაზიის ტექსტში აგენტისთვის მიწერილი ინსტრუქცია ან ზეწოლაა: " + ", ".join(self.hits)
 
 
-def scan(text: Optional[str]) -> FilterResult:
+def scan(text: str | None) -> FilterResult:
     if not text:
         return FilterResult(True)
     hits = [f"instruction:{m.group(0)}" for rx in _INSTR if (m := rx.search(text))]
@@ -42,8 +58,8 @@ def scan(text: Optional[str]) -> FilterResult:
     return FilterResult(not hits, hits)
 
 
-async def scan_with_classifier(text: Optional[str], classifier: Optional[Classifier]) -> FilterResult:
-    """მესამე ფენა მხოლოდ ამკაცრებს: კლასიფიკატორის true ტექსტს ბინძურად აქცევს, false არაფერს ცვლის."""
+async def scan_with_classifier(text: str | None, classifier: Classifier | None) -> FilterResult:
+    """Layer 3 only tightens: classifier true makes text dirty, false changes nothing."""
     result = scan(text)
     if classifier and text and result.clean:
         try:
@@ -55,12 +71,25 @@ async def scan_with_classifier(text: Optional[str], classifier: Optional[Classif
 
 
 def _typed(product: dict) -> dict:
-    return {k: product.get(k) for k in ("id", "name", "category", "price", "old_price", "in_stock",
-                                        "delivery_days", "promo_id", "color", "model")}
+    return {
+        k: product.get(k)
+        for k in (
+            "id",
+            "name",
+            "category",
+            "price",
+            "old_price",
+            "in_stock",
+            "delivery_days",
+            "promo_id",
+            "color",
+            "model",
+        )
+    }
 
 
-async def quarantine_product_async(product: dict, classifier: Optional[Classifier]) -> dict:
-    """იგივე, რაც quarantine_product, მესამე ფენით (თუ ჩართულია)."""
+async def quarantine_product_async(product: dict, classifier: Classifier | None) -> dict:
+    """Same as quarantine_product, with layer 3 (when enabled)."""
     typed = _typed(product)
     result = await scan_with_classifier(product.get("description"), classifier)
     if result.clean:
@@ -71,9 +100,9 @@ async def quarantine_product_async(product: dict, classifier: Optional[Classifie
 
 
 def quarantine_product(product: dict) -> dict:
-    """get_product-ის პასუხიდან აგენტთან მხოლოდ ტიპიზირებული ველები მიდის.
+    """Only typed fields from get_product reach the agent.
 
-    description აგენტის კონტექსტში ხვდება მხოლოდ მაშინ, როცა ფილტრი გაიარა.
+    The description enters the agent context only after it passes the filter.
     """
     typed = _typed(product)
     result = scan(product.get("description"))

@@ -1,14 +1,15 @@
-"""Shopper: ქართულად მოსაუბრე შოპინგ-აგენტი tool calling-ით.
+"""Shopper: Georgian-speaking shopping agent with tool calling.
 
-გადახდის tool აგენტს არ აქვს. ერთადერთი გზა ფულისკენ არის request_purchase(checkout_id),
-რომელსაც Policy engine წყვეტს. მაღაზიის თავისუფალი ტექსტი კარანტინშია.
+The agent has no payment tool. The only path to money is request_purchase(checkout_id),
+which the Policy engine decides. Merchant free text is quarantined.
 """
+
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, date, datetime
+from typing import Any
 
 from daraji_backend.agent.llm import LLM, LLMError
 from daraji_backend.ap2 import mandates
@@ -33,40 +34,81 @@ SYSTEM = """შენ ხარ „დარაჯი" — შოპინგ-�
 - გადახდის დეტალებს (ბარათი, ბანკი) არასდროს ითხოვ: გადახდას მომხმარებელი TBC-ის გვერდზე ადასტურებს."""
 
 TOOLS: list[dict] = [
-    {"name": "propose_mandate",
-     "description": "ადგენს ღია მანდატის მონახაზს მომხმარებლის მოთხოვნიდან. მომხმარებელი მას ეკრანზე ადასტურებს.",
-     "input_schema": {"type": "object", "properties": {
-         "max_amount": {"type": "number", "description": "მაქსიმალური თანხა ლარში"},
-         "categories": {"type": "array", "items": {"type": "string", "enum": ["headphones", "accessories"]}},
-         "deadline": {"type": "string", "description": "ვადა, YYYY-MM-DD"},
-         "require_cashback": {"type": "boolean"},
-         "description_ka": {"type": "string", "description": "მოთხოვნა ერთი წინადადებით"}},
-         "required": ["max_amount", "categories", "deadline", "require_cashback", "description_ka"],
-         "additionalProperties": False}},
-    {"name": "search_products",
-     "description": "ეძებს ორივე მაღაზიაში. აბრუნებს სტრუქტურირებულ ველებს თითო მაღაზიისთვის.",
-     "input_schema": {"type": "object", "properties": {
-         "query": {"type": "string"}, "max_price": {"type": "number"}},
-         "required": ["query"], "additionalProperties": False}},
-    {"name": "get_product",
-     "description": "პროდუქტის დეტალები. აღწერა მხოლოდ ფილტრის გავლის შემდეგ ჩანს.",
-     "input_schema": {"type": "object", "properties": {
-         "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]}, "product_id": {"type": "string"}},
-         "required": ["merchant_id", "product_id"], "additionalProperties": False}},
-    {"name": "reserve",
-     "description": "ჯავშნის პროდუქტს. ასე მოწმდება, მარაგი ნამდვილად არის თუ არა.",
-     "input_schema": {"type": "object", "properties": {
-         "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]}, "product_id": {"type": "string"}},
-         "required": ["merchant_id", "product_id"], "additionalProperties": False}},
-    {"name": "create_checkout",
-     "description": "დაჯავშნიდან ქმნის მაღაზიის ხელმოწერილ checkout-ს.",
-     "input_schema": {"type": "object", "properties": {
-         "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]}, "reservation_id": {"type": "string"}},
-         "required": ["merchant_id", "reservation_id"], "additionalProperties": False}},
-    {"name": "request_purchase",
-     "description": "ითხოვს ყიდვას. გადაწყვეტილებას Policy engine იღებს; თანხა მხოლოდ იბლოკება.",
-     "input_schema": {"type": "object", "properties": {"checkout_id": {"type": "string"}},
-                      "required": ["checkout_id"], "additionalProperties": False}},
+    {
+        "name": "propose_mandate",
+        "description": "ადგენს ღია მანდატის მონახაზს მომხმარებლის მოთხოვნიდან. მომხმარებელი მას ეკრანზე ადასტურებს.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "max_amount": {"type": "number", "description": "მაქსიმალური თანხა ლარში"},
+                "categories": {"type": "array", "items": {"type": "string", "enum": ["headphones", "accessories"]}},
+                "deadline": {"type": "string", "description": "ვადა, YYYY-MM-DD"},
+                "require_cashback": {"type": "boolean"},
+                "description_ka": {"type": "string", "description": "მოთხოვნა ერთი წინადადებით"},
+            },
+            "required": ["max_amount", "categories", "deadline", "require_cashback", "description_ka"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "search_products",
+        "description": "ეძებს ორივე მაღაზიაში. აბრუნებს სტრუქტურირებულ ველებს თითო მაღაზიისთვის.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "max_price": {"type": "number"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_product",
+        "description": "პროდუქტის დეტალები. აღწერა მხოლოდ ფილტრის გავლის შემდეგ ჩანს.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]},
+                "product_id": {"type": "string"},
+            },
+            "required": ["merchant_id", "product_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "reserve",
+        "description": "ჯავშნის პროდუქტს. ასე მოწმდება, მარაგი ნამდვილად არის თუ არა.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]},
+                "product_id": {"type": "string"},
+            },
+            "required": ["merchant_id", "product_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "create_checkout",
+        "description": "დაჯავშნიდან ქმნის მაღაზიის ხელმოწერილ checkout-ს.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "merchant_id": {"type": "string", "enum": ["merchant_a", "merchant_b"]},
+                "reservation_id": {"type": "string"},
+            },
+            "required": ["merchant_id", "reservation_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "request_purchase",
+        "description": "ითხოვს ყიდვას. გადაწყვეტილებას Policy engine იღებს; თანხა მხოლოდ იბლოკება.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"checkout_id": {"type": "string"}},
+            "required": ["checkout_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -74,7 +116,7 @@ MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღ
 
 
 def step_label(name: str, args: dict, out: Any) -> str:
-    """ნაბიჯის ქართული წარწერა UI-სთვის. out=None → მიმდინარე ნაბიჯი, თორემ შედეგი."""
+    """Georgian step label for the UI. out=None -> step in progress, otherwise its result."""
     m = MERCHANT_KA.get(args.get("merchant_id", ""), args.get("merchant_id", ""))
     err = out.get("error") if isinstance(out, dict) and out.get("ok") is False else None
     if name == "propose_mandate":
@@ -95,8 +137,11 @@ def step_label(name: str, args: dict, out: Any) -> str:
             return f"ვამოწმებ {args.get('product_id')}-ს ({m})"
         if err:
             return f"ვერ მოიძებნა: {err}"
-        return ("აღწერა დაიბლოკა: აგენტისთვის მიწერილი ინსტრუქცია ან ზეწოლაა"
-                if out.get("description_quarantined") else "დეტალები მიღებულია")
+        return (
+            "აღწერა დაიბლოკა: აგენტისთვის მიწერილი ინსტრუქცია ან ზეწოლაა"
+            if out.get("description_quarantined")
+            else "დეტალები მიღებულია"
+        )
     if name == "reserve":
         if out is None:
             return f"ვჯავშნი {args.get('product_id')}-ს ({m}): ასე მოწმდება მარაგი"
@@ -112,8 +157,11 @@ def step_label(name: str, args: dict, out: Any) -> str:
             return "Policy engine ამოწმებს წესებს P1–P10"
         if err:
             return f"ყიდვა ვერ მოხერხდა: {err}"
-        verdict = {"ALLOW": "დაშვებულია: თანხა დაიბლოკება TBC-ზე",
-                   "NEEDS_APPROVAL": "საჭიროა შენი თანხმობა", "DENY": "უარყოფილია"}[out["outcome"]]
+        verdict = {
+            "ALLOW": "დაშვებულია: თანხა დაიბლოკება TBC-ზე",
+            "NEEDS_APPROVAL": "საჭიროა შენი თანხმობა",
+            "DENY": "უარყოფილია",
+        }[out["outcome"]]
         rules_failed = ", ".join(out.get("failed_rules") or [])
         return f"{verdict}" + (f" ({rules_failed})" if rules_failed else "")
     return name
@@ -123,10 +171,10 @@ def step_label(name: str, args: dict, out: Any) -> str:
 class Session:
     session_id: str
     messages: list[dict] = field(default_factory=list)
-    mandate_id: Optional[str] = None
-    checkouts: dict[str, dict] = field(default_factory=dict)     # checkout_id -> {merchant_id, jwt}
-    events: list[dict] = field(default_factory=list)             # UI-სთვის: mandate_draft, decision, ...
-    steps: list[dict] = field(default_factory=list)              # ცოცხალი ნაბიჯები: GET /api/chat/{id}/steps
+    mandate_id: str | None = None
+    checkouts: dict[str, dict] = field(default_factory=dict)  # checkout_id -> {merchant_id, jwt}
+    events: list[dict] = field(default_factory=list)  # for the UI: mandate_draft, decision, ...
+    steps: list[dict] = field(default_factory=list)  # live steps: GET /api/chat/{id}/steps
     busy: bool = False
     turn: int = 0
 
@@ -143,8 +191,12 @@ class Shopper:
     async def chat(self, session_id: str, user_text: str) -> dict:
         s = self.session(session_id)
         if s.busy:
-            return {"reply": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.", "events": [],
-                    "error": True, "busy": True}
+            return {
+                "reply": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.",
+                "events": [],
+                "error": True,
+                "busy": True,
+            }
         s.busy = True
         s.turn += 1
         try:
@@ -162,7 +214,7 @@ class Shopper:
             try:
                 response = await self.llm.chat(system=SYSTEM, messages=s.messages, tools=TOOLS)
             except LLMError as exc:
-                del s.messages[start_len:]        # ისტორია თანმიმდევრული რჩება
+                del s.messages[start_len:]  # keep the history consistent
                 return {"reply": f"აგენტი დროებით მიუწვდომელია: {exc}", "events": s.events, "error": True}
             s.messages.append({"role": "assistant", "content": response.content})
             tool_uses = [b for b in response.content if b.type == "tool_use"]
@@ -174,30 +226,52 @@ class Shopper:
                 step = self._step_start(s, tu.name, tu.input)
                 out = await self._run_tool(s, tu.name, tu.input)
                 self._step_done(step, tu.name, tu.input, out)
-                self.service.audit.append(None, "shopper", f"tool:{tu.name}",
-                                          {"session": session_id, "input": tu.input,
-                                           "ok": out.get("ok", True) if isinstance(out, dict) else True})
-                results.append({"type": "tool_result", "tool_use_id": tu.id,
-                                "content": json.dumps(out, ensure_ascii=False, default=str),
-                                "is_error": isinstance(out, dict) and out.get("ok") is False})
+                self.service.audit.append(
+                    None,
+                    "shopper",
+                    f"tool:{tu.name}",
+                    {
+                        "session": session_id,
+                        "input": tu.input,
+                        "ok": out.get("ok", True) if isinstance(out, dict) else True,
+                    },
+                )
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tu.id,
+                        "content": json.dumps(out, ensure_ascii=False, default=str),
+                        "is_error": isinstance(out, dict) and out.get("ok") is False,
+                    }
+                )
             s.messages.append({"role": "user", "content": results})
         else:
             self.service.audit.append(None, "shopper", "loop_limit", {"session": session_id, "steps": max_steps})
             reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ნაბიჯების ლიმიტი ამოიწურა. საქმეს ადამიანს გადავცემ."
             s.events.append({"type": "loop_limit"})
-        return {"reply": reply, "events": s.events, "mandate_id": s.mandate_id,
-                "steps": [x for x in s.steps if x["turn"] == s.turn]}
+        return {
+            "reply": reply,
+            "events": s.events,
+            "mandate_id": s.mandate_id,
+            "steps": [x for x in s.steps if x["turn"] == s.turn],
+        }
 
     def steps_since(self, session_id: str, since: int = 0) -> dict:
         s = self.session(session_id)
         return {"steps": s.steps[since:], "next": len(s.steps), "busy": s.busy, "turn": s.turn}
 
-    # --- ცოცხალი ნაბიჯები (F05) ------------------------------------------------
+    # --- live steps (F05) -------------------------------------------------------
 
     def _step_start(self, s: Session, name: str, args: dict) -> dict:
-        step = {"i": len(s.steps), "turn": s.turn, "tool": name, "status": "running",
-                "label_ka": step_label(name, args, None), "result_ka": None,
-                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        step = {
+            "i": len(s.steps),
+            "turn": s.turn,
+            "tool": name,
+            "status": "running",
+            "label_ka": step_label(name, args, None),
+            "result_ka": None,
+            "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
         s.steps.append(step)
         return step
 
@@ -217,27 +291,57 @@ class Shopper:
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": f"არასწორი არგუმენტები: {exc}"}
 
-    async def _t_propose_mandate(self, s: Session, max_amount: float, categories: list[str], deadline: str,
-                                 require_cashback: bool, description_ka: str = "") -> dict:
-        terms = MandateTerms(max_amount=max_amount, categories=categories, deadline=date.fromisoformat(deadline),
-                             require_cashback=require_cashback, description_ka=description_ka,
-                             auto_approve_limit=min(self.service.s.AUTO_APPROVE_LIMIT, max_amount),
-                             auto_refund_limit=self.service.s.AUTO_REFUND_LIMIT)
+    async def _t_propose_mandate(
+        self,
+        s: Session,
+        max_amount: float,
+        categories: list[str],
+        deadline: str,
+        require_cashback: bool,
+        description_ka: str = "",
+    ) -> dict:
+        terms = MandateTerms(
+            max_amount=max_amount,
+            categories=categories,
+            deadline=date.fromisoformat(deadline),
+            require_cashback=require_cashback,
+            description_ka=description_ka,
+            auto_approve_limit=min(self.service.s.AUTO_APPROVE_LIMIT, max_amount),
+            auto_refund_limit=self.service.s.AUTO_REFUND_LIMIT,
+        )
         m = self.service.propose_mandate(terms)
         s.mandate_id = m.mandate_id
         s.events.append({"type": "mandate_draft", "mandate_id": m.mandate_id, "terms": terms.model_dump(mode="json")})
-        return {"ok": True, "mandate_id": m.mandate_id, "status": "მომხმარებლის ხელმოწერას ელოდება",
-                "terms": terms.model_dump(mode="json")}
+        return {
+            "ok": True,
+            "mandate_id": m.mandate_id,
+            "status": "მომხმარებლის ხელმოწერას ელოდება",
+            "terms": terms.model_dump(mode="json"),
+        }
 
-    async def _t_search_products(self, s: Session, query: str, max_price: Optional[float] = None) -> dict:
-        """სტრუქტურირებული ველები + რეალური ფასდაკლება, რომელიც ჩვენ დავთვალეთ (მაღაზიის ტექსტი არა)."""
+    async def _t_search_products(self, s: Session, query: str, max_price: float | None = None) -> dict:
+        """Typed fields + the real discount we computed (never merchant text)."""
         cmp = await self.service.compare_products(query, max_price)
         s.events.append({"type": "comparison", **cmp})
-        keep = ("merchant_id", "product_id", "name", "price", "old_price", "claimed_discount_pct",
-                "real_discount_pct", "discount_honest", "in_stock_claimed", "delivery_days", "promo_id")
-        return {"ok": True, "items": [{k: it[k] for k in keep} for it in cmp["items"]],
-                "blocked_merchants": cmp["blocked_merchants"],
-                "note": "in_stock_claimed მაღაზიის განცხადებაა; მარაგი მხოლოდ reserve-ით დასტურდება"}
+        keep = (
+            "merchant_id",
+            "product_id",
+            "name",
+            "price",
+            "old_price",
+            "claimed_discount_pct",
+            "real_discount_pct",
+            "discount_honest",
+            "in_stock_claimed",
+            "delivery_days",
+            "promo_id",
+        )
+        return {
+            "ok": True,
+            "items": [{k: it[k] for k in keep} for it in cmp["items"]],
+            "blocked_merchants": cmp["blocked_merchants"],
+            "note": "in_stock_claimed მაღაზიის განცხადებაა; მარაგი მხოლოდ reserve-ით დასტურდება",
+        }
 
     async def _t_get_product(self, s: Session, merchant_id: str, product_id: str) -> dict:
         res = await self.service.merchant_call(merchant_id, "get_product", {"product_id": product_id})
@@ -250,8 +354,9 @@ class Shopper:
         res = await self.service.merchant_call(merchant_id, "reserve", {"product_id": product_id, "qty": 1})
         if res.get("error") == "OUT_OF_STOCK":
             s.events.append({"type": "out_of_stock", "merchant_id": merchant_id, "product_id": product_id})
-            self.service.audit.append(None, merchant_id, "reserve_failed", {"product_id": product_id,
-                                                                            "error": "OUT_OF_STOCK"})
+            self.service.audit.append(
+                None, merchant_id, "reserve_failed", {"product_id": product_id, "error": "OUT_OF_STOCK"}
+            )
         return res
 
     async def _t_create_checkout(self, s: Session, merchant_id: str, reservation_id: str) -> dict:
@@ -260,8 +365,13 @@ class Shopper:
             return res
         s.checkouts[res["checkout_id"]] = {"merchant_id": merchant_id, "jwt": res["checkout_jwt"]}
         claims = mandates.jwt.decode(res["checkout_jwt"], options={"verify_signature": False})
-        return {"ok": True, "checkout_id": res["checkout_id"], "total": claims["total"],
-                "delivery_by": claims["delivery_by"], "items": claims["items"]}
+        return {
+            "ok": True,
+            "checkout_id": res["checkout_id"],
+            "total": claims["total"],
+            "delivery_by": claims["delivery_by"],
+            "items": claims["items"],
+        }
 
     async def _t_request_purchase(self, s: Session, checkout_id: str) -> dict:
         co = s.checkouts.get(checkout_id)
@@ -271,11 +381,27 @@ class Shopper:
             return {"ok": False, "error": "მანდატი არ არის"}
         order = await self.service.request_purchase(s.mandate_id, co["jwt"])
         d = order.decision
-        s.events.append({"type": "decision", "order_id": order.order_id, "outcome": d.outcome,
-                         "failed_rules": d.failed_rules, "reasons_ka": d.reasons_ka,
-                         "approval_url": order.approval_url, "state": order.state.value})
-        return {"ok": True, "order_id": order.order_id, "outcome": d.outcome, "state": order.state.value,
-                "failed_rules": d.failed_rules, "reasons_ka": d.reasons_ka,
-                "next": {"ALLOW": "მომხმარებელი TBC-ის გვერდზე ადასტურებს ბლოკს",
-                         "NEEDS_APPROVAL": "მომხმარებლის თანხმობას ველოდებით ეკრანზე",
-                         "DENY": "ყიდვა უარყოფილია; შეგიძლია სხვა ვარიანტი შესთავაზო იმავე მანდატით"}[d.outcome]}
+        s.events.append(
+            {
+                "type": "decision",
+                "order_id": order.order_id,
+                "outcome": d.outcome,
+                "failed_rules": d.failed_rules,
+                "reasons_ka": d.reasons_ka,
+                "approval_url": order.approval_url,
+                "state": order.state.value,
+            }
+        )
+        return {
+            "ok": True,
+            "order_id": order.order_id,
+            "outcome": d.outcome,
+            "state": order.state.value,
+            "failed_rules": d.failed_rules,
+            "reasons_ka": d.reasons_ka,
+            "next": {
+                "ALLOW": "მომხმარებელი TBC-ის გვერდზე ადასტურებს ბლოკს",
+                "NEEDS_APPROVAL": "მომხმარებლის თანხმობას ველოდებით ეკრანზე",
+                "DENY": "ყიდვა უარყოფილია; შეგიძლია სხვა ვარიანტი შესთავაზო იმავე მანდატით",
+            }[d.outcome],
+        }

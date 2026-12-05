@@ -1,4 +1,5 @@
-"""B13: audit log Postgres-ზე."""
+"""B13: audit log on Postgres."""
+
 from __future__ import annotations
 
 import threading
@@ -36,9 +37,9 @@ def test_filter_by_order(log):
     assert len(log.entries()) == 3
 
 
-@pytest.mark.parametrize("sql", ["UPDATE audit_log SET actor='evil' WHERE seq=1",
-                                 "DELETE FROM audit_log WHERE seq=1",
-                                 "TRUNCATE audit_log"])
+@pytest.mark.parametrize(
+    "sql", ["UPDATE audit_log SET actor='evil' WHERE seq=1", "DELETE FROM audit_log WHERE seq=1", "TRUNCATE audit_log"]
+)
 def test_append_only(log, sql):
     log.append("ORD-1", "policy", "x")
     with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
@@ -49,7 +50,7 @@ def test_append_only(log, sql):
 def test_tampering_detected_even_without_trigger(log):
     for i in range(3):
         log.append("ORD-1", "policy", "x", {"i": i})
-    log.conn.execute("ALTER TABLE audit_log DISABLE TRIGGER audit_no_update")   # თავდამსხმელს ტრიგერი გამორთო
+    log.conn.execute("ALTER TABLE audit_log DISABLE TRIGGER audit_no_update")  # an attacker disabled the trigger
     log.conn.execute("""UPDATE audit_log SET detail='{"i": 9}' WHERE seq=2""")
     assert log.verify_chain() == (False, 2)
 
@@ -63,9 +64,9 @@ def test_deleted_row_breaks_chain(log):
 
 
 def test_concurrent_writers_keep_chain(pg_schema):
-    """ოთხი ცალკე კავშირი (ოთხი „პროცესი“) ერთდროულად წერს: ჯაჭვი არ უნდა გაიყოს."""
+    """Four separate connections ("processes") write at once: the chain must not fork."""
     url, schema = pg_schema
-    AuditLog(connect(url, schema), threading.RLock())          # ცხრილის შექმნა
+    AuditLog(connect(url, schema), threading.RLock())  # create the table
     errors = []
 
     def writer(n):
@@ -73,7 +74,7 @@ def test_concurrent_writers_keep_chain(pg_schema):
             log = AuditLog(connect(url, schema), threading.RLock())
             for i in range(25):
                 log.append(f"ORD-{n}", "w", "x", {"i": i})
-        except Exception as exc:                                # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
     threads = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
@@ -89,7 +90,7 @@ def test_schema_idempotent(pg_schema):
     url, schema = pg_schema
     conn = connect(url, schema)
     AuditLog(conn, threading.RLock()).append(None, "a", "x")
-    log2 = AuditLog(conn, threading.RLock())               # მეორე გაშვება იმავე ბაზაზე
+    log2 = AuditLog(conn, threading.RLock())  # second start on the same database
     assert len(log2.entries()) == 1 and log2.verify_chain()[0]
 
 

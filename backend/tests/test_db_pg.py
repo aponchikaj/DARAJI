@@ -1,17 +1,18 @@
-"""B05: შეკვეთები, მანდატები, ფოტოები Postgres-ზე."""
+"""B05: orders, mandates, photos on Postgres."""
+
 from __future__ import annotations
 
 import threading
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime
 
 import psycopg
 import pytest
 
-from daraji_backend.contracts import (CheckoutClaims, CheckoutItem, Decision, MandateTerms, OpenMandate, Order,
-                       OrderState as S, Verdict)
+from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Decision, MandateTerms, OpenMandate, Order, Verdict
+from daraji_backend.contracts import OrderState as S
 from daraji_backend.orchestrator.db import DB
 
-NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -22,22 +23,46 @@ def db(pg_schema):
 
 
 def mandate(db, mid="MND-1"):
-    m = OpenMandate(mandate_id=mid, created_at=NOW, status="active", jwt="eyJ.x.y",
-                    terms=MandateTerms(max_amount=300, deadline=date(2026, 12, 11), description_ka="ყურსასმენი"))
+    m = OpenMandate(
+        mandate_id=mid,
+        created_at=NOW,
+        status="active",
+        jwt="eyJ.x.y",
+        terms=MandateTerms(max_amount=300, deadline=date(2026, 12, 11), description_ka="ყურსასმენი"),
+    )
     db.save_mandate(m)
     return m
 
 
 def order(oid="ORD-1", state=S.HELD, pay_id="emu1", mandate_id="MND-1"):
-    co = CheckoutClaims(checkout_id="CO-1", merchant_id="merchant_a", reservation_id="R-1", total=129.0,
-                        delivery_by=date(2026, 12, 7),
-                        items=[CheckoutItem(product_id="A-101", name="Sonic S1", category="headphones",
-                                            unit_price=129.0, old_price=159.0)])
-    return Order(order_id=oid, mandate_id=mandate_id, state=state, merchant_id="merchant_a", checkout_id="CO-1",
-                 checkout_jwt="jwt", checkout=co, total=129.0, pay_id=pay_id, created_at=NOW, updated_at=NOW,
-                 held_at=NOW, decision=Decision(outcome="ALLOW", failed_rules=[], reasons_ka=["კარგია"]),
-                 verdict=Verdict(product_match="match", damage="none", evidence_quality="clear", confidence=0.9),
-                 receipts=["r1", "r2"], history=[{"from": "A", "to": "B"}])
+    co = CheckoutClaims(
+        checkout_id="CO-1",
+        merchant_id="merchant_a",
+        reservation_id="R-1",
+        total=129.0,
+        delivery_by=date(2026, 12, 7),
+        items=[
+            CheckoutItem(product_id="A-101", name="Sonic S1", category="headphones", unit_price=129.0, old_price=159.0)
+        ],
+    )
+    return Order(
+        order_id=oid,
+        mandate_id=mandate_id,
+        state=state,
+        merchant_id="merchant_a",
+        checkout_id="CO-1",
+        checkout_jwt="jwt",
+        checkout=co,
+        total=129.0,
+        pay_id=pay_id,
+        created_at=NOW,
+        updated_at=NOW,
+        held_at=NOW,
+        decision=Decision(outcome="ALLOW", failed_rules=[], reasons_ka=["კარგია"]),
+        verdict=Verdict(product_match="match", damage="none", evidence_quality="clear", confidence=0.9),
+        receipts=["r1", "r2"],
+        history=[{"from": "A", "to": "B"}],
+    )
 
 
 def test_mandate_roundtrip(db):
@@ -143,7 +168,7 @@ def test_data_survives_restart(pg_schema):
     d1.save_order(order())
     d1.audit.append("ORD-1", "policy", "x")
     d1.close()
-    d2 = DB(*pg_schema)                       # „სერვერის გადატვირთვა“
+    d2 = DB(*pg_schema)  # "server restart"
     assert d2.get_order("ORD-1").state == S.HELD
     assert d2.audit.verify_chain() == (True, None) and len(d2.audit.entries()) == 1
     assert d2.next_id("order") == 1001

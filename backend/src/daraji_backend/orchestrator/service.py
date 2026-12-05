@@ -1,20 +1,22 @@
-"""Orchestrator-ის ბიზნეს-ლოგიკა. API (main.py) და აგენტის tool-ები მხოლოდ ამ კლასს იძახებენ.
+"""Orchestrator business logic. The API (orchestrator/app.py) and agent tools only call this class.
 
-ფულზე ყველა მოქმედება PolicyGateway-ში გადის; აქ მხოლოდ მდგომარეობები, ტაიმერები და თანმიმდევრობა.
+Every money action goes through PolicyGateway; here we only handle states, timers and ordering.
 """
+
 from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Protocol
 
 from daraji_backend.ap2 import mandates
 from daraji_backend.ap2.bundle import build_bundle
 from daraji_backend.config import Settings
-from daraji_backend.contracts import (MandateTerms, OpenMandate, Order, OrderState as S, SettlementAction,
-                       Verdict)
+from daraji_backend.contracts import MandateTerms, OpenMandate, Order, SettlementAction, Verdict
+from daraji_backend.contracts import OrderState as S
 from daraji_backend.orchestrator import state
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
@@ -43,9 +45,15 @@ class ServiceError(Exception):
 
 
 class Daraji:
-    def __init__(self, db: DB, gateway: PolicyGateway, merchants: dict[str, MerchantClient],
-                 inspector: Optional[Inspector], settings: Settings,
-                 clock: Callable[[], datetime] = state.now):
+    def __init__(
+        self,
+        db: DB,
+        gateway: PolicyGateway,
+        merchants: dict[str, MerchantClient],
+        inspector: Inspector | None,
+        settings: Settings,
+        clock: Callable[[], datetime] = state.now,
+    ):
         self.db = db
         self.audit = db.audit
         self.gateway = gateway
@@ -73,35 +81,39 @@ class Daraji:
         self.db.save_order(order)
         self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
 
-    # =================================================================== მანდატი
+    # =================================================================== mandate
 
     def propose_mandate(self, terms: MandateTerms) -> OpenMandate:
-        """აგენტი ადგენს მონახაზს; ხელს მომხმარებელი აწერს confirm_mandate-ით (UI)."""
-        m = OpenMandate(mandate_id=f"MND-{self.db.next_id('mandate')}", terms=terms, status="draft",
-                        created_at=self.clock())
+        """The agent drafts the mandate; the user signs it with confirm_mandate (UI)."""
+        m = OpenMandate(
+            mandate_id=f"MND-{self.db.next_id('mandate')}", terms=terms, status="draft", created_at=self.clock()
+        )
         self.db.save_mandate(m)
-        self.audit.append(None, "shopper", "mandate_proposed", {"mandate_id": m.mandate_id, **terms.model_dump(mode="json")})
+        self.audit.append(
+            None, "shopper", "mandate_proposed", {"mandate_id": m.mandate_id, **terms.model_dump(mode="json")}
+        )
         return m
 
-    def confirm_mandate(self, mandate_id: str, terms: Optional[MandateTerms] = None) -> OpenMandate:
+    def confirm_mandate(self, mandate_id: str, terms: MandateTerms | None = None) -> OpenMandate:
         m = self.db.get_mandate(mandate_id)
         if not m or m.status != "draft":
             raise ServiceError("მანდატი ვერ მოიძებნა ან უკვე დადასტურებულია", 404)
-        if terms:                       # მომხმარებელს UI-ში ციფრების შესწორება შეუძლია
+        if terms:  # the user may adjust the numbers in the UI
             m.terms = terms
         deadline_end = datetime.combine(m.terms.deadline, datetime.max.time(), tzinfo=self.clock().tzinfo)
         exp_seconds = max(int((deadline_end - self.clock()).total_seconds()), 3600)
         m.jwt = mandates.sign_open_mandate(m.mandate_id, m.terms.model_dump(mode="json"), exp_seconds)
         m.status = "active"
         self.db.save_mandate(m)
-        self.audit.append(None, "human", "mandate_signed", {"mandate_id": m.mandate_id,
-                                                            "hash": mandates.sha256_hex(m.jwt)})
+        self.audit.append(
+            None, "human", "mandate_signed", {"mandate_id": m.mandate_id, "hash": mandates.sha256_hex(m.jwt)}
+        )
         return m
 
-    # =================================================================== ყიდვა
+    # =================================================================== purchase
 
     async def request_purchase(self, mandate_id: str, checkout_jwt: str) -> Order:
-        """აგენტის ერთადერთი „ფულის" tool. გადაწყვეტილებას Policy engine იღებს."""
+        """The agent's only "money" tool. The Policy engine decides."""
         async with self._lock:
             mandate = self.db.get_mandate(mandate_id)
             if not mandate or mandate.status != "active":
@@ -112,14 +124,27 @@ class Daraji:
             has_active_payment = any(o.state in ACTIVE_PAYMENT_STATES for o in siblings)
 
             order_id = f"ORD-{self.db.next_id('order')}"
-            self.audit.append(order_id, "shopper", "request_purchase",
-                              {"mandate_id": mandate_id, "checkout_hash": mandates.checkout_hash(checkout_jwt)})
+            self.audit.append(
+                order_id,
+                "shopper",
+                "request_purchase",
+                {"mandate_id": mandate_id, "checkout_hash": mandates.checkout_hash(checkout_jwt)},
+            )
             decision, claims = await self.gateway.evaluate(mandate, checkout_jwt, has_active_payment, order_id)
             now = self.clock()
-            order = Order(order_id=order_id, mandate_id=mandate_id, state=S.MANDATE_SET,
-                          merchant_id=claims.merchant_id, checkout_id=claims.checkout_id,
-                          checkout_jwt=checkout_jwt, checkout=claims, total=claims.total, decision=decision,
-                          created_at=now, updated_at=now)
+            order = Order(
+                order_id=order_id,
+                mandate_id=mandate_id,
+                state=S.MANDATE_SET,
+                merchant_id=claims.merchant_id,
+                checkout_id=claims.checkout_id,
+                checkout_jwt=checkout_jwt,
+                checkout=claims,
+                total=claims.total,
+                decision=decision,
+                created_at=now,
+                updated_at=now,
+            )
             self._move(order, S.CHECKOUT_READY, "policy", "signed checkout received")
 
             if decision.outcome == "DENY":
@@ -137,7 +162,7 @@ class Daraji:
         except TbcError as exc:
             order.warning = f"TBC create: {exc}"
             self.db.save_order(order)
-            raise ServiceError(f"გადახდის შექმნა ვერ მოხერხდა: {exc.problem.get('detail') or exc}", 502)
+            raise ServiceError(f"გადახდის შექმნა ვერ მოხერხდა: {exc.problem.get('detail') or exc}", 502) from exc
         order.payment_created_at = self.clock()
         self._move(order, S.PAYMENT_CREATED, "policy", "preAuth payment created")
 
@@ -148,8 +173,9 @@ class Daraji:
                 raise ServiceError(f"შეკვეთა {order.state.value} მდგომარეობაშია, დასადასტურებელი არაფერია")
             mandate = self.db.get_mandate(order.mandate_id)
             self.audit.append(order_id, "human", "human_approve", {"total": order.total})
-            res = await self.merchant_call(order.merchant_id, "reservation_status",
-                                           {"reservation_id": order.checkout.reservation_id})
+            res = await self.merchant_call(
+                order.merchant_id, "reservation_status", {"reservation_id": order.checkout.reservation_id}
+            )
             if not res.get("active"):
                 self._move(order, S.DENIED, "policy", "reservation expired while waiting for approval")
                 raise ServiceError("დაჯავშნის ვადა გავიდა დადასტურების ლოდინში. აგენტი ხელახლა დაჯავშნის.")
@@ -167,12 +193,13 @@ class Daraji:
             return order
 
     async def _release_reservation(self, order: Order) -> None:
-        await self.merchant_call(order.merchant_id, "release_reservation",
-                                 {"reservation_id": order.checkout.reservation_id})
+        await self.merchant_call(
+            order.merchant_id, "release_reservation", {"reservation_id": order.checkout.reservation_id}
+        )
 
-    # =================================================================== გადახდის სტატუსი
+    # =================================================================== payment status
 
-    async def on_callback(self, pay_id: str) -> Optional[Order]:
+    async def on_callback(self, pay_id: str) -> Order | None:
         order = self.db.get_order_by_pay_id(pay_id)
         if not order:
             self.audit.append(None, "payments", "tbc_callback_unknown", {"payId": pay_id})
@@ -180,7 +207,7 @@ class Daraji:
         return await self.refresh_payment(order.order_id, "callback")
 
     async def refresh_payment(self, order_id: str, source: str = "poll") -> Order:
-        """idempotent: მეორე callback მდგომარეობას აღარ ცვლის, მაგრამ log-ში იწერება."""
+        """Idempotent: a second callback does not change the state, but it is logged."""
         async with self._lock:
             order = self._order(order_id)
             if order.state != S.PAYMENT_CREATED:
@@ -193,19 +220,22 @@ class Daraji:
                 order.held_at = self.clock()
                 self._move(order, S.HELD, "payments", f"TBC {payment.status}")
                 receipt = order.receipts[-1] if order.receipts else ""
-                res = await self.merchant_call(order.merchant_id, "confirm_order",
-                                               {"checkout_id": order.checkout_id, "payment_receipt": receipt})
+                res = await self.merchant_call(
+                    order.merchant_id, "confirm_order", {"checkout_id": order.checkout_id, "payment_receipt": receipt}
+                )
                 order.merchant_order_id = res.get("order_id")
                 self.db.save_order(order)
                 self.audit.append(order_id, order.merchant_id, "order_confirmed", res)
             elif payment.status in ("Failed", "Expired"):
-                self._move(order, S.PAYMENT_FAILED, "payments", f"TBC {payment.status} {payment.result_code or ''}".strip())
+                self._move(
+                    order, S.PAYMENT_FAILED, "payments", f"TBC {payment.status} {payment.result_code or ''}".strip()
+                )
                 await self._release_reservation(order)
             else:
                 self.db.save_order(order)
             return order
 
-    # =================================================================== მიწოდება
+    # =================================================================== delivery
 
     async def sync_delivery(self, order: Order) -> None:
         if order.delivered_at or not order.merchant_order_id:
@@ -221,12 +251,15 @@ class Daraji:
             order = self._order(order_id)
             if order.state != S.HELD or not order.merchant_order_id:
                 raise ServiceError("ჩაბარება შესაძლებელია მხოლოდ დაბლოკილ შეკვეთაზე")
-            await self.merchant_call(order.merchant_id, "demo_set_status",
-                                     {"order_id": order.merchant_order_id, "status": "delivered", "damaged": damaged})
+            await self.merchant_call(
+                order.merchant_id,
+                "demo_set_status",
+                {"order_id": order.merchant_order_id, "status": "delivered", "damaged": damaged},
+            )
             await self.sync_delivery(order)
             return order
 
-    # =================================================================== ჩაბარების შემდეგ
+    # =================================================================== after delivery
 
     async def confirm_ok(self, order_id: str) -> Order:
         async with self._lock:
@@ -234,11 +267,13 @@ class Daraji:
             if order.state != S.HELD or not order.delivered_at:
                 raise ServiceError("დადასტურება შესაძლებელია ჩაბარებული, დაბლოკილი შეკვეთისთვის")
             self.audit.append(order_id, "human", "user_confirmed_ok", {})
-            await self._execute(order, SettlementAction(kind="capture_full", reasons_ka=["მყიდველმა დაადასტურა"]), "human")
+            await self._execute(
+                order, SettlementAction(kind="capture_full", reasons_ka=["მყიდველმა დაადასტურა"]), "human"
+            )
             return order
 
     async def submit_photos(self, order_id: str, photos: list[tuple[bytes, str]], complaint: str = "") -> dict:
-        """photos: [(bytes, media_type)]. ვერდიქტამდე სამი შემოწმება კოდში, LLM-ის გარეშე."""
+        """photos: [(bytes, media_type)]. Three code checks run before the verdict, without the LLM."""
         async with self._lock:
             order = self._order(order_id)
             if order.state not in (S.HELD, S.INSPECTING) or order.pending_offer is not None:
@@ -248,7 +283,7 @@ class Daraji:
             signals = []
             if not order.delivered_at:
                 signals.append("order_not_delivered")
-            if order.state == S.HELD:                       # ახალი საჩივარი (არა დამატებითი ფოტო)
+            if order.state == S.HELD:  # a new complaint (not an extra photo for the same one)
                 order.complaint_count += 1
                 if order.complaint_count > 1:
                     signals.append("repeat_complaint")
@@ -266,32 +301,48 @@ class Daraji:
             order.inspection_attempts += 1
             if order.state == S.HELD:
                 self._move(order, S.INSPECTING, "human", complaint or "photo uploaded")
-            self.audit.append(order_id, "human", "photos_uploaded",
-                              {"count": len(photos), "attempt": order.inspection_attempts,
-                               "complaint": complaint, "fraud_signals": signals,
-                               "sha256": [hashlib.sha256(d).hexdigest() for d, _ in photos]})
+            self.audit.append(
+                order_id,
+                "human",
+                "photos_uploaded",
+                {
+                    "count": len(photos),
+                    "attempt": order.inspection_attempts,
+                    "complaint": complaint,
+                    "fraud_signals": signals,
+                    "sha256": [hashlib.sha256(d).hexdigest() for d, _ in photos],
+                },
+            )
 
             verdict = await self._inspect(order, photos)
             if verdict is None:
-                action = SettlementAction(kind="human_review", reasons_ka=["Inspector-მა ორჯერ არავალიდური პასუხი დააბრუნა"])
+                action = SettlementAction(
+                    kind="human_review", reasons_ka=["Inspector-მა ორჯერ არავალიდური პასუხი დააბრუნა"]
+                )
             else:
-                action = settlement.decide(verdict, total=order.total,
-                                           auto_refund_limit=self._mandate_terms(order).auto_refund_limit,
-                                           attempt=order.inspection_attempts, fraud_signals=order.fraud_signals,
-                                           minor_discount_pct=self.s.PARTIAL_CAPTURE_DISCOUNT_PERCENT,
-                                           min_confidence=self.s.INSPECTOR_MIN_CONFIDENCE)
+                action = settlement.decide(
+                    verdict,
+                    total=order.total,
+                    auto_refund_limit=self._mandate_terms(order).auto_refund_limit,
+                    attempt=order.inspection_attempts,
+                    fraud_signals=order.fraud_signals,
+                    minor_discount_pct=self.s.PARTIAL_CAPTURE_DISCOUNT_PERCENT,
+                    min_confidence=self.s.INSPECTOR_MIN_CONFIDENCE,
+                )
             self.audit.append(order_id, "policy", "settlement_decision", action.model_dump())
             await self._execute(order, action, "policy")
             return {"order": order, "verdict": verdict, "action": action}
 
-    async def _inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Optional[Verdict]:
+    async def _inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict | None:
         if not self.inspector:
             raise ServiceError("Inspector არ არის კონფიგურირებული", 503)
-        for attempt in (1, 2):                          # ერთი გამეორება, შემდეგ HUMAN_REVIEW
+        for attempt in (1, 2):  # one retry, then HUMAN_REVIEW
             try:
                 verdict = await self.inspector.inspect(order, photos)
             except InvalidVerdict as exc:
-                self.audit.append(order.order_id, "inspector", "verdict_invalid", {"attempt": attempt, "error": str(exc)})
+                self.audit.append(
+                    order.order_id, "inspector", "verdict_invalid", {"attempt": attempt, "error": str(exc)}
+                )
                 continue
             order.verdict = verdict
             self.db.save_order(order)
@@ -316,8 +367,8 @@ class Daraji:
                 self._move(order, S.HUMAN_REVIEW, "human", "discount declined")
             return order
 
-    async def human_decision(self, order_id: str, action: str, amount: Optional[float] = None) -> Order:
-        """ადამიანის კონსოლი: სრული ჩამოჭრა, ნაწილობრივი ჩამოჭრა (თანხით), ბლოკის მოხსნა."""
+    async def human_decision(self, order_id: str, action: str, amount: float | None = None) -> Order:
+        """Human console: full capture, partial capture (with amount), release."""
         async with self._lock:
             order = self._order(order_id)
             if order.state != S.HUMAN_REVIEW:
@@ -332,8 +383,8 @@ class Daraji:
             return order
 
     async def _execute(self, order: Order, action: SettlementAction, actor: str) -> None:
-        """Policy-ის გადაწყვეტილება → TBC → მდგომარეობა. TBC-ის 4xx/5xx-ზე მდგომარეობა არ იცვლება."""
-        captured_already = order.tbc_status == "Succeeded"     # preAuth-ის გარეშე sandbox
+        """Policy decision -> TBC -> state. On a TBC 4xx/5xx the state does not change."""
+        captured_already = order.tbc_status == "Succeeded"  # sandbox without preAuth
         try:
             if action.kind == "capture_full":
                 if not captured_already:
@@ -360,15 +411,17 @@ class Daraji:
         except TbcError as exc:
             order.warning = f"{action.kind} ჩავარდა: {exc}"
             self.db.save_order(order)
-            raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502)
+            raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502) from exc
 
-    # =================================================================== ტაიმერები
+    # =================================================================== timers
 
     async def tick(self) -> None:
-        """ფონური ციკლი (ყოველ TBC_POLL_INTERVAL_SECONDS-ში): polling, მიწოდება, ორი ტაიმერი."""
+        """Background loop (every TBC_POLL_INTERVAL_SECONDS): polling, delivery, the two timers."""
         now = self.clock()
         for order in self.db.list_orders({S.PAYMENT_CREATED}):
-            if order.payment_created_at and now - order.payment_created_at > timedelta(minutes=self.s.TBC_EXPIRATION_MINUTES + 1):
+            if order.payment_created_at and now - order.payment_created_at > timedelta(
+                minutes=self.s.TBC_EXPIRATION_MINUTES + 1
+            ):
                 self.audit.append(order.order_id, "payments", "poll_timeout", {})
             try:
                 await self.refresh_payment(order.order_id, "poll")
@@ -380,17 +433,33 @@ class Daraji:
             try:
                 if order.delivered_at and now - order.delivered_at >= timedelta(hours=self.s.AUTO_CAPTURE_HOURS):
                     async with self._lock:
-                        await self._execute(order, SettlementAction(kind="capture_full",
-                                                                    reasons_ka=[f"ჩაბარებიდან {self.s.AUTO_CAPTURE_HOURS:.0f} სთ, საჩივარი არ შემოსულა"]), "timer")
-                elif not order.delivered_at and order.held_at and now - order.held_at >= timedelta(days=self.s.HOLD_MAX_DAYS):
+                        await self._execute(
+                            order,
+                            SettlementAction(
+                                kind="capture_full",
+                                reasons_ka=[f"ჩაბარებიდან {self.s.AUTO_CAPTURE_HOURS:.0f} სთ, საჩივარი არ შემოსულა"],
+                            ),
+                            "timer",
+                        )
+                elif (
+                    not order.delivered_at
+                    and order.held_at
+                    and now - order.held_at >= timedelta(days=self.s.HOLD_MAX_DAYS)
+                ):
                     async with self._lock:
-                        await self._execute(order, SettlementAction(kind="release",
-                                                                    reasons_ka=[f"ბლოკიდან {self.s.HOLD_MAX_DAYS:.0f} დღე, ნივთი არ ჩაბარდა"]), "timer")
+                        await self._execute(
+                            order,
+                            SettlementAction(
+                                kind="release",
+                                reasons_ka=[f"ბლოკიდან {self.s.HOLD_MAX_DAYS:.0f} დღე, ნივთი არ ჩაბარდა"],
+                            ),
+                            "timer",
+                        )
             except ServiceError:
-                pass        # warning უკვე შეკვეთაზეა; შემდეგ tick-ზე თავიდან ვცდით
+                pass  # the warning is already on the order; the next tick retries
 
     async def fast_forward(self, order_id: str, timer: str) -> Order:
-        """დემოს ღილაკი: ტაიმერს აჩქარებს და tick-ს მაშინვე უშვებს."""
+        """Demo button: fast-forward a timer and run tick right away."""
         order = self._order(order_id)
         if order.state != S.HELD:
             raise ServiceError("ტაიმერები მხოლოდ HELD მდგომარეობაში მუშაობს")
@@ -409,12 +478,12 @@ class Daraji:
         await self.tick()
         return self._order(order_id)
 
-    # =================================================================== შედარება (F06)
+    # =================================================================== comparison (F06)
 
-    async def compare_products(self, query: str = "", max_price: Optional[float] = None) -> dict:
-        """ორივე მაღაზიის პროდუქტები ერთ სიაში: განცხადებული და რეალური ფასდაკლება (30-დღიანი მედიანით).
+    async def compare_products(self, query: str = "", max_price: float | None = None) -> dict:
+        """Both merchants' products in one list: claimed vs real discount (30-day median).
 
-        მარაგი აქ მაღაზიის განცხადებაა; სიმართლე მხოლოდ დაჯავშნისას ირკვევა.
+        Stock here is the merchant's claim; the truth only shows on reserve.
         """
         items, blocked, errors = [], [], {}
         for mid in self.merchants:
@@ -429,29 +498,36 @@ class Daraji:
             for p in res.get("products", []):
                 history = rules.price_history(mid, p["id"])
                 claimed, real, median = rules.real_discount(p["price"], p.get("old_price"), history)
-                honest = None if not p.get("old_price") else (
-                    real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
-                items.append({
-                    "merchant_id": mid, "merchant_name": MERCHANT_NAMES.get(mid, mid),
-                    "product_id": p["id"], "name": p["name"], "category": p.get("category"),
-                    "price": p["price"], "old_price": p.get("old_price"),
-                    "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,
-                    "real_discount_pct": None if real is None else max(round(real), 0),
-                    "median_30d": None if median is None else round(median, 2),
-                    "discount_honest": honest,
-                    "in_stock_claimed": p.get("in_stock"), "delivery_days": p.get("delivery_days"),
-                    "promo_id": p.get("promo_id"),
-                })
+                honest = (
+                    None if not p.get("old_price") else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
+                )
+                items.append(
+                    {
+                        "merchant_id": mid,
+                        "merchant_name": MERCHANT_NAMES.get(mid, mid),
+                        "product_id": p["id"],
+                        "name": p["name"],
+                        "category": p.get("category"),
+                        "price": p["price"],
+                        "old_price": p.get("old_price"),
+                        "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,
+                        "real_discount_pct": None if real is None else max(round(real), 0),
+                        "median_30d": None if median is None else round(median, 2),
+                        "discount_honest": honest,
+                        "in_stock_claimed": p.get("in_stock"),
+                        "delivery_days": p.get("delivery_days"),
+                        "promo_id": p.get("promo_id"),
+                    }
+                )
         items.sort(key=lambda x: x["price"])
-        return {"query": query, "max_price": max_price, "items": items, "blocked_merchants": blocked,
-                "errors": errors}
+        return {"query": query, "max_price": max_price, "items": items, "blocked_merchants": blocked, "errors": errors}
 
-    # =================================================================== დემოს reset (F13, D08)
+    # =================================================================== demo reset (F13, D08)
 
     async def demo_reset(self) -> dict:
-        """ახალი schema ცარიელი ცხრილებით; მაღაზიების მარაგი თავიდან; დაბლოკილი მაღაზიები იხსნება.
+        """New schema with empty tables; merchant stock reset; blocked merchants unblocked.
 
-        audit log არ იშლება: ძველი ჯაჭვი ძველ schema-ში რჩება, ახალი კი მის ბოლო ჰეშს იმოწმებს.
+        The audit log is never deleted: the old chain stays in the old schema and the new one records its last hash.
         """
         if not self.s.DEMO_RESET_ENABLED:
             raise ServiceError("დემოს reset გამორთულია (DEMO_RESET_ENABLED=false)", 403)
@@ -464,15 +540,24 @@ class Daraji:
             merchants = {mid: await self.merchant_call(mid, "demo_reset", {}) for mid in self.merchants}
             self.gateway.blocked_merchants.clear()
             self.db.switch_schema(new_schema)
-            self.audit.append(None, "human", "demo_reset", {"previous_schema": old_schema,
-                                                             "previous_entries": count + 1,
-                                                             "previous_last_hash": last})
-            return {"ok": True, "schema": new_schema, "previous_schema": old_schema,
-                    "previous_last_hash": last, "merchants": merchants}
+            self.audit.append(
+                None,
+                "human",
+                "demo_reset",
+                {"previous_schema": old_schema, "previous_entries": count + 1, "previous_last_hash": last},
+            )
+            return {
+                "ok": True,
+                "schema": new_schema,
+                "previous_schema": old_schema,
+                "previous_last_hash": last,
+                "merchants": merchants,
+            }
 
-    # =================================================================== მტკიცებულებები
+    # =================================================================== evidence
 
     def evidence_bundle(self, order_id: str) -> dict:
         order = self._order(order_id)
-        return build_bundle(order, self.db.get_mandate(order.mandate_id), self.db.photos(order_id),
-                            self.audit.entries(order_id))
+        return build_bundle(
+            order, self.db.get_mandate(order.mandate_id), self.db.photos(order_id), self.audit.entries(order_id)
+        )

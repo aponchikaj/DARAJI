@@ -1,4 +1,5 @@
-"""Inspector: ფოტოს ადარებს შეკვეთას და აბრუნებს მკაცრ JSON ვერდიქტს. ფულზე არაფერს წყვეტს."""
+"""Inspector: compares photos with the order and returns a strict JSON verdict. Decides nothing about money."""
+
 from __future__ import annotations
 
 from pydantic import ValidationError
@@ -39,7 +40,7 @@ def _describe(order: Order) -> str:
 class LLMInspector:
     def __init__(self, llm: LLM, catalog_lookup=None):
         self.llm = llm
-        self.catalog_lookup = catalog_lookup     # (merchant_id, product_id) -> {"model","color"}
+        self.catalog_lookup = catalog_lookup  # (merchant_id, product_id) -> {"model","color"}
 
     async def inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict:
         extra = ""
@@ -47,8 +48,12 @@ class LLMInspector:
             info = self.catalog_lookup(order.merchant_id, order.checkout.items[0].product_id) or {}
             extra = f" მოდელი: {info.get('model', '?')}, ფერი: {info.get('color', '?')}."
         try:
-            data = await self.llm.json_from_images(system=SYSTEM, prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
-                                                   images=photos, schema=VERDICT_SCHEMA)
+            data = await self.llm.json_from_images(
+                system=SYSTEM,
+                prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
+                images=photos,
+                schema=VERDICT_SCHEMA,
+            )
             data["confidence"] = min(max(float(data.get("confidence", 0)), 0.0), 1.0)
             return Verdict.model_validate(data)
         except (LLMError, ValidationError, ValueError) as exc:
@@ -56,25 +61,51 @@ class LLMInspector:
 
 
 class MockInspector:
-    """დეტერმინისტული ვერდიქტი ფაილის შიგთავსის მარკერიდან: demo_assets-ის ფოტოებისთვის და ტესტებისთვის.
+    """Deterministic verdict from a marker in the file bytes: for demo_assets photos and tests.
 
-    მარკერი ფოტოს ბაიტებშია (b"DARAJI:broken" და ა.შ.), ან ვერდიქტი პირდაპირ გადაეცემა next_verdicts-ით.
+    The marker is in the photo bytes (b"DARAJI:broken" etc.), or verdicts are queued in next_verdicts.
     """
+
     PRESETS = {
-        "ok": Verdict(product_match="match", damage="none", evidence_quality="clear", confidence=0.95,
-                      findings_ka=["ნივთი მთელია და შეკვეთას ემთხვევა"]),
-        "broken": Verdict(product_match="match", damage="major", evidence_quality="clear", confidence=0.92,
-                          findings_ka=["მარჯვენა ბუდე გაბზარულია"]),
-        "minor": Verdict(product_match="match", damage="minor", evidence_quality="clear", confidence=0.9,
-                         findings_ka=["კორპუსზე მცირე ნაკაწრია"]),
-        "blurry": Verdict(product_match="cannot_tell", damage="cannot_tell", evidence_quality="unclear",
-                          confidence=0.3, missing_evidence_ka=["გადაიღეთ ყუთის ეტიკეტი ახლოდან", "გადაიღეთ ორივე ბუდე კარგ შუქზე"]),
-        "wrong": Verdict(product_match="mismatch", damage="none", evidence_quality="clear", confidence=0.9,
-                         findings_ka=["ფოტოზე სხვა მოდელია"]),
+        "ok": Verdict(
+            product_match="match",
+            damage="none",
+            evidence_quality="clear",
+            confidence=0.95,
+            findings_ka=["ნივთი მთელია და შეკვეთას ემთხვევა"],
+        ),
+        "broken": Verdict(
+            product_match="match",
+            damage="major",
+            evidence_quality="clear",
+            confidence=0.92,
+            findings_ka=["მარჯვენა ბუდე გაბზარულია"],
+        ),
+        "minor": Verdict(
+            product_match="match",
+            damage="minor",
+            evidence_quality="clear",
+            confidence=0.9,
+            findings_ka=["კორპუსზე მცირე ნაკაწრია"],
+        ),
+        "blurry": Verdict(
+            product_match="cannot_tell",
+            damage="cannot_tell",
+            evidence_quality="unclear",
+            confidence=0.3,
+            missing_evidence_ka=["გადაიღეთ ყუთის ეტიკეტი ახლოდან", "გადაიღეთ ორივე ბუდე კარგ შუქზე"],
+        ),
+        "wrong": Verdict(
+            product_match="mismatch",
+            damage="none",
+            evidence_quality="clear",
+            confidence=0.9,
+            findings_ka=["ფოტოზე სხვა მოდელია"],
+        ),
     }
 
     def __init__(self):
-        self.next_verdicts: list[Verdict | None] = []   # None → InvalidVerdict (არავალიდური JSON-ის სიმულაცია)
+        self.next_verdicts: list[Verdict | None] = []  # None -> InvalidVerdict (simulates invalid JSON)
 
     async def inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict:
         if self.next_verdicts:

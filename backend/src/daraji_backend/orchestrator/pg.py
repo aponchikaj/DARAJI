@@ -1,4 +1,5 @@
-"""Postgres-ის კავშირი (ლოკალური ან Supabase)."""
+"""Postgres connection (local or Supabase)."""
+
 from __future__ import annotations
 
 import re
@@ -21,9 +22,9 @@ def use_schema(conn: psycopg.Connection, schema: str) -> None:
 
 
 def connect(url: str, schema: str = "public") -> psycopg.Connection:
-    """autocommit: ყოველი ბრძანება თავისთავად commit-დება; რამდენიმე ბრძანება → conn.transaction().
+    """autocommit: every statement commits on its own; several statements -> conn.transaction().
 
-    prepare_threshold=None: Supabase-ის pooler (transaction mode) prepared statement-ებს ვერ იტანს.
+    prepare_threshold=None: the Supabase pooler (transaction mode) cannot handle prepared statements.
     """
     validate_schema(schema)
     conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)

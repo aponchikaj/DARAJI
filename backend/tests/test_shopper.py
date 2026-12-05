@@ -1,4 +1,5 @@
-"""Shopper-ის tool loop სკრიპტირებული LLM-ით: მატყუარა მაღაზია → პატიოსანზე გადასვლა."""
+"""Shopper tool loop with a scripted LLM: lying merchant -> switch to the honest one."""
+
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -30,11 +31,21 @@ class ScriptedLLM:
 
 async def test_shopper_switches_merchant_and_never_pays_itself(h):
     deadline = (date.today() + timedelta(days=5)).isoformat()
-    llm = ScriptedLLM([
-        msg(tool("propose_mandate", max_amount=300, categories=["headphones"], deadline=deadline,
-                 require_cashback=False, description_ka="ყურსასმენი 300 ლარამდე")),
-        msg(NS(type="text", text="მანდატი მზადაა, დაადასტურე."), stop="end_turn"),
-    ])
+    llm = ScriptedLLM(
+        [
+            msg(
+                tool(
+                    "propose_mandate",
+                    max_amount=300,
+                    categories=["headphones"],
+                    deadline=deadline,
+                    require_cashback=False,
+                    description_ka="ყურსასმენი 300 ლარამდე",
+                )
+            ),
+            msg(NS(type="text", text="მანდატი მზადაა, დაადასტურე."), stop="end_turn"),
+        ]
+    )
     shopper = Shopper(h.service, llm)
     out = await shopper.chat("s1", "ყურსასმენი მინდა, 300 ლარამდე, პარასკევამდე")
     draft = out["events"][0]

@@ -1,4 +1,5 @@
-"""B15: საჩივარი ამ შეკვეთაზე პირველია + ატვირთვის აკრძალული მდგომარეობები."""
+"""B15: the complaint on this order is the first one + states where upload is refused."""
+
 from __future__ import annotations
 
 import pytest
@@ -15,7 +16,7 @@ async def test_extra_photos_in_same_complaint_are_not_a_new_complaint(h):
     order = await h.held()
     await h.service.demo_deliver(order.order_id)
     await upload(h, order.order_id, "blurry", b"1")
-    res = await upload(h, order.order_id, "ok", b"2")            # იგივე საჩივარი, უკეთესი კადრი
+    res = await upload(h, order.order_id, "ok", b"2")  # same complaint, better shot
     assert res["order"].complaint_count == 1
     assert "repeat_complaint" not in res["order"].fraud_signals
     assert res["order"].state == S.CAPTURED
@@ -25,14 +26,14 @@ async def test_second_complaint_on_same_order_goes_to_human(h):
     order = await h.held()
     await h.service.demo_deliver(order.order_id)
     await upload(h, order.order_id, "blurry", b"1")
-    # მდგომარეობა გარედან დაბრუნდა HELD-ში (ხელით ბაზაში ან მომავალი ბაგი)
+    # state was put back to HELD from outside (manual DB edit or a future bug)
     o = h.service.db.get_order(order.order_id)
     o.state = S.HELD
     h.service.db.save_order(o)
     res = await upload(h, order.order_id, "broken", b"2")
     assert "repeat_complaint" in res["order"].fraud_signals
     assert res["order"].state == S.HUMAN_REVIEW
-    assert (await h.tbc_status(order.pay_id))["status"] == "WaitingConfirm"     # ავტომატური დაბრუნება არ მოხდა
+    assert (await h.tbc_status(order.pay_id))["status"] == "WaitingConfirm"  # no automatic release happened
 
 
 async def test_complaint_before_delivery_is_fraud_signal(h):
@@ -77,6 +78,6 @@ async def test_declined_offer_goes_to_human_and_blocks_upload(h):
 
 
 async def test_no_upload_before_payment_held(h):
-    order = await h.buy("A-101")                    # PAYMENT_CREATED
+    order = await h.buy("A-101")  # PAYMENT_CREATED
     with pytest.raises(ServiceError):
         await upload(h, order.order_id, "broken")

@@ -1,15 +1,14 @@
-"""Orchestrator (პორტი 8000): API UI-სთვის, TBC callback, ფონური polling და ტაიმერები.
+"""Orchestrator (port 8000): API for the UI, TBC callback, background polling and timers.
 
-გაშვება: uv run fastapi dev src/daraji_backend/main.py --port 8000
+Run: uv run fastapi dev src/daraji_backend/main.py --port 8000
 """
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
 from urllib.parse import urlencode
-from pathlib import Path
-from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +20,8 @@ from daraji_backend.agent.llm import LLM, classify_instruction
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
 from daraji_backend.ap2.bundle import verify_bundle
-from daraji_backend.config import BACKEND_DIR, Settings, settings as default_settings
+from daraji_backend.config import BACKEND_DIR, Settings
+from daraji_backend.config import settings as default_settings
 from daraji_backend.contracts import MandateTerms, Order
 from daraji_backend.merchants.core import MerchantCore
 from daraji_backend.orchestrator.db import DB
@@ -33,8 +33,9 @@ from daraji_backend.policy.gateway import PolicyGateway
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
 
-def build_service(s: Settings = default_settings, *, merchants=None, tbc_transport=None, inspector=None,
-                  llm: Optional[LLM] = None) -> tuple[Daraji, Optional[Shopper]]:
+def build_service(
+    s: Settings = default_settings, *, merchants=None, tbc_transport=None, inspector=None, llm: LLM | None = None
+) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
     db = DB(s.DATABASE_URL, s.DB_SCHEMA)
     merchants = merchants or {mid: McpMerchantClient(url) for mid, url in s.MERCHANT_URLS.items()}
@@ -47,9 +48,15 @@ def build_service(s: Settings = default_settings, *, merchants=None, tbc_transpo
     classifier = None
     if s.INJECTION_CLASSIFIER and s.LLM_PROVIDER != "mock":
         llm = llm or LLM()
-        classifier = lambda text: classify_instruction(llm, text)      # noqa: E731
-    gateway = PolicyGateway(tbc, db.audit, merchant_call, s.PUBLIC_BASE_URL, classifier=classifier,
-                            expiration_minutes=s.TBC_EXPIRATION_MINUTES)
+        classifier = lambda text: classify_instruction(llm, text)  # noqa: E731
+    gateway = PolicyGateway(
+        tbc,
+        db.audit,
+        merchant_call,
+        s.PUBLIC_BASE_URL,
+        classifier=classifier,
+        expiration_minutes=s.TBC_EXPIRATION_MINUTES,
+    )
     if inspector is None:
         if s.LLM_PROVIDER == "mock":
             inspector = MockInspector()
@@ -65,13 +72,14 @@ def build_service(s: Settings = default_settings, *, merchants=None, tbc_transpo
 
 # --- request bodies -------------------------------------------------------------
 
+
 class ChatIn(BaseModel):
     session_id: str = "demo"
     message: str
 
 
 class ConfirmMandateIn(BaseModel):
-    terms: Optional[MandateTerms] = None
+    terms: MandateTerms | None = None
 
 
 class ManualPurchaseIn(BaseModel):
@@ -85,8 +93,8 @@ class OfferIn(BaseModel):
 
 
 class HumanIn(BaseModel):
-    action: str                     # capture_full | capture_partial | release
-    amount: Optional[float] = None
+    action: str  # capture_full | capture_partial | release
+    amount: float | None = None
 
 
 class DeliverIn(BaseModel):
@@ -94,23 +102,24 @@ class DeliverIn(BaseModel):
 
 
 class FastForwardIn(BaseModel):
-    timer: str                      # auto_capture | hold_expiry
+    timer: str  # auto_capture | hold_expiry
 
 
 def order_view(o: Order) -> dict:
-    d = json.loads(o.model_dump_json(exclude={"checkout_jwt", "checkout_mandate_jwt", "payment_mandate_jwt",
-                                              "receipts"}))
+    d = json.loads(
+        o.model_dump_json(exclude={"checkout_jwt", "checkout_mandate_jwt", "payment_mandate_jwt", "receipts"})
+    )
     d["receipts_count"] = len(o.receipts)
     return d
 
 
-def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: bool = True) -> FastAPI:
+def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool = True) -> FastAPI:
     async def ticker():
         while True:
             await asyncio.sleep(service.s.TBC_POLL_INTERVAL_SECONDS)
             try:
                 await service.tick()
-            except Exception as exc:                       # ფონური ციკლი არ უნდა მოკვდეს
+            except Exception as exc:  # the background loop must never die
                 service.audit.append(None, "orchestrator", "tick_error", {"error": repr(exc)})
 
     @contextlib.asynccontextmanager
@@ -122,8 +131,9 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
 
     app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan)
     if service.s.cors_origins:  # the Vite proxy makes CORS unnecessary in dev; this covers direct calls
-        app.add_middleware(CORSMiddleware, allow_origins=service.s.cors_origins, allow_methods=["*"],
-                           allow_headers=["*"])
+        app.add_middleware(
+            CORSMiddleware, allow_origins=service.s.cors_origins, allow_methods=["*"], allow_headers=["*"]
+        )
     app.state.service = service
 
     @app.exception_handler(ServiceError)
@@ -149,10 +159,17 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
     @app.get("/api/health")
     async def health():
         ok, broken = service.audit.verify_chain()
-        return {"status": "ok", "ok": True, "payment_mode": service.s.PAYMENT_MODE, "tbc_base_url": service.s.TBC_BASE_URL,
-                "llm": service.s.LLM_PROVIDER, "audit_chain_ok": ok, "audit_broken_at": broken}
+        return {
+            "status": "ok",
+            "ok": True,
+            "payment_mode": service.s.PAYMENT_MODE,
+            "tbc_base_url": service.s.TBC_BASE_URL,
+            "llm": service.s.LLM_PROVIDER,
+            "audit_chain_ok": ok,
+            "audit_broken_at": broken,
+        }
 
-    # --- აგენტი და მანდატი ---
+    # --- agent and mandate ---
     @app.post("/api/chat")
     async def chat(body: ChatIn):
         if not shopper:
@@ -161,14 +178,14 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
 
     @app.get("/api/chat/{session_id}/steps")
     async def chat_steps(session_id: str, since: int = 0):
-        """აგენტის ნაბიჯები ცოცხლად: ფრონტი POST /api/chat-ის პარალელურად წამში ერთხელ კითხულობს."""
+        """Live agent steps: the frontend polls once a second while POST /api/chat runs."""
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return shopper.steps_since(session_id, max(since, 0))
 
     @app.get("/api/products/compare")
-    async def compare(query: str = "", max_price: Optional[float] = None):
-        """ორივე მაღაზია ერთ სიაში: განცხადებული vs რეალური ფასდაკლება. LLM არ სჭირდება."""
+    async def compare(query: str = "", max_price: float | None = None):
+        """Both merchants in one list: claimed vs real discount. No LLM needed."""
         return await service.compare_products(query, max_price)
 
     @app.get("/api/mandates/{mandate_id}")
@@ -180,7 +197,7 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
 
     @app.post("/api/mandates")
     async def create_mandate(terms: MandateTerms):
-        """UI-დან პირდაპირ (აგენტის გარეშე) მანდატის შექმნა: მოსახერხებელია ტესტისა და დემოს სარეზერვოდ."""
+        """Create a mandate without the agent: handy for tests and as a demo fallback."""
         return json.loads(service.propose_mandate(terms).model_dump_json())
 
     @app.post("/api/mandates/{mandate_id}/confirm")
@@ -189,7 +206,7 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
 
     @app.post("/api/purchase")
     async def manual_purchase(body: ManualPurchaseIn):
-        """LLM-ის გარეშე ყიდვა (დემოს სარეზერვო გზა): reserve → checkout → request_purchase."""
+        """Buy without the LLM (demo fallback): reserve -> checkout -> request_purchase."""
         r = await service.merchant_call(body.merchant_id, "reserve", {"product_id": body.product_id, "qty": 1})
         if not r.get("ok"):
             service.audit.append(None, body.merchant_id, "reserve_failed", {"product_id": body.product_id, **r})
@@ -199,7 +216,7 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
             return JSONResponse({"error": co.get("error"), "step": "checkout"}, status_code=409)
         return order_view(await service.request_purchase(body.mandate_id, co["checkout_jwt"]))
 
-    # --- შეკვეთები ---
+    # --- orders ---
     @app.get("/api/orders")
     async def list_orders():
         return [order_view(o) for o in service.db.list_orders()]
@@ -233,9 +250,11 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
                 raise HTTPException(413, f"{f.filename}: ფოტო 8 მბ-ზე დიდია")
             items.append((data, f.content_type or "image/jpeg"))
         res = await service.submit_photos(order_id, items, complaint)
-        return {"order": order_view(res["order"]),
-                "verdict": res["verdict"].model_dump() if res["verdict"] else None,
-                "action": res["action"].model_dump()}
+        return {
+            "order": order_view(res["order"]),
+            "verdict": res["verdict"].model_dump() if res["verdict"] else None,
+            "action": res["action"].model_dump(),
+        }
 
     @app.post("/api/orders/{order_id}/offer")
     async def offer(order_id: str, body: OfferIn):
@@ -251,14 +270,14 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         return {"bundle": b, "verification": verify_bundle(b)}
 
     @app.get("/api/audit")
-    async def audit(order_id: Optional[str] = None):
+    async def audit(order_id: str | None = None):
         ok, broken = service.audit.verify_chain()
         return {"chain_ok": ok, "broken_at": broken, "entries": service.audit.entries(order_id)}
 
-    # --- დემოს ღილაკები ---
+    # --- demo buttons ---
     @app.post("/api/demo/reset")
     async def demo_reset():
-        """დემოს თავიდან დაწყება. ძველი შეკვეთები და audit ძველ schema-ში რჩება (არაფერი იშლება)."""
+        """Restart the demo. Old orders and audit stay in the old schema (nothing is deleted)."""
         result = await service.demo_reset()
         if shopper:
             shopper.sessions.clear()
@@ -275,7 +294,7 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
     # --- TBC callback ---
     @app.post("/payments/tbc/callback")
     async def tbc_callback(request: Request):
-        """200-ს მაშინვე ვაბრუნებთ; შინაარსს არ ვენდობით და სტატუსს GET-ით ვკითხულობთ."""
+        """Return 200 right away; never trust the body, read the status with GET."""
         try:
             body = await request.json()
         except ValueError:

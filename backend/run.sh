@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ოთხივე პროცესი ერთად: ემულატორი 8200, მაღაზიები 8101/8102, orchestrator 8000. Ctrl+C აჩერებს ყველას.
+# All four processes: TBC emulator 8200, merchants 8101/8102, orchestrator 8000. Ctrl+C stops them all.
 set -e
 cd "$(dirname "$0")"
 PY=${PY:-.venv/bin/python}

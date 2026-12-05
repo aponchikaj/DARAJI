@@ -1,4 +1,5 @@
-"""სრული ჯაჭვი ერთ პროცესში: orchestrator + TBC-ემულატორი (ASGI) + მაღაზიები (core) + MockInspector."""
+"""Whole chain in one process: orchestrator + TBC emulator (ASGI) + merchants (core) + MockInspector."""
+
 from __future__ import annotations
 
 import os
@@ -20,17 +21,20 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:p
 
 @pytest.fixture
 def pg_schema():
-    """თითო ტესტს ცალკე schema; ბოლოს იშლება. Postgres-ის გარეშე ტესტი გამოტოვდება."""
+    """A separate schema per test, dropped afterwards. Without Postgres the test is skipped."""
     import psycopg
+
     try:
         admin = psycopg.connect(TEST_DATABASE_URL, autocommit=True, connect_timeout=3)
     except psycopg.OperationalError as exc:
         pytest.skip(f"Postgres მიუწვდომელია ({TEST_DATABASE_URL}): {exc}")
     name = f"t_{uuid.uuid4().hex[:12]}"
     yield TEST_DATABASE_URL, name
-    # reset ქმნის <name>_r<დრო> schema-ებს: ისინიც იშლება
-    for (schema,) in admin.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name = %s "
-                                   "OR schema_name LIKE %s", (name, name + "\\_r%")).fetchall():
+    # demo reset creates <name>_r<time> schemas: drop them too
+    for (schema,) in admin.execute(
+        "SELECT schema_name FROM information_schema.schemata WHERE schema_name = %s OR schema_name LIKE %s",
+        (name, name + "\\_r%"),
+    ).fetchall():
         admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
     admin.close()
 
@@ -39,6 +43,7 @@ def pg_schema():
 def _keys(tmp_path_factory):
     config.settings.KEY_DIR = str(tmp_path_factory.mktemp("keys"))
     from daraji_backend.ap2 import keys
+
     keys.private_key.cache_clear()
     keys.public_key.cache_clear()
     keys.ensure_all()
@@ -47,10 +52,10 @@ def _keys(tmp_path_factory):
 class Harness:
     def __init__(self, tmp_path: Path, db_url: str, db_schema: str):
         from daraji_backend.agent.inspector import MockInspector
+        from daraji_backend.emulator.app import create_app as create_emulator
         from daraji_backend.merchants.core import MerchantCore
         from daraji_backend.orchestrator.app import build_service, create_app
         from daraji_backend.orchestrator.merchant_client import LocalMerchantClient
-        from daraji_backend.emulator.app import create_app as create_emulator
 
         s = config.Settings()
         s.DATABASE_URL, s.DB_SCHEMA = db_url, db_schema
@@ -65,24 +70,33 @@ class Harness:
 
         async def callback_sender(url: str, body: dict) -> None:
             path = url.replace(s.PUBLIC_BASE_URL, "")
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.orch_app),
-                                         base_url=s.PUBLIC_BASE_URL) as c:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self.orch_app), base_url=s.PUBLIC_BASE_URL
+            ) as c:
                 await c.post(path, json=body)
 
         self.emulator = create_emulator(callback_sender)
         self.service, _ = build_service(
-            s, merchants={mid: LocalMerchantClient(c) for mid, c in self.cores.items()},
-            tbc_transport=httpx.ASGITransport(app=self.emulator), inspector=self.inspector)
+            s,
+            merchants={mid: LocalMerchantClient(c) for mid, c in self.cores.items()},
+            tbc_transport=httpx.ASGITransport(app=self.emulator),
+            inspector=self.inspector,
+        )
         self.orch_app = create_app(self.service, None, run_background=False)
         self.api = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.orch_app), base_url=s.PUBLIC_BASE_URL)
         self.tbc = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.emulator), base_url="http://tbc")
 
-    # --- ნაბიჯები, რომლებსაც აგენტი და მომხმარებელი აკეთებენ ---
+    # --- steps the agent and the user take ---
 
     def mandate(self, max_amount: float = 300, require_cashback: bool = False) -> str:
         from daraji_backend.contracts import MandateTerms
-        terms = MandateTerms(max_amount=max_amount, categories=["headphones", "accessories"],
-                             deadline=date.today() + timedelta(days=5), require_cashback=require_cashback)
+
+        terms = MandateTerms(
+            max_amount=max_amount,
+            categories=["headphones", "accessories"],
+            deadline=date.today() + timedelta(days=5),
+            require_cashback=require_cashback,
+        )
         m = self.service.propose_mandate(terms)
         return self.service.confirm_mandate(m.mandate_id).mandate_id
 

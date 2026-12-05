@@ -1,26 +1,34 @@
-"""TBC Checkout-ის ლოკალური ემულატორი (პორტი 8200).
+"""Local TBC Checkout emulator (port 8200).
 
-იგივე ხუთი endpoint, იგივე ველები და სტატუსები. approval_url ხსნის გვერდს ორი ღილაკით:
-„გადახდა" და „ბარათი უარყოფილია". ორივე callback-ს აგზავნის PaymentId-ით.
+Same five endpoints, fields and statuses. approval_url opens a page with two buttons:
+"pay" and "card declined". Both send the callback with PaymentId.
 
-გაშვება: uvicorn payments.tbc_emulator:app --port 8200
+Run: uv run uvicorn daraji_backend.emulator.app:app --port 8200
 """
+
 from __future__ import annotations
 
-import asyncio
 import os
 import secrets
 import time
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 PUBLIC_URL = os.environ.get("EMULATOR_PUBLIC_URL", "http://localhost:8200").rstrip("/")
-DECLINE_CODES = ["decline_not_sufficient_funds", "decline_expired_card", "decline_suspected_fraud",
-                 "decline_restricted_card", "decline_invalid_card_number", "decline_card_not_effective",
-                 "decline_general", "check_with_acquirer"]
+DECLINE_CODES = [
+    "decline_not_sufficient_funds",
+    "decline_expired_card",
+    "decline_suspected_fraud",
+    "decline_restricted_card",
+    "decline_invalid_card_number",
+    "decline_card_not_effective",
+    "decline_general",
+    "check_with_acquirer",
+]
 
 CallbackSender = Callable[[str, dict], Awaitable[None]]
 
@@ -30,12 +38,15 @@ async def _http_callback(url: str, body: dict) -> None:
         async with httpx.AsyncClient(timeout=10) as client:
             await client.post(url, json=body)
     except httpx.HTTPError:
-        pass  # TBC-იც ასე იქცევა: callback-ის ჩავარდნისას polling გვიშველის
+        pass  # TBC behaves the same: if the callback fails, polling covers it
 
 
 def problem(status: int, title: str, detail: str, code: str = "EMU") -> JSONResponse:
-    return JSONResponse({"type": "about:blank", "title": title, "status": status, "detail": detail,
-                         "systemCode": code}, status_code=status, media_type="application/problem+json")
+    return JSONResponse(
+        {"type": "about:blank", "title": title, "status": status, "detail": detail, "systemCode": code},
+        status_code=status,
+        media_type="application/problem+json",
+    )
 
 
 def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
@@ -44,7 +55,7 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
     app.state.tokens: set[str] = set()
     app.state.callback_sender = callback_sender
 
-    def auth(request: Request) -> Optional[JSONResponse]:
+    def auth(request: Request) -> JSONResponse | None:
         if not request.headers.get("apikey"):
             return problem(401, "Unauthorized", "apikey header missing")
         token = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
@@ -77,10 +88,10 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
 
     @app.post("/v1/tpay/payments")
     async def create_payment(request: Request):
-        if (err := auth(request)):
+        if err := auth(request):
             return err
         body = await request.json()
-        amount = (body.get("amount") or {})
+        amount = body.get("amount") or {}
         total = amount.get("total")
         if not isinstance(total, (int, float)) or total <= 0:
             return problem(400, "Bad Request", "amount.total must be positive")
@@ -98,21 +109,35 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
             return problem(400, "Bad Request", "callbackUrl is required")
         pay_id = "emu" + secrets.token_hex(8)
         p = {
-            "payId": pay_id, "status": "Created", "currency": "GEL", "amount": round(float(total), 2),
-            "confirmedAmount": 0.0, "returnedAmount": 0.0, "resultCode": None,
-            "merchantPaymentId": body.get("merchantPaymentId"), "preAuth": bool(body.get("preAuth")),
+            "payId": pay_id,
+            "status": "Created",
+            "currency": "GEL",
+            "amount": round(float(total), 2),
+            "confirmedAmount": 0.0,
+            "returnedAmount": 0.0,
+            "resultCode": None,
+            "merchantPaymentId": body.get("merchantPaymentId"),
+            "preAuth": bool(body.get("preAuth")),
             "extra": extra,
             "links": [{"uri": f"{PUBLIC_URL}/checkout/{pay_id}", "method": "REDIRECT", "rel": "approval_url"}],
-            "_callback_url": body["callbackUrl"], "_return_url": body.get("returnurl"),
+            "_callback_url": body["callbackUrl"],
+            "_return_url": body.get("returnurl"),
             "_expires_at": time.time() + minutes * 60,
         }
         app.state.payments[pay_id] = p
-        return {"payId": pay_id, "status": "Created", "currency": "GEL", "amount": p["amount"],
-                "links": p["links"], "transactionId": None, "preAuth": p["preAuth"]}
+        return {
+            "payId": pay_id,
+            "status": "Created",
+            "currency": "GEL",
+            "amount": p["amount"],
+            "links": p["links"],
+            "transactionId": None,
+            "preAuth": p["preAuth"],
+        }
 
     @app.get("/v1/tpay/payments/{pay_id}")
     async def get_payment(pay_id: str, request: Request):
-        if (err := auth(request)):
+        if err := auth(request):
             return err
         p = app.state.payments.get(pay_id)
         if not p:
@@ -122,7 +147,7 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
 
     @app.post("/v1/tpay/payments/{pay_id}/completion")
     async def completion(pay_id: str, request: Request):
-        if (err := auth(request)):
+        if err := auth(request):
             return err
         p = app.state.payments.get(pay_id)
         if not p:
@@ -139,7 +164,7 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
 
     @app.post("/v1/tpay/payments/{pay_id}/cancel")
     async def cancel(pay_id: str, request: Request):
-        if (err := auth(request)):
+        if err := auth(request):
             return err
         p = app.state.payments.get(pay_id)
         if not p:
@@ -161,7 +186,7 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
             return problem(409, "Conflict", f"cancel not allowed in status {p['status']}")
         return JSONResponse({}, status_code=200)
 
-    # --- სატესტო გადახდის გვერდი (approval_url) --------------------------------
+    # --- test payment page (approval_url) ---------------------------------------
 
     @app.get("/checkout/{pay_id}", response_class=HTMLResponse)
     async def checkout_page(pay_id: str):
@@ -174,14 +199,14 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
 <title>TBC ემულატორი</title>
 <body style="font-family:system-ui;max-width:420px;margin:48px auto">
 <h2>TBC Checkout · ემულატორი</h2>
-<p>შეკვეთა <b>{p['merchantPaymentId']}</b> · <b>{p['amount']:.2f} ₾</b> · {'დაბლოკვა (preAuth)' if p['preAuth'] else 'გადახდა'}</p>
-<p>სტატუსი: <code>{p['status']}</code></p>
+<p>შეკვეთა <b>{p["merchantPaymentId"]}</b> · <b>{p["amount"]:.2f} ₾</b> · {"დაბლოკვა (preAuth)" if p["preAuth"] else "გადახდა"}</p>
+<p>სტატუსი: <code>{p["status"]}</code></p>
 <form method="post" action="/checkout/{pay_id}/pay"><button style="padding:10px 18px">გადახდა</button></form>
 <form method="post" action="/checkout/{pay_id}/decline" style="margin-top:12px">
 <select name="code">{options}</select> <button style="padding:10px 18px">ბარათი უარყოფილია</button></form>
 </body></html>"""
 
-    async def _finish(pay_id: str, approve: bool, code: Optional[str], double_callback: bool):
+    async def _finish(pay_id: str, approve: bool, code: str | None, double_callback: bool):
         p = app.state.payments.get(pay_id)
         if not p:
             return problem(404, "Not Found", f"payment {pay_id} not found")
@@ -207,14 +232,13 @@ def create_app(callback_sender: CallbackSender = _http_callback) -> FastAPI:
         return RedirectResponse(p["_return_url"] or "/", status_code=303) if p["_return_url"] else public(p)
 
     @app.post("/checkout/{pay_id}/decline")
-    async def decline(pay_id: str, code: str = Form("decline_not_sufficient_funds"),
-                      double_callback: bool = False):
+    async def decline(pay_id: str, code: str = Form("decline_not_sufficient_funds"), double_callback: bool = False):
         p = await _finish(pay_id, False, code, double_callback)
         if isinstance(p, JSONResponse):
             return p
         return RedirectResponse(p["_return_url"] or "/", status_code=303) if p["_return_url"] else public(p)
 
-    # --- სატესტო hook-ები -------------------------------------------------------
+    # --- test hooks --------------------------------------------------------------
 
     @app.post("/_emulator/{pay_id}/expire")
     async def force_expire(pay_id: str):
@@ -231,4 +255,5 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8200)

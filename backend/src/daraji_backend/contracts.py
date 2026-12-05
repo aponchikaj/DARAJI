@@ -1,14 +1,15 @@
-"""ყველა კონტრაქტი ერთ ადგილას. 0:30-ზე იყინება; ცვლილება მხოლოდ ორივე პროგრამისტის თანხმობით."""
+"""All shared contracts in one place. Frozen once agreed; changes need both Nika and Jaba."""
+
 from __future__ import annotations
 
 from datetime import date, datetime
-from enum import Enum
-from typing import Literal, Optional
+from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
-class OrderState(str, Enum):
+class OrderState(StrEnum):
     MANDATE_SET = "MANDATE_SET"
     CHECKOUT_READY = "CHECKOUT_READY"
     APPROVAL_PENDING = "APPROVAL_PENDING"
@@ -28,8 +29,10 @@ TERMINAL_STATES = {OrderState.CAPTURED, OrderState.PARTIAL_CAPTURED, OrderState.
 
 # --- AP2 -----------------------------------------------------------------
 
+
 class MandateTerms(BaseModel):
-    """ღია მანდატის შეზღუდვები (ჩვენი სქემა; AP2 v0.2 ამას გაფართოების წერტილად ტოვებს)."""
+    """Open mandate constraints (our schema; AP2 v0.2 leaves constraint types as an extension point)."""
+
     max_amount: float = Field(gt=0)
     currency: str = "GEL"
     categories: list[str] = ["headphones", "accessories"]
@@ -43,7 +46,7 @@ class MandateTerms(BaseModel):
 class OpenMandate(BaseModel):
     mandate_id: str
     terms: MandateTerms
-    jwt: Optional[str] = None          # მომხმარებლის ხელმოწერით, დადასტურების შემდეგ
+    jwt: str | None = None  # signed by the user after confirmation
     status: Literal["draft", "active", "closed"] = "draft"
     created_at: datetime
 
@@ -54,11 +57,12 @@ class CheckoutItem(BaseModel):
     category: str
     qty: int = 1
     unit_price: float
-    old_price: Optional[float] = None
+    old_price: float | None = None
 
 
 class CheckoutClaims(BaseModel):
-    """მაღაზიის ხელმოწერილი Checkout JWT-ის შიგთავსი."""
+    """Payload of the merchant-signed checkout JWT."""
+
     checkout_id: str
     merchant_id: str
     items: list[CheckoutItem]
@@ -66,7 +70,7 @@ class CheckoutClaims(BaseModel):
     currency: str = "GEL"
     delivery_by: date
     reservation_id: str
-    promo_id: Optional[str] = None
+    promo_id: str | None = None
 
 
 # --- Policy ----------------------------------------------------------------
@@ -75,7 +79,7 @@ Outcome = Literal["ALLOW", "NEEDS_APPROVAL", "DENY"]
 
 
 class RuleResult(BaseModel):
-    code: str                      # P1..P10
+    code: str  # P1..P10
     ok: bool
     on_fail: Outcome
     reason_ka: str = ""
@@ -84,11 +88,12 @@ class RuleResult(BaseModel):
 class Decision(BaseModel):
     outcome: Outcome
     failed_rules: list[str]
-    reasons_ka: list[str]          # მომხმარებლისთვის, ქართულად
+    reasons_ka: list[str]  # for the user, in Georgian
     rules: list[RuleResult] = []
 
 
 # --- Inspector ----------------------------------------------------------------
+
 
 class Verdict(BaseModel):
     product_match: Literal["match", "mismatch", "cannot_tell"]
@@ -99,17 +104,19 @@ class Verdict(BaseModel):
     missing_evidence_ka: list[str] = []
 
 
-SettlementKind = Literal["capture_full", "capture_partial", "release", "human_review",
-                         "offer_discount", "ask_more_evidence"]
+SettlementKind = Literal[
+    "capture_full", "capture_partial", "release", "human_review", "offer_discount", "ask_more_evidence"
+]
 
 
 class SettlementAction(BaseModel):
     kind: SettlementKind
-    amount: Optional[float] = None       # capture_partial / offer_discount-ისთვის
+    amount: float | None = None  # for capture_partial / offer_discount
     reasons_ka: list[str] = []
 
 
 # --- Order ----------------------------------------------------------------
+
 
 class Order(BaseModel):
     order_id: str
@@ -120,25 +127,25 @@ class Order(BaseModel):
     checkout_jwt: str
     checkout: CheckoutClaims
     total: float
-    decision: Optional[Decision] = None
-    checkout_mandate_jwt: Optional[str] = None
-    payment_mandate_jwt: Optional[str] = None
-    pay_id: Optional[str] = None
-    approval_url: Optional[str] = None
-    tbc_status: Optional[str] = None
-    result_code: Optional[str] = None
-    confirmed_amount: Optional[float] = None
-    receipts: list[str] = []             # ადაპტერის ხელმოწერილი Payment Receipt-ები
-    merchant_order_id: Optional[str] = None
-    payment_created_at: Optional[datetime] = None
-    held_at: Optional[datetime] = None
-    delivered_at: Optional[datetime] = None
+    decision: Decision | None = None
+    checkout_mandate_jwt: str | None = None
+    payment_mandate_jwt: str | None = None
+    pay_id: str | None = None
+    approval_url: str | None = None
+    tbc_status: str | None = None
+    result_code: str | None = None
+    confirmed_amount: float | None = None
+    receipts: list[str] = []  # payment receipts signed by the adapter
+    merchant_order_id: str | None = None
+    payment_created_at: datetime | None = None
+    held_at: datetime | None = None
+    delivered_at: datetime | None = None
     inspection_attempts: int = 0
-    complaint_count: int = 0                 # ახალი საჩივარი = HELD-იდან ინსპექციის დაწყება
-    verdict: Optional[Verdict] = None
-    pending_offer: Optional[float] = None    # შეთავაზებული ჩამოსაჭრელი თანხა (minor)
+    complaint_count: int = 0  # new complaint = inspection started from HELD
+    verdict: Verdict | None = None
+    pending_offer: float | None = None  # offered capture amount (minor defect)
     fraud_signals: list[str] = []
-    warning: Optional[str] = None            # completion/cancel ჩავარდა: ნიშანი ადამიანის კონსოლში
+    warning: str | None = None  # completion/cancel failed: flag in the human console
     history: list[dict] = []
     created_at: datetime
     updated_at: datetime

@@ -9,14 +9,19 @@ from daraji_backend.policy import injection, rules, settlement
 
 
 def _checkout(total=129.0, old=159.0, category="headphones", days=2, promo=None):
-    return CheckoutClaims(checkout_id="CO-1", merchant_id="merchant_a", reservation_id="R-1", total=total,
-                          delivery_by=date.today() + timedelta(days=days), promo_id=promo,
-                          items=[CheckoutItem(product_id="A-101", name="x", category=category,
-                                              unit_price=total, old_price=old)])
+    return CheckoutClaims(
+        checkout_id="CO-1",
+        merchant_id="merchant_a",
+        reservation_id="R-1",
+        total=total,
+        delivery_by=date.today() + timedelta(days=days),
+        promo_id=promo,
+        items=[CheckoutItem(product_id="A-101", name="x", category=category, unit_price=total, old_price=old)],
+    )
 
 
 def _ok_evidence(**kw):
-    base = dict(signature_ok=True, reservation_active=True, price_history=[159.0] * 30)
+    base = dict(signature_ok=True, reservation_active=True, price_history=[159.0] * 30, today=date.today())
     return rules.Evidence(**{**base, **kw})
 
 
@@ -28,17 +33,20 @@ def test_all_rules_pass():
     assert d.outcome == "ALLOW" and d.failed_rules == []
 
 
-@pytest.mark.parametrize("kw,checkout_kw,rule,outcome", [
-    ({}, {"total": 350}, "P1", "DENY"),
-    ({}, {"category": "laptops"}, "P2", "DENY"),
-    ({}, {"days": 10}, "P3", "DENY"),
-    ({"signature_ok": False}, {}, "P4", "DENY"),
-    ({"reservation_active": False}, {}, "P5", "DENY"),
-    ({"price_history": [130.0] * 30}, {}, "P6", "NEEDS_APPROVAL"),
-    ({"injection_hits": ["instruction:ignore"]}, {}, "P8", "DENY"),
-    ({}, {"total": 200, "old": None}, "P9", "NEEDS_APPROVAL"),
-    ({"active_payment_exists": True}, {}, "P10", "DENY"),
-])
+@pytest.mark.parametrize(
+    "kw,checkout_kw,rule,outcome",
+    [
+        ({}, {"total": 350}, "P1", "DENY"),
+        ({}, {"category": "laptops"}, "P2", "DENY"),
+        ({}, {"days": 10}, "P3", "DENY"),
+        ({"signature_ok": False}, {}, "P4", "DENY"),
+        ({"reservation_active": False}, {}, "P5", "DENY"),
+        ({"price_history": [130.0] * 30}, {}, "P6", "NEEDS_APPROVAL"),
+        ({"injection_hits": ["instruction:ignore"]}, {}, "P8", "DENY"),
+        ({}, {"total": 200, "old": None}, "P9", "NEEDS_APPROVAL"),
+        ({"active_payment_exists": True}, {}, "P10", "DENY"),
+    ],
+)
 def test_each_rule(kw, checkout_kw, rule, outcome):
     d = rules.evaluate_purchase(TERMS, _checkout(**checkout_kw), _ok_evidence(**kw))
     assert rule in d.failed_rules and d.outcome == outcome
@@ -63,16 +71,19 @@ def test_injection_patterns():
 V = dict(product_match="match", evidence_quality="clear", confidence=0.95)
 
 
-@pytest.mark.parametrize("verdict,kw,kind", [
-    (Verdict(damage="none", **V), {}, "capture_full"),
-    (Verdict(damage="major", **V), {}, "release"),
-    (Verdict(damage="major", **V), {"total": 500}, "human_review"),
-    (Verdict(damage="major", **{**V, "confidence": 0.6}), {}, "human_review"),
-    (Verdict(damage="minor", **V), {}, "offer_discount"),
-    (Verdict(damage="cannot_tell", **{**V, "evidence_quality": "unclear"}), {}, "ask_more_evidence"),
-    (Verdict(damage="cannot_tell", **{**V, "evidence_quality": "unclear"}), {"attempt": 3}, "human_review"),
-    (Verdict(damage="none", **V), {"fraud_signals": ["duplicate_photo:ORD-1"]}, "human_review"),
-])
+@pytest.mark.parametrize(
+    "verdict,kw,kind",
+    [
+        (Verdict(damage="none", **V), {}, "capture_full"),
+        (Verdict(damage="major", **V), {}, "release"),
+        (Verdict(damage="major", **V), {"total": 500}, "human_review"),
+        (Verdict(damage="major", **{**V, "confidence": 0.6}), {}, "human_review"),
+        (Verdict(damage="minor", **V), {}, "offer_discount"),
+        (Verdict(damage="cannot_tell", **{**V, "evidence_quality": "unclear"}), {}, "ask_more_evidence"),
+        (Verdict(damage="cannot_tell", **{**V, "evidence_quality": "unclear"}), {"attempt": 3}, "human_review"),
+        (Verdict(damage="none", **V), {"fraud_signals": ["duplicate_photo:ORD-1"]}, "human_review"),
+    ],
+)
 def test_settlement_table(verdict, kw, kind):
     args = {"total": 129.0, "auto_refund_limit": 300, "attempt": 1, "fraud_signals": [], **kw}
     assert settlement.decide(verdict, **args).kind == kind

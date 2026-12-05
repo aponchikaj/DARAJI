@@ -7,8 +7,18 @@ from pydantic import ValidationError
 
 from daraji_backend.config import Settings
 
-TEAM_KEYS = ("PAYMENT_MODE", "AUTO_APPROVE_LIMIT", "DATABASE_URL", "LLM_PROVIDER", "LLM_MODEL", "TBC_BASE_URL",
-             "TBC_POLL_INTERVAL_SECONDS", "PUBLIC_BASE_URL", "FRONTEND_URL", "MERCHANT_B_MCP_URL")
+TEAM_KEYS = (
+    "PAYMENT_MODE",
+    "AUTO_APPROVE_LIMIT",
+    "DATABASE_URL",
+    "LLM_PROVIDER",
+    "LLM_MODEL",
+    "TBC_BASE_URL",
+    "TBC_POLL_INTERVAL_SECONDS",
+    "PUBLIC_BASE_URL",
+    "FRONTEND_URL",
+    "MERCHANT_B_MCP_URL",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -55,9 +65,17 @@ def test_team_env_example_loads_as_is():
     assert s.cors_origins == ["http://localhost:5173"] and s.PAYMENT_MODE == "emulator"
 
 
-@pytest.mark.parametrize("key,value", [("AUTO_APPROVE_LIMIT", "abc"), ("AUTO_REFUND_LIMIT", "-1"),
-                                       ("PAYMENT_MODE", "tbc"), ("PARTIAL_CAPTURE_DISCOUNT_PERCENT", "150"),
-                                       ("TBC_EXPIRATION_MINUTES", "30"), ("INSPECTOR_MIN_CONFIDENCE", "1.5")])
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("AUTO_APPROVE_LIMIT", "abc"),
+        ("AUTO_REFUND_LIMIT", "-1"),
+        ("PAYMENT_MODE", "tbc"),
+        ("PARTIAL_CAPTURE_DISCOUNT_PERCENT", "150"),
+        ("TBC_EXPIRATION_MINUTES", "30"),
+        ("INSPECTOR_MIN_CONFIDENCE", "1.5"),
+    ],
+)
 def test_invalid_values_fail_at_startup(monkeypatch, key, value):
     monkeypatch.setenv(key, value)
     with pytest.raises(ValidationError):

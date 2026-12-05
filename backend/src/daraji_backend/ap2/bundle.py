@@ -1,13 +1,12 @@
-"""მტკიცებულებების პაკეტი დავისთვის: ერთი JSON და verify_bundle(bundle)."""
-from __future__ import annotations
+"""Evidence bundle for a dispute: one JSON plus verify_bundle(bundle)."""
 
-from typing import Optional
+from __future__ import annotations
 
 from daraji_backend.ap2 import mandates
 from daraji_backend.contracts import OpenMandate, Order
 
 
-def build_bundle(order: Order, mandate: Optional[OpenMandate], photos: list[dict], audit: list[dict]) -> dict:
+def build_bundle(order: Order, mandate: OpenMandate | None, photos: list[dict], audit: list[dict]) -> dict:
     return {
         "order_id": order.order_id,
         "state": order.state.value,
@@ -20,17 +19,20 @@ def build_bundle(order: Order, mandate: Optional[OpenMandate], photos: list[dict
         "inspector_verdict": order.verdict.model_dump() if order.verdict else None,
         "fraud_signals": order.fraud_signals,
         "audit": audit,
-        "amounts": {"authorized": order.total, "pending_offer": order.pending_offer,
-                    "confirmed": order.confirmed_amount,
-                    "returned": None if order.confirmed_amount is None else round(order.total - order.confirmed_amount, 2)},
+        "amounts": {
+            "authorized": order.total,
+            "pending_offer": order.pending_offer,
+            "confirmed": order.confirmed_amount,
+            "returned": None if order.confirmed_amount is None else round(order.total - order.confirmed_amount, 2),
+        },
     }
 
 
 def verify_bundle(bundle: dict) -> dict:
-    """ყველა ხელმოწერა ხელახლა მოწმდება და ჰეშების ჯაჭვი ერთმანეთს ებმის."""
+    """Re-verify every signature and check that the hashes link up."""
     problems: list[str] = []
 
-    def check(token: Optional[str], signer: str, label: str) -> Optional[dict]:
+    def check(token: str | None, signer: str, label: str) -> dict | None:
         if not token:
             problems.append(f"{label}: missing")
             return None
@@ -72,7 +74,7 @@ def verify_bundle(bundle: dict) -> dict:
 
     prev = None
     for e in bundle.get("audit") or []:
-        # პაკეტში მხოლოდ ამ შეკვეთის ჩანაწერებია, ამიტომ ვამოწმებთ მხოლოდ თანმიმდევრობას
+        # the bundle holds only this order's entries, so only their order is checked
         if prev and e["seq"] <= prev:
             problems.append("audit: entries out of order")
         prev = e["seq"]

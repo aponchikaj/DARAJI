@@ -1,4 +1,5 @@
-"""B08: LLM-ის შეცდომები სერვერს არ აგდებს, მომხმარებელს გასაგებ შეტყობინებას აძლევს."""
+"""B08: LLM errors never crash the server; the user gets a clear message."""
+
 from __future__ import annotations
 
 import pytest
@@ -13,7 +14,7 @@ from daraji_backend.orchestrator.service import InvalidVerdict
 def no_key(monkeypatch):
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("HOME", "/nonexistent")          # დისკზე შენახული პროფილიც არ მოიძებნოს
+    monkeypatch.setenv("HOME", "/nonexistent")  # no saved profile on disk either
     return LLM(api_key=None)
 
 
@@ -41,12 +42,14 @@ async def test_shopper_without_key_answers_politely_and_keeps_history_clean(h, n
     shopper = Shopper(h.service, no_key)
     out = await shopper.chat("s", "გამარჯობა")
     assert out.get("error") and "LLM_API_KEY" in out["reply"]
-    assert shopper.session("s").messages == []           # ისტორია არ დაზიანდა
+    assert shopper.session("s").messages == []  # history not corrupted
 
 
 async def test_api_chat_without_key_returns_200_with_error(h, no_key):
-    from daraji_backend.orchestrator.app import create_app
     import httpx
+
+    from daraji_backend.orchestrator.app import create_app
+
     app = create_app(h.service, Shopper(h.service, no_key), run_background=False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.post("/api/chat", json={"session_id": "s", "message": "x"})
@@ -55,9 +58,27 @@ async def test_api_chat_without_key_returns_200_with_error(h, no_key):
 
 def _order():
     from datetime import date, datetime
+
     from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Order, OrderState
-    co = CheckoutClaims(checkout_id="C", merchant_id="merchant_a", reservation_id="R", total=1, delivery_by=date.today(),
-                        items=[CheckoutItem(product_id="A-101", name="x", category="headphones", unit_price=1)])
+
+    co = CheckoutClaims(
+        checkout_id="C",
+        merchant_id="merchant_a",
+        reservation_id="R",
+        total=1,
+        delivery_by=date.today(),
+        items=[CheckoutItem(product_id="A-101", name="x", category="headphones", unit_price=1)],
+    )
     now = datetime.now()
-    return Order(order_id="O", mandate_id="M", state=OrderState.INSPECTING, merchant_id="merchant_a", checkout_id="C",
-                 checkout_jwt="j", checkout=co, total=1, created_at=now, updated_at=now)
+    return Order(
+        order_id="O",
+        mandate_id="M",
+        state=OrderState.INSPECTING,
+        merchant_id="merchant_a",
+        checkout_id="C",
+        checkout_jwt="j",
+        checkout=co,
+        total=1,
+        created_at=now,
+        updated_at=now,
+    )
