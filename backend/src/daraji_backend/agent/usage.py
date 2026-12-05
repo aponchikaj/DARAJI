@@ -210,7 +210,14 @@ def meter(provider: str, model: str, kind: str, images: int = 0) -> Iterator[Met
             error_kind = type(exc).__name__ if isinstance(exc, Exception) else "cancelled"
         raise
     finally:
-        emit(m.row(int((time.perf_counter() - start) * 1000), error_kind))
+        row = m.row(int((time.perf_counter() - start) * 1000), error_kind)
+        emit(row)
+        try:  # AI-55: one OTel GenAI span per call; no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set
+            from daraji_backend import observability
+
+            observability.record_llm_span(row)
+        except Exception:  # noqa: BLE001 - tracing must never break an LLM call
+            pass
 
 
 def emit_failure(provider: str, model: str, kind: str, error_kind: str, *, images: int = 0, finish_reason: str) -> None:

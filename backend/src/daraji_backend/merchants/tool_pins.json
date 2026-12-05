@@ -1,0 +1,23 @@
+{
+  "comment": "AI-47 merchant MCP tool-schema pins. Generated, do not edit: cd backend && uv run python -m scripts.pin_merchant_tools",
+  "algorithm": "sha256 of canonical JSON [{name, description, inputSchema}] sorted by name",
+  "tools": [
+    "confirm_order",
+    "create_checkout",
+    "demo_reset",
+    "demo_set_status",
+    "get_merchant_profile",
+    "get_order_status",
+    "get_product",
+    "get_promo_terms",
+    "release_reservation",
+    "reservation_status",
+    "reserve",
+    "search_products"
+  ],
+  "pins": {
+    "merchant_a": "edeef2ef7e85307a2361bab34afb24aa850686134c9400352136287ccd8f6e77",
+    "merchant_b": "edeef2ef7e85307a2361bab34afb24aa850686134c9400352136287ccd8f6e77",
+    "merchant_c": "edeef2ef7e85307a2361bab34afb24aa850686134c9400352136287ccd8f6e77"
+  }
+}

@@ -137,3 +137,126 @@ class AuditLog:
             }
             for r in rows
         ]
+
+
+# --- AI-48: signed checkpoints of the chain head (AUD-01) ---------------------------------------------------------
+#
+# A hash chain proves order, not completeness: delete the newest rows and the rest still verifies. A checkpoint
+# row in audit_checkpoints (schema step 120, append-only) says "entry <seq> with hash <head_hash> existed",
+# signed with the payments key (ES256 JWT). verify_checkpoints() then detects a cut tail or a rewritten history.
+# Checkpoints are deliberately not audited themselves: an audit row would move the head and loop forever.
+# Honest limit: the key lives in KEY_DIR on the same host; someone with the database AND the key can forge.
+# Publishing the head hash outside the system (README, commit, video) is the real anchor.
+
+CHECKPOINT_TYPE = "audit_checkpoint"
+CHECKPOINT_SIGNER = "payments"
+_last_checkpoint_at: dict[str, float] = {}  # schema -> monotonic time of the last maybe_checkpoint() write
+
+
+def audit_head(audit: AuditLog) -> tuple[int, str]:
+    """(seq, hash) of the newest audit entry; (0, GENESIS) for an empty log."""
+    with audit.lock:
+        row = audit.conn.execute("SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
+    return (row[0], row[1]) if row else (0, GENESIS)
+
+
+def _checkpoint_row(row: tuple) -> dict:
+    return {"seq": row[0], "head_hash": row[1], "signed_at": row[2], "signature": row[3]}
+
+
+def latest_checkpoint(audit: AuditLog) -> dict | None:
+    with audit.lock:
+        row = audit.conn.execute(
+            "SELECT seq, head_hash, signed_at, signature FROM audit_checkpoints ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+    return _checkpoint_row(row) if row else None
+
+
+def checkpoint_now(audit: AuditLog) -> dict | None:
+    """Sign and store the current head. Idempotent per seq (returns the stored row). None for an empty log."""
+    from datetime import UTC, datetime
+
+    from daraji_backend.ap2 import mandates
+
+    seq, head_hash = audit_head(audit)
+    if seq == 0:
+        return None
+    signed_at = datetime.now(UTC).isoformat(timespec="seconds")
+    claims = {"type": CHECKPOINT_TYPE, "schema": audit.schema, "seq": seq, "head_hash": head_hash}
+    signature = mandates.sign(CHECKPOINT_SIGNER, {**claims, "signed_at": signed_at})
+    with audit.lock:
+        audit.conn.execute(
+            "INSERT INTO audit_checkpoints (seq, head_hash, signed_at, signature) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (seq) DO NOTHING",
+            (seq, head_hash, signed_at, signature),
+        )
+        row = audit.conn.execute(
+            "SELECT seq, head_hash, signed_at, signature FROM audit_checkpoints WHERE seq = %s", (seq,)
+        ).fetchone()
+    return _checkpoint_row(row)
+
+
+def maybe_checkpoint(audit: AuditLog, every_s: float, now: float | None = None) -> dict | None:
+    """For a periodic worker: checkpoint when `every_s` passed since the last one and the head moved. 0 = off."""
+    import time
+
+    if every_s <= 0:
+        return None
+    now = time.monotonic() if now is None else now
+    if now - _last_checkpoint_at.get(audit.schema, float("-inf")) < every_s:
+        return None
+    _last_checkpoint_at[audit.schema] = now
+    last = latest_checkpoint(audit)
+    seq, _ = audit_head(audit)
+    if seq == 0 or (last and last["seq"] >= seq):
+        return None
+    return checkpoint_now(audit)
+
+
+def check_checkpoint_signature(cp: dict, schema: str | None = None) -> str | None:
+    """None when the checkpoint's JWT is signed by the payments key and its claims match its fields."""
+    from daraji_backend.ap2 import mandates
+
+    try:
+        claims = mandates.verify(cp.get("signature") or "", CHECKPOINT_SIGNER, verify_exp=False)
+    except mandates.SignatureError as exc:
+        return str(exc)
+    expected = {"type": CHECKPOINT_TYPE, "seq": cp.get("seq"), "head_hash": cp.get("head_hash")}
+    if "signed_at" in cp:
+        expected["signed_at"] = cp["signed_at"]
+    if schema is not None:
+        expected["schema"] = schema
+    wrong = sorted(k for k, v in expected.items() if claims.get(k) != v)
+    return f"claims differ from the row: {', '.join(wrong)}" if wrong else None
+
+
+def verify_checkpoints(audit: AuditLog, limit: int = 50) -> tuple[bool, str | None]:
+    """(True, None) when the latest `limit` checkpoints are validly signed and audit_log still matches them.
+
+    Problems (first one found, newest checkpoint first):
+      "bad signature on checkpoint <seq>: <reason>"
+      "tail truncated: checkpoint <seq> has no matching entry"
+      "history rewritten: hash differs at <seq>"
+    """
+    with audit.lock:
+        rows = audit.conn.execute(
+            "SELECT c.seq, c.head_hash, c.signed_at, c.signature, a.hash FROM audit_checkpoints c "
+            "LEFT JOIN audit_log a ON a.seq = c.seq ORDER BY c.seq DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+    for row in rows:
+        cp, entry_hash = _checkpoint_row(row[:4]), row[4]
+        if reason := check_checkpoint_signature(cp, audit.schema):
+            return False, f"bad signature on checkpoint {cp['seq']}: {reason}"
+        if entry_hash is None:
+            return False, f"tail truncated: checkpoint {cp['seq']} has no matching entry"
+        if entry_hash != cp["head_hash"]:
+            return False, f"history rewritten: hash differs at {cp['seq']}"
+    return True, None
+
+
+def head_snapshot(audit: AuditLog, verify_limit: int = 1) -> dict:
+    """For GET /api/audit/head and the evidence bundle: head now, newest checkpoint, anchor check."""
+    seq, head_hash = audit_head(audit)
+    ok, problem = verify_checkpoints(audit, limit=verify_limit)
+    return {"seq": seq, "hash": head_hash, "checkpoint": latest_checkpoint(audit), "anchors_ok": ok, "problem": problem}

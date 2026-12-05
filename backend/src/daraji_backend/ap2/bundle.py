@@ -11,8 +11,15 @@ from daraji_backend.audit.log import _entry_hash
 from daraji_backend.contracts import OpenMandate, Order
 
 
-def build_bundle(order: Order, mandate: OpenMandate | None, photos: list[dict], audit: list[dict]) -> dict:
-    return {
+def build_bundle(
+    order: Order,
+    mandate: OpenMandate | None,
+    photos: list[dict],
+    audit: list[dict],
+    audit_head: dict | None = None,
+) -> dict:
+    """audit_head (AI-48, optional): audit.log.head_snapshot() at build time; the key is present only when given."""
+    bundle = {
         "order_id": order.order_id,
         "state": order.state.value,
         "pay_id": order.pay_id,
@@ -32,6 +39,9 @@ def build_bundle(order: Order, mandate: OpenMandate | None, photos: list[dict], 
             "returned": None if order.confirmed_amount is None else round(order.total - order.confirmed_amount, 2),
         },
     }
+    if audit_head is not None:
+        bundle["audit_head"] = {k: audit_head.get(k) for k in ("seq", "hash", "checkpoint")}
+    return bundle
 
 
 MONEY_STATES = {"PAYMENT_CREATED", "HELD", "INSPECTING", "HUMAN_REVIEW", "CAPTURED", "PARTIAL_CAPTURED", "RELEASED"}
@@ -102,10 +112,33 @@ def verify_bundle(bundle: dict) -> dict:
         if prev and e["seq"] <= prev:
             problems.append("audit: entries out of order")
         prev = e["seq"]
+    if bundle.get("audit_head") is not None:
+        problems.extend(_audit_head_problems(bundle["audit_head"], bundle.get("audit") or []))
     result: dict = {"ok": not problems, "problems": problems}
     if warnings:  # key only present when something is flagged, keeps the existing response shape
         result["warnings"] = warnings
     return result
+
+
+def _audit_head_problems(head: dict, entries: list[dict]) -> list[str]:
+    """AI-48: the head is not behind any bundled entry; its checkpoint is signed by the payments key and not ahead."""
+    from daraji_backend.audit.log import check_checkpoint_signature
+
+    out: list[str] = []
+    seq = head.get("seq")
+    if not isinstance(seq, int) or not re.fullmatch(r"[0-9a-f]{64}", str(head.get("hash") or "")):
+        return ["audit_head: malformed"]
+    if any(e.get("seq", 0) > seq for e in entries):
+        out.append("audit_head: an audit entry is newer than the recorded head")
+    cp = head.get("checkpoint")
+    if cp:
+        if reason := check_checkpoint_signature(cp):
+            out.append(f"audit_head: checkpoint signature: {reason}")
+        elif cp.get("seq", 0) > seq:
+            out.append("audit_head: checkpoint is ahead of the head (chain truncated)")
+        elif cp.get("seq") == seq and cp.get("head_hash") != head.get("hash"):
+            out.append("audit_head: head hash differs from its checkpoint")
+    return out
 
 
 # --- AI-44: per-link verification for the "Verify evidence" button ------------------------------------------------

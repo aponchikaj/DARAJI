@@ -1,0 +1,92 @@
+# AI-53: agent eval gate. Offline tests always; live LLM evals + baseline gate only when the LLM_API_KEY
+# secret exists. Public repo: never pull_request_target; fork PRs are skipped by the job `if` (no secrets).
+# No untrusted event text (titles, branch names, commit messages) is used anywhere in this file.
+# Gate: backend/scripts/eval_gate.py (any never-violation or a pass^k drop > 5 points vs
+# backend/tests/evals/baseline.json blocks; LLM quota/timeout noise is "inconclusive", exit 2).
+# To block merges, mark the "evals" check as required in branch protection (repo setting, not in this file).
+# Action tags checked on github.com 2026-12-06: actions/checkout v7, astral-sh/setup-uv v10.4.2 (no v10 major
+# tag published), supabase/setup-cli v3, actions/upload-artifact v7.
+name: evals
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/src/daraji_backend/agent/**"
+      - "backend/src/daraji_backend/policy/**"
+      - "backend/tests/evals/**"
+      - ".github/workflows/evals.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/daraji_backend/agent/**"
+      - "backend/src/daraji_backend/policy/**"
+      - "backend/tests/evals/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' }}  # secrets cannot be used in step `if:` directly
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.121.0  # same CLI as local development
+
+      - name: Start local Postgres (migrations applied)
+        working-directory: .
+        run: >-
+          supabase start -x
+          gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: Install backend
+        run: uv sync --frozen
+
+      - name: Offline tests (no LLM key used)
+        run: uv run pytest -q -m "not llm"
+
+      - name: Live evals (pass^3)
+        if: env.HAS_LLM_KEY == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+          TRIALS: "3"
+        # failing cases are recorded in tests/evals/results/*.json; the gate step decides pass/block
+        run: uv run pytest -m llm tests/evals -q || echo "some eval trials failed; the gate decides"
+
+      - name: Gate against baseline
+        if: env.HAS_LLM_KEY == 'true'
+        run: uv run python -m scripts.eval_gate
+
+      - name: Live evals skipped
+        if: env.HAS_LLM_KEY != 'true'
+        run: echo "LLM_API_KEY secret not set; only offline tests ran."
+
+      - uses: actions/upload-artifact@v7
+        if: always() && env.HAS_LLM_KEY == 'true'
+        with:
+          name: eval-results
+          path: backend/tests/evals/results/
+          if-no-files-found: ignore
