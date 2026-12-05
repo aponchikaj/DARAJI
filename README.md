@@ -2,6 +2,53 @@
 
 AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, but only **holds** the money (TBC Checkout `preAuth`) until the delivered item passes a photo check. Built at the GAIA National AI Hackathon 2026 (Agentic Payments and AI E-commerce), 5-6 Dec 2026.
 
+## Quick start
+
+Needs uv, Node.js 22.12+, Docker and the Supabase CLI. Full guide, every env variable and troubleshooting:
+[docs/SETUP.md](docs/SETUP.md).
+
+```bash
+make setup                                        # uv sync + npm ci
+cp backend/.env.example backend/.env.local        # defaults work locally; add LLM_API_KEY or set LLM_PROVIDER=mock
+cp frontend/.env.example frontend/.env.local      # add the anon key from `supabase status` for sign-in
+make db-start                                     # local Supabase (Docker), migrations applied
+make dev                                          # API :8000 (+ merchants 8101-8103, TBC emulator 8200), UI :5173
+```
+
+Open http://localhost:5173 (API docs: http://localhost:8000/docs). `make check` runs lint, tests and build, the
+same as CI.
+
+| Doc | What |
+| --- | --- |
+| [docs/SETUP.md](docs/SETUP.md) | From-zero setup, env files, keys, cloud Supabase, troubleshooting |
+| [docs/API.md](docs/API.md) | Every endpoint with its auth, error shapes, pagination (generated) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branches, ownership, checks before a PR, secrets |
+| [docs/DATABASE.md](docs/DATABASE.md) | Schema, migrations, audit chain |
+| [backend/README.md](backend/README.md) | Backend internals, checks, error scenarios |
+
+## Features
+
+**Buy with a guard on the money**
+- Chat with the Shopper agent (Georgian or English); it proposes a spending rule (mandate) you sign, searches
+  three shops over MCP, compares real vs claimed discounts and researches the same model at other shops.
+- Every purchase goes through the Policy engine (P1-P10, spend limits, kill switch); a human approves what is
+  over the auto-approve limit.
+- The money is only held (TBC Checkout `preAuth`). After delivery a vision Inspector checks the photos: good ->
+  capture, damaged or wrong -> release or a partial-capture offer, unclear or suspicious -> human review.
+- Human console, live payment timeline, policy panel (red/green per rule) and a hash-chained audit log with AP2
+  evidence bundles that can be verified link by link.
+
+**User platform** (Supabase Auth sign-up and sign-in; anonymous demo use keeps working)
+- Pages: dashboard (money held, spent this month), orders with timeline and dispute button, mandates,
+  past conversations, watchlist with price alerts, notifications, disputes, support tickets.
+- Account: profile and default limits, address book, saved cards (masked metadata only), notification settings,
+  privacy (consents, data export, account deletion request).
+- Public: shop directory with trust stats and reviews, pricing, buyer protection, help, contact, about, status.
+- Operator (role `operator` in `profiles`): users and roles, dispute queue, support queue, review moderation.
+  Money actions stay on the human console and go through the Policy engine.
+- API: `/api/me/*` (Bearer token), `/api/admin/*` (operator), `/api/merchants`, `/api/contact`. See
+  [docs/API.md](docs/API.md).
+
 ## Team
 
 | Who | Role | Works in |
@@ -19,27 +66,24 @@ AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, b
 ## Layout
 
 ```
-backend/    FastAPI orchestrator (:8000) + agent, merchants (MCP :8101/:8102),
+backend/    FastAPI orchestrator (:8000) + agent, merchants (MCP :8101-:8103),
             policy, payments, ap2, audit, emulator (TBC emulator :8200)
 frontend/   React UI (:5173), proxies /api to :8000
 supabase/   Supabase CLI project: config.toml, migrations/, seed.sql
-docs/       MVP technical doc and hackathon brief
+docs/       MVP technical doc, hackathon brief, SETUP.md, API.md, DATABASE.md, plans
+scripts/    dev.sh (whole stack), gen_api_docs.py (docs/API.md)
+.github/    CI (lint, tests, build) and the agent eval gate
+Makefile    setup, dev, test, lint, build, check, db-*, api-docs
 ```
 
 ## Run
 
+Short version in [Quick start](#quick-start); step by step in [docs/SETUP.md](docs/SETUP.md). Without make:
+
 ```bash
-cp backend/.env.example backend/.env.local
-cp frontend/.env.example frontend/.env.local
-
-# database (needs Docker): prints the local DB URL and keys for the .env.local files
-supabase start
-
-# backend
-cd backend && uv sync && uv run fastapi dev src/daraji_backend/main.py --port 8000
-
-# frontend
-cd frontend && npm install && npm run dev
+supabase start                                    # needs Docker
+cd backend && uv sync && ./run.sh                 # emulator 8200, merchants 8101-8103, API 8000
+cd frontend && npm ci && npm run dev              # UI 5173, proxies /api to :8000
 ```
 
 Health check: `curl localhost:8000/api/health` or `http://localhost:5173/api/health` through the Vite proxy.
@@ -68,7 +112,20 @@ Tables, diagram and rules: [docs/DATABASE.md](docs/DATABASE.md). Demo day: [docs
 
 The LLM never moves money: a fully manipulated agent can only ask `request_purchase`, and the deterministic Policy engine decides. Research and the AI task plan: `docs/research/ai-agent/`, implementation plans: `docs/plans/ai/`.
 
-## Branches
+## Real vs mocked (rest of the system)
+
+| Part | Real or mocked |
+| --- | --- |
+| Payments | TBC Checkout through one adapter. `PAYMENT_MODE=emulator` (default): local TBC emulator on :8200 with the same API (preAuth, completion, cancel, callbacks). `PAYMENT_MODE=sandbox`: TBC sandbox. `GET /api/health` shows which one is active. No real money, cards or production keys. |
+| Merchants, catalogs, stock, delivery | Mocked (JSON catalogs; delivery is marked by the demo controls) |
+| Price history (30-day median for P6), cashback terms | Mocked data |
+| User accounts | Real Supabase Auth; the backend verifies ES256 tokens itself. The anonymous demo flow needs no account |
+| Database, audit log, Policy engine | Real (Postgres on Supabase) |
+
+## Branches and contributing
 
 - `main`: stable, demo-ready
 - `lazare`: frontend work
+- `nika`: backend work
+
+Ownership, commit command, checks before a PR and secret handling: [CONTRIBUTING.md](CONTRIBUTING.md).

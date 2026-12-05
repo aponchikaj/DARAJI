@@ -1,0 +1,87 @@
+# CI: the same checks as `make check` (lint + test + build), split into a backend and a frontend job.
+# No secrets: the tests never read backend/.env*, live-LLM tests (pytest marker `llm`) are excluded, and the
+# frontend live contract test (src/api/live.test.ts) is excluded. Public repo: no pull_request_target, and no
+# untrusted event text (titles, branch names, commit messages) is used anywhere in this file.
+#
+# Backend database: the migrations need what Supabase's Postgres image provides (the anon and authenticated
+# roles, the `extensions` schema, pgvector, pg_trgm), so instead of a plain postgres service container the job
+# starts only the Supabase database with the CLI, like local development and evals.yml. `supabase start`
+# applies supabase/migrations and seed.sql; tests/conftest.py then uses the local default
+# postgresql://postgres:postgres@127.0.0.1:54322/postgres (override with TEST_DATABASE_URL).
+#
+# Action tags checked on github.com 2026-12-06: actions/checkout v7, actions/setup-node v7,
+# astral-sh/setup-uv v10.4.2, supabase/setup-cli v3.
+name: ci
+
+on:
+  push:
+    branches: [main, lazare, nika]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.121.0  # same CLI as local development
+
+      - name: Start local Postgres (migrations + seed applied)
+        run: >-
+          supabase start -x
+          gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Lint (ruff check + format check)
+        run: make lint-backend
+
+      - name: Tests (no live LLM)
+        run: make test-backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint (oxlint)
+        run: make lint-frontend
+
+      - name: Tests (vitest, no live API)
+        run: make test-frontend
+
+      - name: Build (type-check + bundle)
+        run: make build

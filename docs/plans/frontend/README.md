@@ -64,6 +64,48 @@ All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a 
 | GET `/ui/return?order=` | browser only | - | 303 to `FRONTEND_URL/?order=<id>` | F09: read `?order=` on load |
 | POST `/payments/tbc/callback` | TBC only | - | 200 `{}`; status re-read with GET | backend only |
 | GET `/` | browser only | - | fallback HTML page | - |
+| GET `/api/me` (Bearer) | `api/me.ts` | - | `Profile` (created on first call) | account (platform plan section 4) |
+| PATCH `/api/me` `{full_name, phone, locale, default_*}` (Bearer) | `api/me.ts` | - | `Profile` (role not writable) | /account/settings |
+| GET `/api/me/dashboard` (Bearer) | `api/me.ts` | - | `{held_amount, spent_this_month, active_orders, orders_by_state, unread_notifications, open_disputes, open_tickets}` | /dashboard |
+| POST `/api/me/claim` `{session_id}` (Bearer) | `api/me.ts` | - | `{mandates, orders, chats}` | after sign-in |
+| GET `/api/me/orders?state=&cursor=&limit=` (Bearer) | `api/me.ts` | - | `{items: OrderView[], next_cursor}` | /orders |
+| GET `/api/me/mandates?status=&cursor=` (Bearer) | `api/me.ts` | - | `{items: OpenMandate[], next_cursor}` | /mandates |
+| GET `/api/me/conversations?cursor=` (Bearer) | `api/me.ts` | - | `{items: [{session_id, title, updated_at, message_count}], next_cursor}` | /conversations |
+| GET `/api/me/export` (Bearer) | `api/me.ts` | - | JSON of every row I own (attachment) | /account/privacy |
+| POST `/api/me/delete` (Bearer) | `api/me.ts` | - | 202 `DataRequest`; 409 while money is held | /account/privacy |
+| GET/PUT `/api/me/consents` `{kind, version, granted}` (Bearer) | `api/me.ts` | - | `{items: Consent[]}` / `Consent` | /account/privacy |
+| GET/POST `/api/me/addresses` (Bearer) | `api/me.ts` | - | `{items: Address[], next_cursor}` / 201 `Address` | /account/addresses |
+| DELETE/PATCH `/api/me/addresses/{id}` (Bearer) | `api/me.ts` | - | 204 / `Address` | /account/addresses |
+| POST `/api/me/addresses/{id}/default` (Bearer) | `api/me.ts` | - | `Address` | /account/addresses |
+| GET/POST `/api/me/payment-methods` `{brand, last4, exp_month, exp_year}` (Bearer) | `api/me.ts` | - | `{items: PaymentMethod[]}` / 201; 422 on any 13-19 digit number | /account/payment-methods |
+| DELETE `/api/me/payment-methods/{id}` (Bearer) | `api/me.ts` | - | 204 | /account/payment-methods |
+| POST `/api/me/payment-methods/{id}/default` (Bearer) | `api/me.ts` | - | `PaymentMethod` | /account/payment-methods |
+| GET `/api/me/notifications?unread=&cursor=` (Bearer) | `api/me.ts` | - | `{items: Notification[], next_cursor}` | /notifications |
+| POST `/api/me/notifications/{id}/read` (Bearer) | `api/me.ts` | - | `Notification` | /notifications |
+| POST `/api/me/notifications/read-all` (Bearer) | `api/me.ts` | - | `{updated}` | /notifications |
+| GET/PUT `/api/me/notification-settings` `{items}` (Bearer) | `api/me.ts` | - | `{items: [{kind, channel, enabled}]}` (full matrix) | /account/notifications |
+| GET/POST `/api/me/watchlist` `{merchant_id, product_id, target_price?}` (Bearer) | `api/me.ts` | - | `{items: WatchItem[]}` / 201 `WatchItem`; 409 duplicate | /watchlist |
+| DELETE/PATCH `/api/me/watchlist/{id}` `{target_price}` (Bearer) | `api/me.ts` | - | 204 / `WatchItem` | /watchlist |
+| GET/POST `/api/me/disputes` `{order_id, reason, description}` (Bearer) | `api/me.ts` | - | `{items: Dispute[]}` / 201 `Dispute`; 409 wrong state or already open | /disputes |
+| GET `/api/me/disputes/{id}` (Bearer) | `api/me.ts` | - | `Dispute` | /disputes/:id |
+| POST `/api/me/disputes/{id}/cancel` (Bearer) | `api/me.ts` | - | `Dispute`; 409 when already finished | /disputes/:id |
+| GET/POST `/api/me/tickets` `{subject, category, body, order_id?}` (Bearer) | `api/me.ts` | - | `{items: Ticket[]}` / 201 `Ticket` | /support |
+| GET `/api/me/tickets/{id}` (Bearer) | `api/me.ts` | - | `TicketDetail` (with messages) | /support/:id |
+| POST `/api/me/tickets/{id}/messages` `{body}` (Bearer) | `api/me.ts` | - | 201 `TicketMessage`; 409 closed | /support/:id |
+| POST `/api/me/tickets/{id}/close` (Bearer) | `api/me.ts` | - | `Ticket` | /support/:id |
+| POST `/api/me/reviews` `{order_id, rating, comment?}` (Bearer) | `api/me.ts` | - | 201 `Review`; 409 not captured or already reviewed | /orders/:id |
+| GET `/api/merchants` | `api/me.ts` | - | `[{merchant_id, name, local, trust, rating_avg, rating_count}]` | /merchants |
+| GET `/api/merchants/{id}` | `api/me.ts` | - | the same + `reviews[]` | /merchants/:id |
+| POST `/api/contact` `{email, subject, body}` | `api/me.ts` | - | 201 `{id, status}`; 429 rate limited | /contact |
+| GET `/api/admin/users?q=&cursor=` (Bearer, operator) | `api/me.ts` | - | `{items: AdminUser[], next_cursor}` | /admin/users |
+| POST `/api/admin/users/{id}/role` `{role}` (Bearer, operator) | `api/me.ts` | - | `AdminUser`; 409 own role | /admin/users |
+| GET `/api/admin/disputes?status=` (Bearer, operator) | `api/me.ts` | - | `{items: AdminDispute[]}` | /admin/disputes |
+| POST `/api/admin/disputes/{id}/status` `{status, note}` (Bearer, operator) | `api/me.ts` | - | `AdminDispute` (bookkeeping only) | /admin/disputes |
+| GET `/api/admin/tickets?status=` (Bearer, operator) | `api/me.ts` | - | `{items: AdminTicket[]}` | /admin/tickets |
+| GET `/api/admin/tickets/{id}` (Bearer, operator) | `api/me.ts` | - | `TicketDetail` | /admin/tickets |
+| POST `/api/admin/tickets/{id}/messages` `{body}` (Bearer, operator) | `api/me.ts` | - | 201 `TicketMessage` | /admin/tickets |
+| POST `/api/admin/tickets/{id}/status` `{status}` (Bearer, operator) | `api/me.ts` | - | `AdminTicket` | /admin/tickets |
+| POST `/api/admin/reviews/{id}/hide` (Bearer, operator) | `api/me.ts` | - | `Review` | /merchants/:id (operator) |
 
 Interactive reference: `http://localhost:8000/docs`, grouped by tag (health, agent, mandates, orders, audit, llm, admin, demo, payments, ui). `backend/tests/test_api_docs.py` fails when an `/api` route is missing from this table.
 
