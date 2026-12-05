@@ -72,3 +72,65 @@ def test_plain_wireless_matches_other_wireless_but_not_wired():
     run5 = _p(139, ["უსადენო", "bluetooth", "sport", "ყურსასმენი"])
     assert is_similar(s1, studio) is False
     assert is_similar(s1, run5) is True
+
+
+# --- both providers rate-limited at once: one wait, one more round -------------------------------
+
+
+class Flaky:
+    def __init__(self, provider, fails):
+        self.provider, self.model, self.fails, self.calls = provider, f"{provider}-m", fails, 0
+
+    async def chat(self, **_):
+        from daraji_backend.agent.llm import LLMUnavailable
+
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise LLMUnavailable("429")
+        return NS(content=[NS(type="text", text=self.provider)], stop_reason="end_turn")
+
+
+async def test_both_down_waits_once_then_recovers():
+    from daraji_backend.agent.llm import FallbackLLM
+
+    primary, backup = Flaky("gemini", 1), Flaky("groq", 5)
+    llm = FallbackLLM(primary, backup, both_down_wait=0.01)
+    out = await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert out.content[0].text == "gemini" and primary.calls == 2 and backup.calls == 1
+
+
+async def test_both_down_twice_still_fails_cleanly():
+    import pytest
+
+    from daraji_backend.agent.llm import FallbackLLM, LLMUnavailable
+
+    llm = FallbackLLM(Flaky("gemini", 9), Flaky("groq", 9), both_down_wait=0.01)
+    with pytest.raises(LLMUnavailable):
+        await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+
+
+# --- the agent may swap ITS OWN pick for research's best; a product the user named needs consent ---
+
+
+def test_user_named_detects_id_or_model_only_in_user_messages():
+    from daraji_backend.agent.shopper import Session, _user_named
+
+    s = Session("web-un000001")
+    s.messages = [
+        {"role": "user", "content": "მოძებნე და იყიდე საუკეთესო ყურსასმენი"},
+        {"role": "assistant", "content": [NS(type="text", text="X200 at B")]},
+    ]
+    assert _user_named(s, "B-104", "X200") is False  # only the agent said X200
+    s.messages.append({"role": "user", "content": "მე X200 მინდა B-დან"})
+    assert _user_named(s, "B-104", "X200") is True
+
+
+# --- fixed replies follow the chat language ----------------------------------------------------------
+
+
+def test_sys_text_is_localized():
+    from daraji_backend.agent.shopper import sys_text
+
+    assert sys_text("unavailable", "en").startswith("The agent is temporarily unavailable")
+    assert sys_text("unavailable", "ka", detail="x").startswith("აგენტი დროებით მიუწვდომელია")
+    assert "step limit" in sys_text("loop_limit", "en")

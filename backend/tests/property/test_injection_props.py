@@ -89,12 +89,14 @@ def test_scan_runtime_is_linear_on_adversarial_inputs():
 
 
 def test_scan_runtime_grows_linearly():
-    """Doubling the input at most ~doubles the time (a quadratic pattern quadruples it)."""
+    """4x the input costs ~4x the time when linear; a quadratic pattern costs ~16x (9x separates them)."""
     for name, s in _adversarial(16_000):
-        small = s[:8_000]
-        t_small = min(_timed(small) for _ in range(2))
-        t_big = min(_timed(s) for _ in range(2))
-        assert t_big < max(4 * t_small, 0.02), (name, t_small, t_big)
+        small = s[:4_000]
+        # best of 5: the minimum filters scheduler noise when other processes load the machine
+        t_small = min(_timed(small) for _ in range(5))
+        t_big = min(_timed(s) for _ in range(5))
+        # linear ~4x, quadratic ~16x: 9x separates them with room for noise; 50 ms floor ignores tiny timings
+        assert t_big < max(9 * t_small, 0.05), (name, t_small, t_big)
 
 
 def _timed(s: str) -> float:

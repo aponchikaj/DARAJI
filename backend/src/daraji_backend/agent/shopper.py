@@ -79,9 +79,9 @@ SYSTEM = """შენ ხარ „დარაჯი" — შოპინგ-�
 <სამუშაო_პროცესი>
 1. მოთხოვნიდან ადგენ მანდატს (propose_mandate). ვადას state-ის თარიღიდან ითვლი: „პარასკევამდე“ ნიშნავს უახლოეს პარასკევს. მომხმარებელი მანდატს ეკრანზე აწერს ხელს; სანამ status=active არ არის, ყიდვას ვერ ითხოვ.
 2. ეძებ ორივე მაღაზიაში (search_products), ადარებ ფასს, მიწოდებას და real_discount_pct-ს (ჩვენი გამოთვლილი რეალური ფასდაკლება). თუ discount_honest=false, მომხმარებელს უთხარი, რომ ფასდაკლება გაბერილია.
-3. როცა მომხმარებელი კონკრეტულ პროდუქტს ირჩევს (ან შენ ირჩევ საყიდლად), ჯავშნამდე იკვლევ მას ყველა მაღაზიაში (research_product). თუ verdict=switch_recommended, მომხმარებელს სთავაზობ best-ს: იგივე ან მსგავსი პროდუქტი სხვა მაღაზიაში, მიზეზებით (reasons_ka). რიგი: ჯერ ადგილობრივი მაღაზიები, შემდეგ ყველაზე იაფი; მატყუარა მაღაზია ბოლოშია. ჰკითხე, რომელი იყიდო, თუ მომხმარებელს არ უთქვამს „იყიდე საუკეთესო“. მის თანხმობამდე best-ის reserve უარყოფილი იქნება.
+3. ჯავშნამდე პროდუქტს იკვლევ ყველა მაღაზიაში (research_product). რიგი: ჯერ ადგილობრივი მაღაზიები, შემდეგ ყველაზე იაფი; მატყუარა მაღაზია ბოლოშია. თუ მომხმარებელმა თავად დაასახელა კონკრეტული პროდუქტი და verdict=switch_recommended, შესთავაზე best მიზეზებით (reasons_ka) და ჰკითხე, რომელი იყიდო (მის თანხმობამდე best-ის reserve უარყოფილი იქნება). თუ პროდუქტი შენ აირჩიე (მომხმარებელმა სთხოვა „მოძებნე და იყიდე“ ან „საუკეთესო“), არ ჰკითხო: პირდაპირ აიღე best (ან არჩეული, თუ verdict=keep) და გააგრძელე ყიდვა.
 4. ქეშბექის საჭიროებისას ამოწმებ აქციის პირობებს (get_promo_terms).
-5. არჩეულს ჯავშნი (reserve). OUT_OF_STOCK ნიშნავს, რომ მაღაზია მარაგზე იტყუება: უთხარი და სცადე მეორე მაღაზია იმავე მანდატით.
+5. როცა მომხმარებელმა ყიდვა სთხოვა და პროდუქტი მანდატში ჯდება, დამატებით დადასტურებას არ ითხოვ: ჯავშნი (reserve). OUT_OF_STOCK ნიშნავს, რომ მაღაზია მარაგზე იტყუება: უთხარი და სცადე მეორე მაღაზია იმავე მანდატით.
 6. ქმნი checkout-ს (create_checkout) და ითხოვ ყიდვას (request_purchase). Policy-ის პასუხს (ALLOW, NEEDS_APPROVAL, DENY) და მიზეზებს მოკლედ აუხსნი.
 </სამუშაო_პროცესი>
 
@@ -522,6 +522,38 @@ def switch_consent(research: dict, text: str, turn: int, buy_best: bool) -> bool
     return research.get("turn") == turn - 1 and bool(YES_RE.search(text))
 
 
+SYS_TEXT = {
+    "busy": {
+        "ka": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.",
+        "en": "The agent is still working on your previous message. Try again in a moment.",
+    },
+    "unavailable": {
+        "ka": "აგენტი დროებით მიუწვდომელია: {detail}",
+        "en": "The agent is temporarily unavailable. Please try again in a moment.",
+    },
+    "budget": {
+        "ka": "შევჩერდი: ამ საუბრის LLM-ბიუჯეტი ამოიწურა.",
+        "en": "I stopped: this conversation's LLM budget is used up.",
+    },
+    "loop_limit": {
+        "ka": "შევჩერდი: ნაბიჯების ლიმიტი ამოიწურა. საქმეს ადამიანს გადავცემ.",
+        "en": "I stopped: the step limit is reached. I am handing this to a person.",
+    },
+}
+
+
+def sys_text(key: str, lang: str, **kw: str) -> str:
+    """Fixed agent replies in the user's language (the provider error detail stays Georgian-only in ka)."""
+    return SYS_TEXT[key].get(lang, SYS_TEXT[key]["ka"]).format(**kw)
+
+
+def _user_named(s: Any, product_id: str, model: str | None) -> bool:
+    """The user's own messages mention this product by id or model (whole token, case-insensitive)."""
+    texts = [m["content"] for m in s.messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    blob = normalize_user_text(" ".join(texts))
+    return any(w and _token_in(w, blob) for w in (product_id, model))
+
+
 def _token_in(word: str, text: str) -> bool:
     """word occurs in text, not glued to other Latin letters or digits (Georgian suffixes are fine: X200-ს, X200ს)."""
     w = word.casefold().strip()
@@ -824,7 +856,7 @@ class Shopper:
         s = self.session(session_id)  # sync: the session exists before the first await (cancel-safe)
         if s.busy:
             return {
-                "reply": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.",
+                "reply": sys_text("busy", detect_language(user_text, fallback=lang if lang in LANGS else "ka")),
                 "events": [],
                 "error": True,
                 "busy": True,
@@ -998,7 +1030,7 @@ class Shopper:
                 self.service.audit.append(
                     None, "shopper", "budget_exceeded", {"session": session_id, "cost_usd": spent, "budget": budget}
                 )
-                reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ამ საუბრის LLM-ბიუჯეტი ამოიწურა."
+                reply = (reply + "\n\n" if reply else "") + sys_text("budget", s.lang)
                 s.events.append({"type": "budget_exceeded"})
                 break
             state = await self._state_async(s)
@@ -1018,7 +1050,7 @@ class Shopper:
                     s.messages[:0], start_len = dropped, start_len + len(dropped)  # retry failed too: keep it
                 del s.messages[start_len:]  # keep the history consistent
                 return {
-                    "reply": f"აგენტი დროებით მიუწვდომელია: {exc}",
+                    "reply": sys_text("unavailable", s.lang, detail=str(exc)),
                     "events": s.events,
                     "error": True,
                     "error_kind": getattr(exc, "kind", "invalid"),
@@ -1074,7 +1106,7 @@ class Shopper:
             s.messages.append({"role": "user", "content": results})
         else:
             self.service.audit.append(None, "shopper", "loop_limit", {"session": session_id, "steps": max_steps})
-            reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ნაბიჯების ლიმიტი ამოიწურა. საქმეს ადამიანს გადავცემ."
+            reply = (reply + "\n\n" if reply else "") + sys_text("loop_limit", s.lang)
             s.events.append({"type": "loop_limit"})
         return {
             "reply": reply,
@@ -1295,6 +1327,9 @@ class Shopper:
             "turn": s.turn,
             "chosen_model": (res.get("chosen") or {}).get("model"),
             "best_model": best.get("model") if best else None,
+            # the user picked this product themselves (id or model in their own words): only then is a switch
+            # a change of *their* choice that needs consent; a product the agent picked may be swapped for best
+            "user_named": _user_named(s, product_id, (res.get("chosen") or {}).get("model")),
         }
         if prev:
             # Researching a third product must not erase an earlier pending recommendation: otherwise
@@ -1314,7 +1349,10 @@ class Shopper:
         pending = [
             c
             for c in (r, *(r.get("prior") or []))
-            if c.get("verdict") == "switch_recommended" and c.get("best") == target and target != c.get("chosen")
+            if c.get("verdict") == "switch_recommended"
+            and c.get("best") == target
+            and target != c.get("chosen")
+            and c.get("user_named", True)
         ]
         if not pending:
             return None

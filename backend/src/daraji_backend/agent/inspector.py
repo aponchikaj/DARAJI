@@ -119,6 +119,9 @@ def is_fine(v: Verdict) -> bool:
     return v.product_match == "match" and v.damage == "none" and v.evidence_quality == "clear"
 
 
+SAMPLE_TEMPERATURE = 0.6  # per-sample variety for the agreement vote; the single-sample path keeps the setting
+
+
 def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
     """Several independent verdicts -> one verdict for the (unchanged) settlement table.
 
@@ -251,13 +254,15 @@ class LLMInspector:
         self.last_meta: dict = {}
 
     async def _one(
-        self, order: Order, images: list[tuple[bytes, str]], extra: str, llm=None
+        self, order: Order, images: list[tuple[bytes, str]], extra: str, llm=None, temperature: float | None = None
     ) -> tuple[Verdict, str, list[str]]:
+        kw = {"temperature": temperature} if temperature is not None else {}
         data = await (llm or self.llm).json_from_images(
             system=SYSTEM,
             prompt=_describe(order) + extra + " შეაფასე ფოტოები.",
             images=images,
             schema=VERDICT_SCHEMA,
+            **kw,
         )
         if not isinstance(data, dict):
             raise ValueError(f"verdict is not a JSON object: {type(data).__name__}")
@@ -298,7 +303,12 @@ class LLMInspector:
         on_backup = bool(getattr(self.llm, "force", False) or getattr(self.llm, "breaker_open", False))
         wanted = 1 if on_backup else self.samples
         results = await asyncio.gather(
-            *(self._one(order, images, extra) for _ in range(wanted)), return_exceptions=True
+            # independent votes need some sampling variety: at temperature 0 every sample is the same answer
+            *(
+                self._one(order, images, extra, temperature=SAMPLE_TEMPERATURE if wanted > 1 else None)
+                for _ in range(wanted)
+            ),
+            return_exceptions=True,
         )
         answered = [r for r in results if isinstance(r, tuple)]
         verdicts = [v for v, _, _ in answered]

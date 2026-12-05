@@ -45,6 +45,7 @@ CONNECT_KA = "LLM-თან კავშირი ვერ დამყარ�
 TIMEOUT_KA = "LLM-მა დროულად არ უპასუხა"
 REFUSED_KA = "მოდელმა მოთხოვნაზე უარი თქვა"
 BOTH_DOWN_KA = "ორივე LLM მიუწვდომელია, სცადე ცოტა ხანში"
+BOTH_DOWN_WAIT_S = 4.0  # one wait-and-retry round when primary and backup are both rate-limited
 
 # =============================================================================== errors
 
@@ -243,6 +244,7 @@ def make_llm(s: Settings = settings, model: str | None = None) -> AnyLLM:
         cooldown=s.LLM_BREAKER_COOLDOWN_S,
         force=s.LLM_FORCE_FALLBACK,
         fault=s.LLM_FAULT_INJECT,
+        both_down_wait=float(getattr(s, "LLM_BOTH_DOWN_RETRY_S", BOTH_DOWN_WAIT_S)),
     )
 
 
@@ -370,6 +372,7 @@ class LLM:
         schema: dict,
         max_tokens: int = 4000,
         effort: str = "medium",
+        temperature: float | None = None,
     ) -> dict:
         """Vision + structured output: the answer matches the schema or LLMError is raised."""
         content: list[dict] = [
@@ -688,6 +691,7 @@ class GeminiLLM:
         schema: dict,
         max_tokens: int = 4000,
         effort: str = "medium",
+        temperature: float | None = None,
     ) -> dict:
         from google.genai import types
 
@@ -700,7 +704,7 @@ class GeminiLLM:
             # Gemini's thinking tokens count against max_output_tokens: keep room for the JSON itself
             max_output_tokens=max(max_tokens, 4000),
             thinking_config=types.ThinkingConfig(thinking_level="LOW" if effort == "low" else "MEDIUM"),
-            temperature=self.temperature,
+            temperature=self.temperature if temperature is None else temperature,
         )
         with usage.meter(self.provider, self.model, "json", images=len(images)) as m:
             response = await self._generate([types.Content(role="user", parts=parts)], config)
@@ -945,6 +949,7 @@ class GroqLLM:
         schema: dict,
         max_tokens: int = 4000,
         effort: str = "medium",
+        temperature: float | None = None,
     ) -> dict:
         """Strict json_schema output. Images -> vision model, keeping the first GROQ_MAX_IMAGES (Groq's cap);
         no images (classifier) -> the small JSON model."""
@@ -964,8 +969,9 @@ class GroqLLM:
             "max_completion_tokens": max(max_tokens, GROQ_MIN_JSON_TOKENS),
             **self._reasoning(model, effort),
         }
-        if self.temperature is not None:
-            kw["temperature"] = self.temperature
+        temp = self.temperature if temperature is None else temperature
+        if temp is not None:
+            kw["temperature"] = temp
         with usage.meter(self.provider, model, "json", images=min(len(images), GROQ_MAX_IMAGES)) as m:
             resp = await self._create(**kw)
             m.record(**_groq_usage(resp))
@@ -1014,8 +1020,10 @@ class FallbackLLM:
         force: bool = False,
         fault: str = "",
         clock: Callable[[], float] = time.monotonic,
+        both_down_wait: float = BOTH_DOWN_WAIT_S,
     ):
         self.primary, self.backup = primary, backup
+        self.both_down_wait = both_down_wait  # seconds to wait before one last round when both are down
         self.failures = max(1, failures)
         self.cooldown = cooldown
         self.force = force
@@ -1112,9 +1120,32 @@ class FallbackLLM:
             with usage.as_backup():  # the backup's own usage row gets fallback=true
                 out = await getattr(self.backup, name)(**kw)
         except LLMError as exc:
-            if exc.kind in ("unavailable", "auth"):
-                raise LLMUnavailable(BOTH_DOWN_KA) from (primary_exc or exc)
-            raise
+            if exc.kind not in ("unavailable", "auth"):
+                raise
+            if exc.kind == "unavailable" and self.both_down_wait > 0 and not self.force:
+                # both rate-limited at once (free tiers: Gemini RPM + Groq TPM, seen live): one short wait,
+                # then one more round, instead of failing the user's turn on a window that clears in seconds
+                await asyncio.sleep(self.both_down_wait)
+                try:
+                    out = await getattr(self.primary, name)(**kw)
+                except LLMError as again:
+                    if not again.retryable:
+                        raise
+                else:
+                    self._record_success()
+                    self._done(self.primary)
+                    return out
+                try:
+                    with usage.as_backup():
+                        out = await getattr(self.backup, name)(**kw)
+                except LLMError as again:
+                    if again.kind not in ("unavailable", "auth"):
+                        raise
+                    raise LLMUnavailable(BOTH_DOWN_KA) from again
+                self.fallbacks += 1
+                self._done(self.backup)
+                return out
+            raise LLMUnavailable(BOTH_DOWN_KA) from (primary_exc or exc)
         self.fallbacks += 1
         self._done(self.backup)
         return out
@@ -1138,9 +1169,11 @@ class FallbackLLM:
         schema: dict,
         max_tokens: int = 4000,
         effort: str = "medium",
+        temperature: float | None = None,
     ) -> dict:
         kw = {"system": system, "prompt": prompt, "images": images, "schema": schema}
-        return await self._call("json_from_images", {**kw, "max_tokens": max_tokens, "effort": effort})
+        extra = {"temperature": temperature} if temperature is not None else {}
+        return await self._call("json_from_images", {**kw, "max_tokens": max_tokens, "effort": effort, **extra})
 
 
 AnyLLM = LLM | GeminiLLM | GroqLLM | FallbackLLM
