@@ -10,6 +10,7 @@ import threading
 from contextlib import contextmanager
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from daraji_backend.audit.log import AuditLog
@@ -22,6 +23,7 @@ _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
 class DB:
     def __init__(self, url: str, schema: str = "public"):
         self.url = url
+        self._tx_depth = 0  # >0 while DB.transaction() is open; nested blocks become savepoints
         self.lock = threading.RLock()
         self.schema = schema
         self._conn = connect(url, schema)
@@ -62,13 +64,13 @@ class DB:
 
         Pipeline mode with plain BEGIN/COMMIT: statements go out without waiting for each reply, so a state
         change plus its audit entry costs two network round trips instead of ~9 (each 30-80 ms on hosted
-        Supabase). psycopg's own transaction() adds syncs in pipeline mode, so it is used only when nested.
+        Supabase). A nested block is a SAVEPOINT: if it fails, only its own writes are undone.
         """
         with self.lock:
-            if self.conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
-                with self.conn.transaction():  # already inside a transaction: savepoint
-                    yield
+            if self._tx_depth:
+                yield from self._savepoint()
                 return
+            self._tx_depth = 1
             try:
                 with self.conn.pipeline():  # leaving the block sends COMMIT and waits once
                     self.conn.execute("BEGIN")
@@ -77,6 +79,22 @@ class DB:
             except BaseException:
                 _rollback(self.conn)
                 raise
+            finally:
+                self._tx_depth = 0
+
+    def _savepoint(self):
+        name = sql.Identifier(f"daraji_sp{self._tx_depth}")
+        self.conn.execute(sql.SQL("SAVEPOINT {}").format(name))
+        self._tx_depth += 1
+        try:
+            yield
+        except BaseException:
+            self.conn.execute(sql.SQL("ROLLBACK TO SAVEPOINT {}").format(name))
+            raise
+        else:
+            self.conn.execute(sql.SQL("RELEASE SAVEPOINT {}").format(name))
+        finally:
+            self._tx_depth -= 1
 
     def next_id(self, name: str) -> int:
         with self.lock:

@@ -63,12 +63,15 @@ def _order() -> Order:
     )
 
 
-def round_trips(fn, n: int = 4) -> float:
+def round_trips(fn, n: int = 6) -> float:
+    """Best of n runs, in RTTs: CPU noise from a busy machine only adds time, it never removes a round trip."""
     fn()  # warm up
-    t = time.perf_counter()
+    best = float("inf")
     for _ in range(n):
+        t = time.perf_counter()
         fn()
-    return (time.perf_counter() - t) * 1000 / n / RTT_MS
+        best = min(best, (time.perf_counter() - t) * 1000)
+    return best / RTT_MS
 
 
 def test_audit_append_takes_at_most_two_round_trips(slow_db):

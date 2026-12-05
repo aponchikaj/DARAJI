@@ -34,6 +34,8 @@ with `select daraji_admin.upgrade_all();`.
 | 25 | `audit_chain_link` | `20261205165052_audit_chain_link.sql` |
 | 30 | `order_guards` | `20261205165221_order_guards.sql` |
 | 40 | `lockdown` | `20261205165436_lockdown.sql` |
+| 50 | `audit_append_fn` | `20261205170820_audit_append_function.sql` |
+| 60 | `pin_function_search_path` | `20261205171116_pin_function_search_path.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -111,8 +113,24 @@ Indexes besides primary keys and unique constraints:
 | One open checkout per mandate (AP2) | partial unique index `orders_one_open_checkout` (`CHECKOUT_READY`, `APPROVAL_PENDING`) | 30 |
 | `total > 0`, `confirmed_amount <= total` | `orders_amounts_valid` CHECK on `data` | 30 |
 | No access for the public API roles | RLS on for all 4 tables (no policies), all rights on tables, sequences, functions and the schema revoked from `anon`, `authenticated`; same for `daraji_admin` | 40 |
+| Audit entries are written only through `audit_append()` (lock, link to newest hash, insert in one call) | function per schema; Python re-verifies every hash | 50 |
+| No DB function can be hijacked through `search_path` | every DARAJI function pins `search_path = pg_catalog, pg_temp` | 60 |
 
 The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
+
+## Performance
+
+Speed on hosted Supabase is set by network round trips (30-80 ms each), not by query time (every app query
+averages under 1 ms locally). Measured through a 20 ms RTT proxy (`backend/scripts/latency_proxy.py`):
+
+| Operation | Before | After | How |
+| --- | --- | --- | --- |
+| Audit entry | 6.1 round trips | 1.1 | one SQL call `audit_append()` |
+| State change + audit entry | 9.5 | 2.4 | `DB.transaction()` uses pipeline mode with plain BEGIN/COMMIT |
+| Audit poll (verify + entries) | 3.7 | 2.3 | incremental verify, cached schema name, `after_seq` |
+
+Regression tests: `backend/tests/test_db_roundtrips.py`; index usage with teeth: `test_db_query_plans.py`.
+All database test cases: [docs/plans/database/TEST-CASES.md](plans/database/TEST-CASES.md).
 
 ## Design decisions
 
