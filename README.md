@@ -29,9 +29,10 @@ docs/       MVP technical doc and hackathon brief
 ## Run
 
 ```bash
-cp .env.example .env
+cp backend/.env.example backend/.env.local
+cp frontend/.env.example frontend/.env.local
 
-# database (needs Docker): prints the local DB URL and keys for .env
+# database (needs Docker): prints the local DB URL and keys for the .env.local files
 supabase start
 
 # backend

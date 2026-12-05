@@ -23,19 +23,20 @@ Before every prompt, open `.claude/skills/INDEX.md`, pick every project skill wh
 - Branches: `main` (stable/demo, must always run), `lazare` (frontend), `nika` (backend, suggested). Work on your own branch, small commits, PR/merge into `main`.
 - Commits are currently unsigned: `git -c commit.gpgsign=false commit -m "..."`.
 - Stay in your own folder. Cross-boundary changes (contracts, API shape) need both owners' agreement.
-- Never commit `.env`, keys, tokens, `node_modules`, `dist`, `.venv`, `supabase/.temp`.
+- Never commit `.env` / `.env.local`, keys, tokens, `node_modules`, `dist`, `.venv`, `supabase/.temp`.
 
 ## Repo map
 ```
 backend/src/daraji_backend/   main.py + agent/ merchants/ policy/ payments/ ap2/ audit/ emulator/
 frontend/src/                 React app (@ alias = src), components/ui = shadcn
 docs/                         00-source-mvp-doc.md, 01-hackathon-brief.md
-.env.example                  copy to .env (gitignored)
+backend/.env.example          copy to backend/.env.local (gitignored)
+frontend/.env.example         copy to frontend/.env.local (gitignored; VITE_* only, no secrets)
 ```
 Planned files (from the doc): `contracts.py`, `agent/shopper.py`, `agent/inspector.py`, `agent/llm.py`, `policy/rules.py`, `policy/injection.py`, `policy/settlement.py`, `policy/gateway.py`, `policy/data/price_history.json`, `merchants/data/merchant_*.json`, `ap2/mandates.py`, `audit/log.py`, `payments/tbc.py`, `tests/scenarios/`.
 
 ## Commands
-Database (repo root, needs Docker): `supabase start` (local Postgres + Studio; `supabase status` prints URL/keys for `.env`), `supabase migration new <name>`, `supabase db reset` (re-applies migrations + seed), `supabase stop`.
+Database (repo root, needs Docker): `supabase start` (local Postgres + Studio; `supabase status` prints URL/keys for the `.env.local` files), `supabase migration new <name>`, `supabase db reset` (re-applies migrations + seed), `supabase stop`.
 
 Backend (`cd backend`, Python 3.11, uv):
 - Install: `uv sync`
@@ -97,7 +98,7 @@ TBC Checkout (headers: `apikey`; `Authorization: Bearer` except token call):
 
 AP2 imitation (PyJWT ES256, plain JWT not SD-JWT; say so in README): open mandate (user key) -> checkout JWT (merchant key) -> closed checkout + payment mandates (agent key) -> payment receipt (adapter). `checkout_hash = sha256(checkout_jwt)`, first 12 chars go in TBC `extra`. One active checkout per open mandate. `verify_bundle(bundle)` re-checks the evidence bundle.
 
-Env vars (`.env.example`): `PAYMENT_MODE` (emulator|sandbox), `TBC_BASE_URL`, `TBC_API_KEY`, `TBC_CLIENT_ID`, `TBC_CLIENT_SECRET`, `TBC_CALLBACK_URL`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL` (needs tool calling + vision; provider still open), `HOLD_MAX_DAYS=7`, `AUTO_CAPTURE_HOURS=24`.
+Env vars: `backend/.env.example` (app, `DATABASE_URL`, `SUPABASE_*`, `LLM_*` (needs tool calling + vision; provider still open), merchant MCP URLs, `PAYMENT_MODE` (emulator|sandbox), `TBC_*`, `HOLD_MAX_DAYS=7`, `AUTO_CAPTURE_HOURS=24`, `INSPECTOR_MIN_CONFIDENCE=0.8`, `PARTIAL_CAPTURE_DISCOUNT_PERCENT=15`) and `frontend/.env.example` (`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`). Add every new var to the matching `.env.example` in the same commit.
 
 ## Hackathon hard constraints
 - No real money, real cards or production keys. Do not use TBC "Testing on Production" (real 0.10 GEL card). Sandbox or emulator only.
@@ -115,7 +116,7 @@ Env vars (`.env.example`): `PAYMENT_MODE` (emulator|sandbox), `TBC_BASE_URL`, `T
 - Callbacks idempotent by `payId`; never trust callback body, re-read status via GET.
 - On completion/cancel 4xx/5xx: keep state, write audit entry, flag in human console.
 - Inspector returns schema-strict JSON; invalid -> one retry -> HUMAN_REVIEW. Run the 3 code checks (duplicate SHA-256, delivered state, first complaint) before the LLM verdict.
-- Settings only through pydantic-settings from `.env`; no hardcoded keys or URLs. Never log secrets.
+- Settings only through pydantic-settings, reading `env_file=(".env", ".env.local")`; no hardcoded keys or URLs. Never log secrets.
 - Provider-specific LLM code stays in `agent/llm.py`. Use httpx for TBC; ruff clean; pytest with pytest-asyncio.
 - Pin `mcp<2` (FastMCP import `mcp.server.fastmcp`); run with `mcp.run(transport="streamable-http")`.
 
@@ -136,7 +137,7 @@ Env vars (`.env.example`): `PAYMENT_MODE` (emulator|sandbox), `TBC_BASE_URL`, `T
 
 ## Working style
 - Read before writing; verify APIs, flags and versions from code or docs, not memory.
-- Keep secrets in `.env` only. Keep output terse.
+- Keep secrets in `.env.local` only. Keep output terse.
 - Finish the demo path first: Checkpoint A at 2:30 (emulator: request to HELD works), Checkpoint B at 3:30 (full cycle, even on emulator), code freeze at 4:15 (bug fixes only), video and final push by 5:00.
 - If time runs out, cut in this order: partial capture, injection layer 3 (LLM classifier), P7 cashback rule, ES256 (fall back to HMAC, state in README).
 - Never cut: Policy engine independence, audit log, one failure scenario, human approval.
