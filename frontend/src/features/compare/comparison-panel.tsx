@@ -169,12 +169,14 @@ export function ComparisonPanel() {
   const [buyingKey, setBuyingKey] = useState<string | null>(null);
 
   const canBuy = mandate?.status === "active";
-  const pickedKey = current
-    ? key({
-        merchant_id: current.merchant_id,
-        product_id: current.checkout.items[0]?.product_id ?? "",
-      })
-    : null;
+  // a failed or denied order frees its product for another try
+  const pickedKey =
+    current && current.state !== "PAYMENT_FAILED" && current.state !== "DENIED"
+      ? key({
+          merchant_id: current.merchant_id,
+          product_id: current.checkout.items[0]?.product_id ?? "",
+        })
+      : null;
 
   function buy(item: CompareItem) {
     if (!mandateId) return;

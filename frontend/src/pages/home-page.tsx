@@ -2,6 +2,7 @@ import { useOrder } from "@/api/hooks";
 import { PageHeader } from "@/components/page-header";
 import { ApprovalDialog } from "@/features/approval/approval-dialog";
 import { ComparisonPanel } from "@/features/compare/comparison-panel";
+import { DeliveryPanel } from "@/features/inspection/delivery-panel";
 import { MandateCard } from "@/features/mandate/mandate-card";
 import { MandateForm } from "@/features/mandate/mandate-form";
 import { OrderStatus, useOrderFromUrl } from "@/features/order/order-status";
@@ -36,6 +37,7 @@ export function HomePage() {
         <aside className="min-w-0 space-y-6">
           <ApprovalDialog />
           <OrderStatus />
+          {order && <DeliveryPanel order={order} />}
           <PolicyPanel decision={order?.decision ?? null} />
         </aside>
       </div>
