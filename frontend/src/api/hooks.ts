@@ -38,6 +38,14 @@ export const qk = {
     ["compare", query, maxPrice ?? null] as const,
   audit: (orderId?: string) => ["audit", orderId ?? "all"] as const,
   steps: (sessionId: string) => ["steps", sessionId] as const,
+  preferences: (sessionId: string) => ["preferences", sessionId] as const,
+  chatCost: (sessionId: string) => ["chatCost", sessionId] as const,
+  auditHead: ["auditHead"] as const,
+  llmUsage: (hours: number) => ["llmUsage", hours] as const,
+  productDetail: (merchantId: string, productId: string) =>
+    ["productDetail", merchantId, productId] as const,
+  promoDetail: (merchantId: string, promoId: string) =>
+    ["promoDetail", merchantId, promoId] as const,
   chatHistory: (sessionId: string) => ["chatHistory", sessionId] as const,
   bundle: (id: string) => ["bundle", id] as const,
   verify: (id: string) => ["verify", id] as const,
@@ -312,7 +320,7 @@ export function mergeSteps(
  * Live agent steps while the chat request runs. Re-fetches from the first step that was still
  * running, so steps that finish later are updated in place.
  */
-export function useChatSteps(sessionId: string, active: boolean) {
+export function useChatSteps(sessionId: string, active: boolean, poll = true) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qk.steps(sessionId),
@@ -322,9 +330,87 @@ export function useChatSteps(sessionId: string, active: boolean) {
       const since = firstOpen ?? prev?.next ?? 0;
       return mergeSteps(prev, await api.chatSteps(sessionId, since));
     },
-    enabled: active,
-    refetchInterval: active ? POLL_STEPS_MS : false,
+    // poll=false: SSE (useChatEvents) writes this cache entry instead
+    enabled: active && poll,
+    refetchInterval: active && poll ? POLL_STEPS_MS : false,
     retry: false,
+  });
+}
+
+export const POLL_AUDIT_HEAD_MS = 10_000;
+
+/** AI-25: what the agent remembers for this chat (allowlisted keys only). */
+export function usePreferences(sessionId: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.preferences(sessionId),
+    queryFn: () => api.preferences(sessionId),
+    enabled,
+    retry: false,
+  });
+}
+
+/** Forget one remembered preference, then re-read the list. */
+export function useDeletePreference(sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => api.deletePreference(sessionId, key),
+    onSettled: () =>
+      qc.invalidateQueries({ queryKey: qk.preferences(sessionId) }),
+  });
+}
+
+/** AI-70: this chat's LLM calls and estimated cost; re-read after every reply. */
+export function useChatCost(sessionId: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.chatCost(sessionId),
+    queryFn: () => api.chatCost(sessionId),
+    enabled,
+    retry: false,
+  });
+}
+
+/** AI-70: LLM usage over the last `hours`, refreshed every 10 s on the audit page. */
+export function useLlmUsage(hours = 24) {
+  return useQuery({
+    queryKey: qk.llmUsage(hours),
+    queryFn: () => api.llmUsage(hours),
+    refetchInterval: POLL_AUDIT_HEAD_MS,
+  });
+}
+
+/** Audit chain head and newest signed checkpoint, every 10 s. */
+export function useAuditHead() {
+  return useQuery({
+    queryKey: qk.auditHead,
+    queryFn: () => api.auditHead(),
+    refetchInterval: POLL_AUDIT_HEAD_MS,
+  });
+}
+
+/** AI-72: sanitized product detail for the comparison popover (fetched when opened). */
+export function useProductDetail(
+  merchantId: string,
+  productId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: qk.productDetail(merchantId, productId),
+    queryFn: () => api.productDetail(merchantId, productId),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function usePromoDetail(
+  merchantId: string,
+  promoId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: qk.promoDetail(merchantId, promoId ?? ""),
+    queryFn: () => api.promoDetail(merchantId, promoId ?? ""),
+    enabled: enabled && !!promoId,
+    staleTime: 60_000,
   });
 }
 
@@ -435,6 +521,9 @@ export function useChat() {
         if (shouldFollow(currentOrder(qc), next)) setOrder(next.order_id);
       }
       void qc.invalidateQueries({ queryKey: qk.steps(sessionId) });
+      void qc.invalidateQueries({ queryKey: qk.chatCost(sessionId) });
+      if (reply.events.some((e) => e.type === "preference_saved"))
+        void qc.invalidateQueries({ queryKey: qk.preferences(sessionId) });
       void qc.invalidateQueries({ queryKey: qk.orders });
       void qc.invalidateQueries({ queryKey: ["audit"] });
     },

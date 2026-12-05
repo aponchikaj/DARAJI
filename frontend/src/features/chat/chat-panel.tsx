@@ -1,6 +1,8 @@
 import {
+  Bookmark,
   Bot,
   CheckCircle2,
+  ListChecks,
   CircleAlert,
   Loader2,
   MessageSquarePlus,
@@ -16,8 +18,10 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { useIsMutating } from "@tanstack/react-query";
 
+import { useChatEvents } from "@/api/chat-events";
 import {
   useChat,
+  useChatCost,
   useChatHistory,
   useChatReset,
   useChatSteps,
@@ -28,6 +32,8 @@ import type {
   ChatEvent,
   ErrorKind,
   Outcome,
+  PlanEvent,
+  PreferenceSavedEvent,
   ProductResearchEvent,
 } from "@/api/schemas";
 import { Ka } from "@/components/ka";
@@ -47,11 +53,15 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { OutcomeBadge } from "@/features/policy/policy-panel";
-import { useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
 import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
+import { collectSources } from "./citations";
+import { CitedText, SourcesList } from "./kb-sources";
+import { PreferencesPopover } from "./preferences-popover";
+import { formatPrefValue, prefLabel } from "./preferences";
 import { canRetry, mergeHistory, stepsForTurn, type Turn } from "./transcript";
 
 /** What to tell the user under a failed reply, by LLMError kind. */
@@ -107,6 +117,7 @@ function StepList({ steps }: { steps: AgentStep[] }) {
 
 function EventLine({ e }: { e: ChatEvent }) {
   const t = useT();
+  const locale = useLocale();
   const line =
     "flex items-center gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-xs";
   switch (e.type) {
@@ -145,6 +156,28 @@ function EventLine({ e }: { e: ChatEvent }) {
       return "verdict" in e && "chosen" in e ? (
         <ResearchCard e={e as ProductResearchEvent} />
       ) : null;
+    case "preference_saved": {
+      const p = e as PreferenceSavedEvent;
+      return (
+        <p className={line}>
+          <Bookmark className="size-3.5 shrink-0" aria-hidden />
+          <T>{t.chat.memory.saved}</T>
+          <span className="min-w-0 truncate">
+            <T>{prefLabel(p.key, t.chat.memory.keys)}</T>:{" "}
+            <span lang="ka">{formatPrefValue(p.key, p.value, locale)}</span>
+          </span>
+        </p>
+      );
+    }
+    case "plan": {
+      const n = (e as PlanEvent).candidates?.length ?? 0;
+      return (
+        <p className={line}>
+          <ListChecks className="size-3.5 shrink-0" aria-hidden />
+          <T>{t.chat.planCommitted.replace("{n}", String(n))}</T>
+        </p>
+      );
+    }
     case "loop_limit":
       return (
         <p className={cn(line, "text-destructive")}>
@@ -170,6 +203,8 @@ function Message({
   const t = useT();
   const agent = turn.role === "agent";
   const hint = agent && turn.error ? errorHint(turn.errorKind, t) : null;
+  const sources = agent ? collectSources(turn.events, turn.text) : [];
+  const [cite, setCite] = useState<{ id: string; n: number } | null>(null);
   return (
     <li className={cn("flex gap-2", !agent && "flex-row-reverse")}>
       <span
@@ -188,17 +223,33 @@ function Message({
           <T>{agent ? t.chat.agent : t.chat.you}</T>
         </span>
         {turn.steps.length > 0 && <StepList steps={turn.steps} />}
-        {turn.text && (
-          <Ka
-            as="p"
-            className={cn(
-              "inline-block rounded-lg px-3 py-2 text-left text-sm whitespace-pre-wrap",
-              agent ? "bg-muted" : "bg-primary text-primary-foreground",
-              turn.error && "bg-destructive/10 text-destructive",
-            )}
+        {turn.text && sources.length > 0 ? (
+          <p
+            lang="ka"
+            className="inline-block rounded-lg bg-muted px-3 py-2 text-left text-sm whitespace-pre-wrap"
           >
-            {turn.text}
-          </Ka>
+            <CitedText
+              text={turn.text}
+              sources={sources}
+              onCite={(id) => setCite((c) => ({ id, n: (c?.n ?? 0) + 1 }))}
+            />
+          </p>
+        ) : (
+          turn.text && (
+            <Ka
+              as="p"
+              className={cn(
+                "inline-block rounded-lg px-3 py-2 text-left text-sm whitespace-pre-wrap",
+                agent ? "bg-muted" : "bg-primary text-primary-foreground",
+                turn.error && "bg-destructive/10 text-destructive",
+              )}
+            >
+              {turn.text}
+            </Ka>
+          )
+        )}
+        {sources.length > 0 && (
+          <SourcesList sources={sources} highlight={cite} />
         )}
         {agent && turn.provider === "groq" && (
           <Badge
@@ -241,7 +292,9 @@ export function ChatPanel() {
   const chat = useChat();
   // busy across remounts: a reply still running after navigating away keeps the panel locked
   const busy = useIsMutating({ mutationKey: ["chat", sessionId] }) > 0;
-  const steps = useChatSteps(sessionId, busy);
+  // AI-24: SSE when it works, the 1 s poll otherwise (and for the rest of the session after a failure)
+  const sse = useChatEvents(sessionId, busy);
+  const steps = useChatSteps(sessionId, busy, sse.poll);
   const turns = useUi((s) => s.turns);
   const setTurns = useUi((s) => s.setTurns);
   const [text, setText] = useState("");
@@ -254,6 +307,7 @@ export function ChatPanel() {
   // AI-68: after a reload with an empty local transcript, show the server's one (never a shorter one)
   const history = useChatHistory(sessionId, !agentOff && turns.length === 0);
   const reset = useChatReset();
+  const cost = useChatCost(sessionId, !agentOff && turns.length > 0);
 
   useEffect(() => {
     if (history.data && history.data.session_id === sessionId)
@@ -279,11 +333,26 @@ export function ChatPanel() {
         <CardTitle className="flex items-center gap-2">
           <Bot className="size-4" aria-hidden />
           <T as="h2">{t.chat.title}</T>
+          {!agentOff && cost.data && cost.data.calls > 0 && (
+            <span
+              className="ml-auto font-mono text-[11px] font-normal text-muted-foreground tabular-nums"
+              title={t.chat.costHint}
+            >
+              {cost.data.calls} <T>{t.chat.calls}</T> · $
+              {cost.data.cost_usd.toFixed(4)}
+            </span>
+          )}
+          {!agentOff && (
+            <span
+              className={cn(!(cost.data && cost.data.calls > 0) && "ml-auto")}
+            >
+              <PreferencesPopover sessionId={sessionId} />
+            </span>
+          )}
           {!agentOff && (
             <Button
               variant="ghost"
               size="sm"
-              className="ml-auto"
               onClick={() => setConfirmReset(true)}
               disabled={busy || reset.isPending || turns.length === 0}
             >

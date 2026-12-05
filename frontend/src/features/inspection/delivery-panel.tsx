@@ -33,12 +33,7 @@ import { cn } from "@/lib/utils";
 
 import { agreementBadge } from "./agreement";
 import { checkPhotos, PHOTO_ACCEPT } from "./photo-rules";
-
-function signalLabel(signal: string, labels: Record<string, string>): string {
-  const [key, ref] = signal.split(":");
-  const label = labels[key] ?? key;
-  return ref ? `${label} (${ref})` : label;
-}
+import { signalLabel } from "./signal-label";
 
 export function FraudSignals({ signals }: { signals: string[] }) {
   const t = useT();

@@ -22,6 +22,8 @@ import {
   shortHash,
   type ActorKind,
 } from "@/features/audit/audit-row";
+import { AuditHeadBar } from "@/features/audit/audit-head";
+import { LlmUsageCard } from "@/features/audit/llm-usage-card";
 import { useT } from "@/i18n";
 import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
@@ -184,6 +186,8 @@ export function AuditPage() {
             )}
           </div>
 
+          <AuditHeadBar />
+
           <div className="flex flex-wrap gap-2">
             <Input
               value={orderId}
@@ -259,6 +263,9 @@ export function AuditPage() {
           )}
         </CardContent>
       </Card>
+      <div className="mt-4">
+        <LlmUsageCard />
+      </div>
     </section>
   );
 }

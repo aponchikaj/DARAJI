@@ -3,7 +3,9 @@ import { z } from "zod";
 
 import { request } from "./client";
 import {
+  AuditHead,
   AuditPage,
+  ChatCost,
   ChatHistory,
   ChatReply,
   ChatResetResult,
@@ -13,10 +15,15 @@ import {
   EvidenceVerification,
   Health,
   InspectionDetail,
+  LlmUsage,
   OpenMandate,
   OrderView,
   PhotosResult,
+  PreferenceDeleted,
+  Preferences,
+  ProductDetail,
   ProductResearch,
+  PromoDetail,
   StepsPage,
   type DemoTimer,
   type HumanAction,
@@ -44,6 +51,21 @@ export const api = {
   chatReset: (sessionId: string) =>
     request(`/chat/${id(sessionId)}/reset`, ChatResetResult, {
       method: "POST",
+    }),
+  /** AI-70: this chat's LLM calls and estimated USD. */
+  chatCost: (sessionId: string) =>
+    request(`/chat/${id(sessionId)}/cost`, ChatCost),
+  /** AI-72: typed product fields; the description only when it passed the injection filter. */
+  productDetail: (merchantId: string, productId: string) =>
+    request(`/products/${id(merchantId)}/${id(productId)}`, ProductDetail),
+  promoDetail: (merchantId: string, promoId: string) =>
+    request(`/products/${id(merchantId)}/promo/${id(promoId)}`, PromoDetail),
+  /** AI-25: what the agent remembers for this chat. */
+  preferences: (sessionId: string) =>
+    request(`/preferences/${id(sessionId)}`, Preferences),
+  deletePreference: (sessionId: string, key: string) =>
+    request(`/preferences/${id(sessionId)}/${id(key)}`, PreferenceDeleted, {
+      method: "DELETE",
     }),
   compare: (query = "", maxPrice?: number) =>
     request("/products/compare", Comparison, {
@@ -133,6 +155,12 @@ export const api = {
         full: opts.full || undefined,
       },
     }),
+
+  /** AI-70: LLM calls by provider/model/purpose over the last `hours` (cost is an estimate). */
+  llmUsage: (hours = 24) =>
+    request("/llm/usage", LlmUsage, { query: { hours } }),
+  /** Chain head + newest signed checkpoint + anchor check. */
+  auditHead: () => request("/audit/head", AuditHead),
 
   // human oversight: kill switch (rule K1)
   paymentsSwitch: (enabled: boolean, reason = "") =>

@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
 import { discountView } from "./discount";
+import { ProductDetails } from "./product-details";
 import { ResearchDialog } from "./research-dialog";
 
 const key = (i: Pick<CompareItem, "merchant_id" | "product_id">) =>
@@ -139,6 +140,7 @@ function Row({
         <span className="font-semibold tabular-nums">
           {formatGel(item.price, locale)}
         </span>
+        <ProductDetails item={item} />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

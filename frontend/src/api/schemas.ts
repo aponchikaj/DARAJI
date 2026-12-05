@@ -237,6 +237,39 @@ export const Comparison = z.object({
 });
 export type Comparison = z.infer<typeof Comparison>;
 
+/** GET /api/products/{merchant}/{product} (AI-72): typed fields; description only after the injection filter. */
+export const ProductDetail = z.looseObject({
+  merchant_id: z.string(),
+  id: z.string().nullish(),
+  name: capped(MAX_TEXT.short).nullish(),
+  category: z.string().nullish(),
+  price: z.number().nullish(),
+  old_price: z.number().nullish(),
+  in_stock: z.boolean().nullish(),
+  delivery_days: z.number().nullish(),
+  promo_id: z.string().nullish(),
+  color: z.string().nullish(),
+  model: z.string().nullish(),
+  description: capped(MAX_TEXT.reply).nullish(),
+  description_quarantined: z.boolean().nullish(),
+  quarantined: z.boolean().nullish(), // a typed field tried to instruct the agent: stub only
+});
+export type ProductDetail = z.infer<typeof ProductDetail>;
+
+/** GET /api/products/{merchant}/promo/{promo} (AI-72): typed promo terms; text only after the filter. */
+export const PromoDetail = z.looseObject({
+  merchant_id: z.string(),
+  promo_id: z.string().nullish(),
+  cashback_percent: z.number().nullish(),
+  min_amount: z.number().nullish(),
+  eligible_cards: z.array(z.string()).nullish(),
+  excluded_categories: z.array(z.string()).nullish(),
+  valid_until: z.string().nullish(),
+  text: capped(MAX_TEXT.reply).nullish(),
+  text_quarantined: z.boolean().nullish(),
+});
+export type PromoDetail = z.infer<typeof PromoDetail>;
+
 // --- chat (agent/shopper.py) ---------------------------------------------------
 
 export const AgentStep = z.object({
@@ -310,6 +343,32 @@ export const ProductResearch = z.object({
   reasons_ka: z.array(capped(MAX_TEXT.reason)),
 });
 export type ProductResearch = z.infer<typeof ProductResearch>;
+/** answer_question found KB chunks (AI-35). The backend sends ids; titles/verified are optional extras. */
+export const KbSource = z.object({
+  id: z.string(),
+  title: capped(MAX_TEXT.short).nullish(),
+  verified: z.boolean().nullish(),
+});
+export type KbSource = z.infer<typeof KbSource>;
+export const KbSourcesEvent = z.looseObject({
+  type: z.literal("kb_sources"),
+  ids: z.array(z.string()).default([]),
+  chunks: z.array(KbSource).optional(),
+});
+export type KbSourcesEvent = z.infer<typeof KbSourcesEvent>;
+/** remember_preference stored one allowlisted value (AI-25). */
+export const PreferenceSavedEvent = z.looseObject({
+  type: z.literal("preference_saved"),
+  key: z.string(),
+  value: z.unknown(),
+});
+export type PreferenceSavedEvent = z.infer<typeof PreferenceSavedEvent>;
+/** plan-commit (AGENT_PLAN_COMMIT on): the agent fixed its candidate list. */
+export const PlanEvent = z.looseObject({
+  type: z.literal("plan"),
+  candidates: z.array(z.string()).default([]),
+});
+export type PlanEvent = z.infer<typeof PlanEvent>;
 // Unknown event types pass through instead of failing the whole reply.
 const OtherEvent = z.looseObject({ type: z.string() });
 
@@ -320,6 +379,9 @@ export const ChatEvent = z.union([
   DecisionEvent,
   LoopLimitEvent,
   ProductResearchEvent,
+  KbSourcesEvent,
+  PreferenceSavedEvent,
+  PlanEvent,
   OtherEvent,
 ]);
 export type ChatEvent = z.infer<typeof ChatEvent>;
@@ -381,6 +443,28 @@ export type ChatHistory = z.infer<typeof ChatHistory>;
 /** POST /api/chat/{session}/reset */
 export const ChatResetResult = z.object({ reset: z.boolean() });
 
+/** SSE GET /api/chat/{session}/events `final` frame (agent/events.py). `step` frames are AgentStep. */
+export const ChatFinalFrame = z.looseObject({
+  turn: z.number().int(),
+  reply: z.string(),
+  error: z.boolean(),
+});
+export type ChatFinalFrame = z.infer<typeof ChatFinalFrame>;
+
+/** GET /api/preferences/{session}: allowlisted values the user stated (agent/memory.py KEYS). */
+export const Preferences = z.object({
+  session_id: z.string(),
+  preferences: z.record(z.string(), z.unknown()),
+});
+export type Preferences = z.infer<typeof Preferences>;
+
+/** DELETE /api/preferences/{session}/{key} */
+export const PreferenceDeleted = z.object({
+  session_id: z.string(),
+  key: z.string(),
+  deleted: z.boolean(),
+});
+
 // --- photos, bundle, audit, demo ------------------------------------------------
 
 /** GET /api/orders/{id}/inspection: the latest inspector verdict with its sampling meta. */
@@ -422,6 +506,64 @@ export const AuditPage = z.object({
   entries: z.array(AuditEntry),
 });
 export type AuditPage = z.infer<typeof AuditPage>;
+
+/** GET /api/audit/head (audit/log.py head_snapshot): chain head plus the newest signed checkpoint. */
+export const AuditCheckpoint = z.object({
+  seq: z.number().int(),
+  head_hash: z.string(),
+  signed_at: z.string(),
+  signature: z.string(),
+});
+export const AuditHead = z.object({
+  seq: z.number().int(),
+  hash: z.string(),
+  checkpoint: AuditCheckpoint.nullable(),
+  anchors_ok: z.boolean(),
+  problem: z.string().nullable(),
+});
+export type AuditHead = z.infer<typeof AuditHead>;
+
+// --- LLM usage (AI-70); cost_usd is an estimate from agent/usage.PRICES ----------------
+
+export const LlmUsageRow = z.object({
+  provider: z.string(),
+  model: z.string(),
+  purpose: z.string().nullable(),
+  calls: z.number().int(),
+  ok_calls: z.number().int(),
+  tokens_in: z.number().int(),
+  tokens_out: z.number().int(),
+  cost_usd: z.number(),
+  fallback_calls: z.number().int(),
+  p95_latency_ms: z.number(),
+});
+export type LlmUsageRow = z.infer<typeof LlmUsageRow>;
+
+/** GET /api/llm/usage?hours= */
+export const LlmUsage = z.object({
+  since: z.string(),
+  hours: z.number(),
+  by: z.array(LlmUsageRow),
+  totals: z.object({
+    calls: z.number().int(),
+    ok_calls: z.number().int(),
+    tokens_in: z.number().int(),
+    tokens_out: z.number().int(),
+    fallback_calls: z.number().int(),
+    cost_usd: z.number(),
+  }),
+});
+export type LlmUsage = z.infer<typeof LlmUsage>;
+
+/** GET /api/chat/{session}/cost */
+export const ChatCost = z.object({
+  session_id: z.string(),
+  calls: z.number().int(),
+  tokens_in: z.number().int(),
+  tokens_out: z.number().int(),
+  cost_usd: z.number(),
+});
+export type ChatCost = z.infer<typeof ChatCost>;
 
 export const EvidenceBundle = z.object({
   bundle: z.object({
