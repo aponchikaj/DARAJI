@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import parse_qs, urlparse
 
 import psycopg
+from psycopg import sql
 
 STATEMENT_TIMEOUT = "15s"  # nothing in DARAJI should take longer; a stuck query must not freeze the demo
 IDLE_TX_TIMEOUT = "30s"
@@ -19,10 +21,23 @@ def validate_schema(schema: str) -> str:
     return schema
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "host.docker.internal"}
+TLS_MODES = {"require", "verify-ca", "verify-full"}
+
+
+def require_tls(url: str) -> None:
+    """A database that is not on this machine must be reached over TLS (sslmode=require or stricter)."""
+    parsed = urlparse(url)
+    if (parsed.hostname or "") in LOCAL_HOSTS:
+        return
+    if parse_qs(parsed.query).get("sslmode", [""])[0] not in TLS_MODES:
+        raise ValueError("A remote DATABASE_URL must use TLS: add ?sslmode=require (or verify-full).")
+
+
 def use_schema(conn: psycopg.Connection, schema: str) -> None:
-    validate_schema(schema)
-    conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-    conn.execute(f'SET search_path TO "{schema}"')
+    ident = sql.Identifier(validate_schema(schema))
+    conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(ident))
+    conn.execute(sql.SQL("SET search_path TO {}").format(ident))
 
 
 def connect(url: str, schema: str = "public") -> psycopg.Connection:
@@ -37,6 +52,7 @@ def connect(url: str, schema: str = "public") -> psycopg.Connection:
             "DATABASE_URL points at the Supabase transaction pooler (:6543). "
             "Use the direct connection or the session pooler (:5432)."
         )
+    require_tls(url)
     validate_schema(schema)
     conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)
     conn.execute("SELECT set_config('statement_timeout', %s, false)", (STATEMENT_TIMEOUT,))

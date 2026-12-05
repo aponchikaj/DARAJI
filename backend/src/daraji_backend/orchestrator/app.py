@@ -31,6 +31,8 @@ from daraji_backend.payments.tbc import TbcClient
 from daraji_backend.policy.gateway import PolicyGateway
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_PHOTO_FILES = 6
+PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}  # anything else is refused before it is stored
 
 
 def build_service(
@@ -248,12 +250,17 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
 
     @app.post("/api/orders/{order_id}/photos")
     async def photos(order_id: str, files: list[UploadFile] = File(...), complaint: str = Form("")):
+        if len(files) > MAX_PHOTO_FILES:
+            raise HTTPException(413, f"ერთ ჯერზე მაქსიმუმ {MAX_PHOTO_FILES} ფოტო")
+        bad = [f.filename for f in files if (f.content_type or "") not in PHOTO_TYPES]
+        if bad:
+            raise HTTPException(415, f"მხოლოდ JPEG, PNG ან WebP ფოტო: {', '.join(map(str, bad))}")
         items = []
         for f in files:
             data = await f.read()
             if len(data) > MAX_PHOTO_BYTES:
                 raise HTTPException(413, f"{f.filename}: ფოტო 8 მბ-ზე დიდია")
-            items.append((data, f.content_type or "image/jpeg"))
+            items.append((data, f.content_type))
         res = await service.submit_photos(order_id, items, complaint)
         return {
             "order": order_view(res["order"]),

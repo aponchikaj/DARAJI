@@ -80,7 +80,7 @@ class DB:
 
     def next_id(self, name: str) -> int:
         with self.lock:
-            return self.conn.execute(f"SELECT nextval('{_SEQUENCES[name]}')").fetchone()[0]
+            return self.conn.execute("SELECT nextval(%s::regclass)", (_SEQUENCES[name],)).fetchone()[0]
 
     # --- mandates
     def save_mandate(self, m: OpenMandate) -> None:
