@@ -1,0 +1,101 @@
+# DARAJI frontend plan (React 19 + Vite 8)
+
+Owner: Lazare. Branch: `lazare`. ClickUp: `DARAJI > Plans > Frontend (Lazare)` (tasks F01-F16); design tasks DS01-DS12 live in `Design (Lazare)`.
+Written 2026-12-05 from the code on `lazare` at `9cc9553`. Deadline: Sun 6 Dec 15:00 (video + public repo). Checkpoint A 2:30 (request to HELD), Checkpoint B 3:30 (full cycle), code freeze 4:15.
+
+One file per ClickUp task. Read this page first: it holds the API map and findings every task file relies on.
+
+## 1. What exists today
+
+| Piece | Where | State |
+| --- | --- | --- |
+| Toolchain | `frontend/package.json` | Vite 8.4, React 19.3, TypeScript 7 (`tsc -b`), Tailwind v4 (`@tailwindcss/vite`), oxlint, prettier (default config). |
+| Libraries installed | same | TanStack Query 5, Zustand 5, React Hook Form 7 + `@hookform/resolvers`, Zod 4, react-router 7, sonner, lucide-react, GSAP 3 + `@gsap/react`, next-themes, radix-ui, `@supabase/supabase-js` (unused, must stay unused: browser never talks to Supabase). |
+| shadcn | `src/components/ui/` | alert, badge, button, card, dialog, input, progress, scroll-area, separator, skeleton, sonner, table, tabs, textarea, tooltip. Style `radix-nova`, base color neutral. |
+| Tokens | `src/index.css` | shadcn default tokens (oklch), Geist variable font. No brand tokens yet (DS03). |
+| App | `src/App.tsx`, `App.css`, `assets/` | Vite starter page (hero + counter). Replaced in F01. |
+| API layer | `src/api/*`, `src/store/ui.ts` | **Done (F03)**: Zod schemas, fetch wrapper, endpoint map, Query hooks, UI store, fixtures, 39 unit tests + live contract test. |
+| Dev proxy | `vite.config.ts` | `/api` -> `http://localhost:8000`. |
+| Tests | `vitest` 5.1 (added in F03), `npm test` | Node environment. `tsconfig.test.json` type-checks `*.test.ts` in `npm run build`. |
+
+## 2. Backend API (what the UI calls)
+
+All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a typed function in `src/api/endpoints.ts` and a hook in `src/api/hooks.ts`.
+
+| Method + path | `api.*` | Hook | Returns | Used by |
+| --- | --- | --- | --- | --- |
+| GET `/api/health` | `health` | `useHealth` (10 s) | `Health` (payment_mode, llm, audit_chain_ok) | F01 header, F15 backend-down banner |
+| POST `/api/chat` | `chat` | `useChat` | `ChatReply` (reply, events, mandate_id, steps) | F05 |
+| GET `/api/chat/{session}/steps?since=` | `chatSteps` | `useChatSteps` (1 s while busy) | `StepsPage` | F05 live steps |
+| GET `/api/products/compare?query=&max_price=` | `compare` | `useCompare` | `Comparison` (claimed vs real discount, blocked merchants) | F06 |
+| GET `/api/mandates/{id}` | `getMandate` | `useMandate` | `OpenMandate` | F04 |
+| POST `/api/mandates` | `createMandate` | `useCreateMandate` | `OpenMandate` (draft) | F04 form fallback |
+| POST `/api/mandates/{id}/confirm` | `confirmMandate` | `useConfirmMandate` | `OpenMandate` (active, `jwt`) | F04 sign |
+| POST `/api/purchase` | `purchase` | `usePurchase` | `OrderView`; 409 `{error, step}` -> `ApiError.step` | F06 "buy without agent" fallback |
+| GET `/api/orders` | `orders` | `useOrders` (3 s) | `OrderView[]` | F11 queue |
+| GET `/api/orders/{id}` | `order` | `useOrder` (2 s until settled) | `OrderView` | F07, F08, F09, F10 |
+| POST `/api/orders/{id}/approve` | `approve` | `useApprove` | `OrderView` | F08 |
+| POST `/api/orders/{id}/deny` | `deny` | `useDeny` | `OrderView` | F08 |
+| POST `/api/orders/{id}/refresh` | `refresh` | `useRefreshPayment` | `OrderView` | F09 "I paid" button |
+| POST `/api/orders/{id}/confirm-ok` | `confirmOk` | `useConfirmOk` | `OrderView` | F10 "all good" |
+| POST `/api/orders/{id}/photos` (multipart `files[]`, `complaint`) | `uploadPhotos` | `useUploadPhotos` | `PhotosResult` (order, verdict, action) | F10 |
+| POST `/api/orders/{id}/offer` `{accept}` | `answerOffer` | `useAnswerOffer` | `OrderView` | F10 15% offer |
+| POST `/api/orders/{id}/human` `{action, amount}` | `humanDecision` | `useHumanDecision` | `OrderView` | F11 |
+| GET `/api/orders/{id}/bundle` | `bundle` | `useBundle` | `EvidenceBundle` (+ verification) | F11 detail |
+| GET `/api/audit?order_id=&after_seq=&full=` | `audit` | `useAudit` (2 s, incremental), `useVerifyAudit` | `AuditPage` | F12 |
+| POST `/api/demo/reset` | `demoReset` | `useDemoReset` | `DemoResetResult` | F13 |
+| POST `/api/demo/orders/{id}/deliver` `{damaged}` | `demoDeliver` | `useDemoDeliver` | `OrderView` | F10/F13 |
+| POST `/api/demo/orders/{id}/fast-forward` `{timer}` | `fastForward` | `useFastForward` | `OrderView` | F13 (T11/T12) |
+| GET `/ui/return?order=` | browser only | - | 303 to `FRONTEND_URL/?order=<id>` | F09: read `?order=` on load |
+
+Error bodies: `ServiceError` -> `{"error": "<Georgian>"}`, `HTTPException` -> `{"detail": "..."}`, 422 -> `{"detail": [{msg}]}`. The client turns every one into `ApiError(kind, status, message, step?)`; mutations toast `message` through the global `MutationCache`.
+
+## 3. Findings (ClickUp text vs backend reality)
+
+| # | Severity | Finding | Fixed in |
+| --- | --- | --- | --- |
+| G1 | High | F08 says `POST /approve|reject`; backend route is `/deny`. | F08 plan, ClickUp F08 updated |
+| G2 | High | F12 says `GET /api/audit/verify`; backend has `GET /api/audit?full=true` (re-hashes the chain) and `chain_ok` on every poll. | F12 plan, `useVerifyAudit` |
+| G3 | High | F11 assumes a review-queue endpoint; there is none. The queue is `GET /api/orders` filtered client-side: `HUMAN_REVIEW`, `APPROVAL_PENDING`, and any order with `warning != null` (TBC completion/cancel failed). | F11 plan |
+| G4 | Medium | F03 says errors are problem+json. That is TBC's format (backend side); the orchestrator returns `{"error"}` / `{"detail"}`. | F03 (done) |
+| G5 | Medium | F04 lists an "item request" field; `MandateTerms` has none. The request text goes to the agent via chat; the mandate holds `description_ka`. | F04 plan |
+| G6 | Medium | F05: steps poll 1 s (backend docstring), not 2 s. `POST /api/chat` blocks until the agent finishes; steps arrive through the separate poll. Chat is 503 when `LLM_PROVIDER=mock`: the UI must fall back to the mandate form + comparison "buy" button (F04/F06). | F05 plan |
+| G7 | Medium | F10: photos are refused unless the order is HELD or INSPECTING and has no pending offer; "not delivered" is a fraud signal. The demo needs `deliver` first (F13 button or inline demo button). | F10 plan |
+| G8 | Low | F09: TBC page redirects to `/ui/return` then to `FRONTEND_URL/?order=<id>`; the app must pick up `?order=` and select that order. | F09 plan |
+| G9 | Low | `tsc` would reject `node:fs` in tests under `tsconfig.app.json`; tests now have `tsconfig.test.json`. | F03 (done) |
+| G10 | Info | Prettier has no config file: it formats with defaults (double quotes, semicolons). shadcn files follow that already; keep it. | - |
+
+## 4. Order of work
+
+Design gates visual work (global design workflow: grill -> 3 prototype directions -> pick). Logic-only tasks go first so nothing waits on design.
+
+| Order | Task | Needs | Checkpoint |
+| --- | --- | --- | --- |
+| 1 | F03 API layer | - | **done** |
+| 2 | F01 App shell | F03 | A |
+| 3 | F02 Georgian text | F01 | A |
+| 4 | F04 Mandate | F01-F03 | A |
+| 5 | F05 Chat + live steps | F04 | A |
+| 6 | F07 Policy panel | F03 | A (never cut) |
+| 7 | F08 Approval dialog | F07 | A (never cut) |
+| 8 | F09 Payment timeline | F08 | A: request -> HELD |
+| 9 | F06 Comparison | F03 | demo step 2 |
+| 10 | F10 Photos + verdict + offer | F09 | B |
+| 11 | F11 Human console | F10 | B (never cut) |
+| 12 | F12 Audit view | F03 | B (never cut) |
+| 13 | F13 Demo controls | F09 | B |
+| 14 | F15 States, responsive, a11y | all | freeze |
+| 15 | F14 Motion | design DS09 | cut first |
+| 16 | F16 Recording | all | after freeze |
+
+Cut order if late: F14 motion, F06 fancy layout (keep the table), F13 scenario prompts. Never cut: F07, F08, F11, F12.
+
+## 5. Global constraints (every task)
+
+- Call `/api/...` only through `src/api` (never `fetch` in components). No Supabase client, no secrets in the bundle.
+- shadcn components first (`@/components/ui`), then compose. Tailwind tokens from `src/index.css`, no raw hex in components.
+- Server state: TanStack Query hooks from `src/api/hooks.ts`. UI-only state: `useUi` (`src/store/ui.ts`). Forms: React Hook Form + Zod resolver.
+- Georgian copy: stored as Mkhedruli in `src/lib/strings.ts`, rendered with `mtavruli()` (F02), `lang="ka"`, slight letter-spacing. CSS `text-transform` does not convert Mkhedruli.
+- GSAP only through `useGSAP` with scope; reduced motion respected.
+- Before every merge into `main`: `npm run build`, `npm run lint`, `npm test` green.
+- Commits unsigned: `git -c commit.gpgsign=false commit`.
