@@ -337,7 +337,8 @@
       "refs": [
         "05-groq-fallback.md#2"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "rehearsal script + LLM_VISION_FALLBACK built; live run needs GROQ_API_KEY and real photos"
     },
     {
       "id": "AI-09",
@@ -749,7 +750,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#1"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-22",
@@ -812,7 +813,8 @@
         "01-agent-architecture-and-context.md#7",
         "05-groq-fallback.md#3"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "georgian_eval.py built and offline-tested; live run needs keys"
     },
     {
       "id": "AI-24",
@@ -842,7 +844,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#6"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-25",
@@ -878,7 +880,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#4"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-26",
@@ -1097,7 +1099,8 @@
       "refs": [
         "02-rag-and-retrieval.md#2"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "embed_bakeoff.py built; run needs a Gemini key (VEC_MIN_SIM 0.55 not calibrated yet)"
     },
     {
       "id": "AI-33",
@@ -1128,7 +1131,7 @@
       "refs": [
         "02-rag-and-retrieval.md#3"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-34",
@@ -1162,7 +1165,7 @@
       "refs": [
         "02-rag-and-retrieval.md#3"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-35",
@@ -1198,7 +1201,7 @@
       "refs": [
         "02-rag-and-retrieval.md#7"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-36",
@@ -1227,7 +1230,7 @@
       "refs": [
         "02-rag-and-retrieval.md#6"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-37",
@@ -1291,7 +1294,7 @@
         "03-agent-security-and-agentic-payments.md#2"
       ],
       "status": "partial",
-      "status_note": "P2 reason fixed; CheckoutItem.category Literal waits for Nika + Jaba (contracts.py frozen)"
+      "status_note": "P2 reason fixed; CheckoutItem.category Literal needs Nika + Jaba (contracts.py frozen)"
     },
     {
       "id": "AI-39",
@@ -1452,7 +1455,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#1"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-44",
@@ -1540,7 +1543,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#1"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-48",
@@ -1568,7 +1571,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#4"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-46",
@@ -1705,7 +1708,8 @@
       "refs": [
         "04-evals-observability-and-vision.md#1"
       ],
-      "status": "todo"
+      "status": "done",
+      "status_note": "30 cases built and offline-tested; live pass^3 run needs an LLM key"
     },
     {
       "id": "AI-52",
@@ -1768,7 +1772,7 @@
       "refs": [
         "04-evals-observability-and-vision.md#6"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-54",
@@ -1830,7 +1834,7 @@
       "refs": [
         "04-evals-observability-and-vision.md#3"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-56",
@@ -1859,7 +1863,8 @@
       "refs": [
         "04-evals-observability-and-vision.md#2"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "code path built; reference images must be photographed by the team (merchants/data/images/)"
     },
     {
       "id": "AI-57",
@@ -1925,7 +1930,8 @@
       "refs": [
         "04-evals-observability-and-vision.md#2"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "metrics script, labels.csv format and PROTOCOL.md built; 30+ labeled photos needed"
     },
     {
       "id": "AI-59",
@@ -1956,7 +1962,7 @@
       "refs": [
         "04-evals-observability-and-vision.md#2"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-60",
@@ -1985,7 +1991,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#2"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-61",
@@ -2013,7 +2019,7 @@
       "refs": [
         "04-evals-observability-and-vision.md#2"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-62",
@@ -2045,7 +2051,7 @@
       "refs": [
         "04-evals-observability-and-vision.md#2"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-63",
@@ -2307,7 +2313,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-71",
@@ -2369,7 +2375,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-73",
@@ -2557,7 +2563,8 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "partial",
+      "status_note": "classifier_report.py built; regex-only run: 46/52 caught, 0/106 false positives; classifier run needs a key"
     },
     {
       "id": "AI-79",

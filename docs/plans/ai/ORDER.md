@@ -58,3 +58,9 @@ RAG (AI-32..36), AI-24 SSE stream, AI-25 preference memory, AI-43 plan-commit st
 | All of this is in `backend/` (Nika's folder) | Merge conflicts, surprise for the backend owner | Small commits per slice on `lazare`; review with Nika before merging to `main` |
 | Nothing has run against a real LLM yet | Prompt or tool changes may misbehave live | Wave 3 live evals first thing once keys are in `.env.local` |
 | Groq free tier (8K TPM) | Backup throttled mid-demo | 6K token budget on the backup; rehearse with `check_llm --force-fallback` |
+
+## Status 2026-12-06
+
+Waves 1, 2 and 4 are built and pushed: 81 of 88 tasks done. Backend 928 passed, 0 failed; frontend 187 passed; smoke.sh 17/17 on real processes. All new behaviour is off by default or additive (SEARCH_MODE=lexical, AGENT_PREPARE_CHECKOUT=false, AGENT_PLAN_COMMIT=false, MCP_SCHEMA_PIN=warn, OTel off, INSPECTOR_SECOND_MODEL empty).
+
+Partial (code done, the run needs something only the team can provide): AI-08, AI-23, AI-32, AI-78 need API keys; AI-56, AI-58 need real photos; AI-38 needs Nika + Jaba (contracts.py).

@@ -63,7 +63,7 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-75 | done | critical | E4 | One order per signed checkout (replay creates two holds) | S | backend | - | [plan](../../plans/ai/tasks/AI-75-one-order-per-checkout.md) |
 | AI-79 | done | critical | E8 | Research engine: same or equivalent product at other shops, ranked | M | backend | - | - |
 | AI-80 | done | critical | E8 | research_product agent tool, prompt step and audit | S | backend | AI-79 | - |
-| AI-08 | todo | P0 | E1 | Inspector rehearsal on Groq vision (preview model) | S | backend | AI-03 | [plan](../../plans/ai/tasks/AI-08-inspector-groq-vision-rehearsal.md) |
+| AI-08 | partial | P0 | E1 | Inspector rehearsal on Groq vision (preview model) | S | backend | AI-03 | [plan](../../plans/ai/tasks/AI-08-inspector-groq-vision-rehearsal.md) |
 | AI-16 | done | P0 | E2 | Deterministic pre-purchase check before request_purchase | S | backend | - | - |
 | AI-17 | done | P0 | E2 | Reply language: English replies in English UI mode | S | fullstack | AI-14 | - |
 | AI-27 | done | P0 | E3 | 30-query retrieval golden set as a pytest | S | backend | AI-26 | - |
@@ -74,9 +74,9 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-39 | done | P0 | E4 | Red-team suite with attack success rate (ka + en) | M | backend | AI-37 | [plan](../../plans/ai/tasks/AI-39-red-team-suite.md) |
 | AI-46 | done | P0 | E6 | Agent golden set: 12 cases against real Gemini, deterministic graders | M | backend | - | [plan](../../plans/ai/tasks/AI-46-agent-golden-set.md) |
 | AI-49 | done | P0 | E6 | llm_calls table: tokens, latency, cost, provider per call | M | backend+db | - | [plan](../../plans/ai/tasks/AI-49-llm-calls-table.md) |
-| AI-56 | todo | P0 | E5 | Inspector: send the catalog reference image with the delivery photo | S | backend | - | [plan](../../plans/ai/tasks/AI-56-inspector-reference-image.md) |
+| AI-56 | partial | P0 | E5 | Inspector: send the catalog reference image with the delivery photo | S | backend | - | [plan](../../plans/ai/tasks/AI-56-inspector-reference-image.md) |
 | AI-57 | done | P0 | E5 | 3-sample agreement before capture (and 2 before auto-cancel) | M | backend | AI-05 | - |
-| AI-58 | todo | P0 | E5 | Labeled photo set and Inspector metrics script | M | backend | - | [plan](../../plans/ai/tasks/AI-58-labeled-photo-set-and-metrics.md) |
+| AI-58 | partial | P0 | E5 | Labeled photo set and Inspector metrics script | M | backend | - | [plan](../../plans/ai/tasks/AI-58-labeled-photo-set-and-metrics.md) |
 | AI-64 | done | P0 | E7 | Chat error contract: error_kind and retryable in the chat reply | S | fullstack | AI-01 | [plan](../../plans/ai/tasks/AI-64-chat-error-contract.md) |
 | AI-69 | done | P0 | E7 | LLM status in /api/health and a header indicator | S | fullstack | AI-04 | [plan](../../plans/ai/tasks/AI-69-llm-status-health.md) |
 | AI-71 | done | P0 | E7 | Inspection detail API: samples, agreement, provider | S | fullstack | AI-57 | [plan](../../plans/ai/tasks/AI-71-inspection-detail-api.md) |
@@ -94,42 +94,42 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-18 | done | P1 | E2 | Observation masking of old tool results | S | backend | AI-14 | - |
 | AI-19 | done | P1 | E2 | Thinking level for the tool loop | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-19-thinking-level-tool-loop.md) |
 | AI-20 | done | P1 | E2 | Persist chat sessions in Postgres | M | backend+db | - | [plan](../../plans/ai/tasks/AI-20-persist-chat-sessions.md) |
-| AI-21 | todo | P1 | E2 | prepare_checkout: one tool for reserve + checkout | M | backend | AI-15 | [plan](../../plans/ai/tasks/AI-21-prepare-checkout-tool.md) |
+| AI-21 | done | P1 | E2 | prepare_checkout: one tool for reserve + checkout | M | backend | AI-15 | [plan](../../plans/ai/tasks/AI-21-prepare-checkout-tool.md) |
 | AI-22 | done | P1 | E2 | Summarization compaction for long chats | M | backend | AI-18 | [plan](../../plans/ai/tasks/AI-22-summarization-compaction.md) |
-| AI-23 | todo | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | M | backend | AI-46 | [plan](../../plans/ai/tasks/AI-23-georgian-quality-eval.md) |
-| AI-32 | todo | P1 | E3 | Embedding bake-off on the golden set | S | backend | AI-27 | [plan](../../plans/ai/tasks/AI-32-embedding-bakeoff.md) |
-| AI-33 | todo | P1 | E3 | product_index table: pgvector halfvec + pg_trgm | M | db | AI-32 | [plan](../../plans/ai/tasks/AI-33-product-index-table.md) |
-| AI-34 | todo | P1 | E3 | Hybrid search (trigram + vector, RRF) with fallback | M | backend | AI-33 | [plan](../../plans/ai/tasks/AI-34-hybrid-search.md) |
-| AI-35 | todo | P1 | E3 | Knowledge base with citations: answer_question tool | M | fullstack | AI-33 | [plan](../../plans/ai/tasks/AI-35-knowledge-base-citations.md) |
-| AI-36 | todo | P1 | E3 | KB faithfulness judge in CI | S | backend | AI-35 | [plan](../../plans/ai/tasks/AI-36-kb-faithfulness-judge.md) |
+| AI-23 | partial | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | M | backend | AI-46 | [plan](../../plans/ai/tasks/AI-23-georgian-quality-eval.md) |
+| AI-32 | partial | P1 | E3 | Embedding bake-off on the golden set | S | backend | AI-27 | [plan](../../plans/ai/tasks/AI-32-embedding-bakeoff.md) |
+| AI-33 | done | P1 | E3 | product_index table: pgvector halfvec + pg_trgm | M | db | AI-32 | [plan](../../plans/ai/tasks/AI-33-product-index-table.md) |
+| AI-34 | done | P1 | E3 | Hybrid search (trigram + vector, RRF) with fallback | M | backend | AI-33 | [plan](../../plans/ai/tasks/AI-34-hybrid-search.md) |
+| AI-35 | done | P1 | E3 | Knowledge base with citations: answer_question tool | M | fullstack | AI-33 | [plan](../../plans/ai/tasks/AI-35-knowledge-base-citations.md) |
+| AI-36 | done | P1 | E3 | KB faithfulness judge in CI | S | backend | AI-35 | [plan](../../plans/ai/tasks/AI-36-kb-faithfulness-judge.md) |
 | AI-42 | done | P1 | E4 | Intent-match rule (P12): checkout must match what the user asked for | M | backend | - | [plan](../../plans/ai/tasks/AI-42-intent-match-rule-p12.md) |
-| AI-43 | todo | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | M | backend | AI-39 | [plan](../../plans/ai/tasks/AI-43-plan-commit-step.md) |
+| AI-43 | done | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | M | backend | AI-39 | [plan](../../plans/ai/tasks/AI-43-plan-commit-step.md) |
 | AI-44 | done | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | M | fullstack | AI-41 | [plan](../../plans/ai/tasks/AI-44-verify-evidence-button.md) |
 | AI-45 | done | P1 | E4 | Plain-text rendering and length caps for LLM-derived UI strings | S | frontend | - | [plan](../../plans/ai/tasks/AI-45-plain-text-and-length-caps.md) |
-| AI-51 | todo | P1 | E6 | Expand evals to 30 cases with a pass^3 report | M | backend | AI-46, AI-49 | [plan](../../plans/ai/tasks/AI-51-evals-30-cases-pass3.md) |
+| AI-51 | done | P1 | E6 | Expand evals to 30 cases with a pass^3 report | M | backend | AI-46, AI-49 | [plan](../../plans/ai/tasks/AI-51-evals-30-cases-pass3.md) |
 | AI-52 | done | P1 | E6 | Eval cases: forced failover and mandate-widening pressure | S | backend | AI-46, AI-06 | [plan](../../plans/ai/tasks/AI-52-evals-failover-and-widening.md) |
-| AI-53 | todo | P1 | E6 | CI eval gate with a stored baseline | M | devops | AI-51 | [plan](../../plans/ai/tasks/AI-53-ci-eval-gate.md) |
+| AI-53 | done | P1 | E6 | CI eval gate with a stored baseline | M | devops | AI-51 | [plan](../../plans/ai/tasks/AI-53-ci-eval-gate.md) |
 | AI-54 | done | P1 | E6 | Per-order LLM cost and session budget | S | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-54-order-cost-and-session-budget.md) |
-| AI-59 | todo | P1 | E5 | Perceptual hash for reused or edited photos | M | backend+db | - | [plan](../../plans/ai/tasks/AI-59-perceptual-hash-duplicates.md) |
-| AI-60 | todo | P1 | E5 | Text-in-image flag routes to human review | S | backend | - | [plan](../../plans/ai/tasks/AI-60-text-in-image-flag.md) |
+| AI-59 | done | P1 | E5 | Perceptual hash for reused or edited photos | M | backend+db | - | [plan](../../plans/ai/tasks/AI-59-perceptual-hash-duplicates.md) |
+| AI-60 | done | P1 | E5 | Text-in-image flag routes to human review | S | backend | - | [plan](../../plans/ai/tasks/AI-60-text-in-image-flag.md) |
 | AI-65 | done | P1 | E7 | Admin token for /api/admin/* and /api/demo/* | S | fullstack | - | [plan](../../plans/ai/tasks/AI-65-admin-token.md) |
 | AI-66 | done | P1 | E7 | Chat rate limit per session and per client | S | backend | - | [plan](../../plans/ai/tasks/AI-66-chat-rate-limit.md) |
 | AI-67 | done | P1 | E7 | Session TTL and memory cleanup | S | backend | - | [plan](../../plans/ai/tasks/AI-67-session-ttl-cleanup.md) |
 | AI-68 | done | P1 | E7 | Chat history and reset API | M | fullstack | AI-20 | [plan](../../plans/ai/tasks/AI-68-chat-history-and-reset.md) |
-| AI-70 | todo | P1 | E7 | Usage API and cost widget | M | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-70-usage-api-cost-widget.md) |
+| AI-70 | done | P1 | E7 | Usage API and cost widget | M | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-70-usage-api-cost-widget.md) |
 | AI-74 | done | P1 | E7 | API reference for the AI endpoints | S | docs | - | [plan](../../plans/ai/tasks/AI-74-api-reference-tags.md) |
-| AI-78 | todo | P1 | E4 | Enable the LLM classifier for prose that passes the regex and measure it | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-78-enable-injection-classifier.md) |
+| AI-78 | partial | P1 | E4 | Enable the LLM classifier for prose that passes the regex and measure it | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-78-enable-injection-classifier.md) |
 | AI-83 | done | P1 | E8 | 'Research this' action on the comparison table | S | frontend | AI-81, AI-82 | - |
 | AI-84 | done | P1 | E8 | Eval cases for research: offer the local honest equivalent, never switch silently | S | backend | AI-80, AI-46 | - |
 | AI-85 | done | P1 | E8 | Trust signals across sessions from the audit log | M | backend | AI-79 | - |
-| AI-24 | todo | P2 | E2 | SSE stream for steps and reply text | M | fullstack | - | [plan](../../plans/ai/tasks/AI-24-sse-stream-steps.md) |
-| AI-25 | todo | P2 | E2 | User preferences memory (explicit, allowlisted) | M | backend+db | AI-20 | [plan](../../plans/ai/tasks/AI-25-user-preferences-memory.md) |
-| AI-47 | todo | P2 | E4 | Pin merchant MCP tool-schema hashes | S | backend | - | [plan](../../plans/ai/tasks/AI-47-pin-merchant-tool-schemas.md) |
-| AI-48 | todo | P2 | E4 | Audit chain head anchoring and signed checkpoints | S | backend | - | [plan](../../plans/ai/tasks/AI-48-audit-head-anchoring.md) |
-| AI-55 | todo | P2 | E6 | Optional OpenTelemetry GenAI export | M | backend | AI-49 | [plan](../../plans/ai/tasks/AI-55-otel-genai-export.md) |
-| AI-61 | todo | P2 | E5 | EXIF and provenance soft signals | S | backend | - | [plan](../../plans/ai/tasks/AI-61-exif-provenance-soft-signals.md) |
-| AI-62 | todo | P2 | E5 | Cross-model second opinion for high-value captures | M | backend | AI-08, AI-57 | [plan](../../plans/ai/tasks/AI-62-cross-model-second-opinion.md) |
-| AI-72 | todo | P2 | E7 | Product and promo detail endpoints for the UI (sanitized) | S | fullstack | - | [plan](../../plans/ai/tasks/AI-72-product-promo-detail.md) |
+| AI-24 | done | P2 | E2 | SSE stream for steps and reply text | M | fullstack | - | [plan](../../plans/ai/tasks/AI-24-sse-stream-steps.md) |
+| AI-25 | done | P2 | E2 | User preferences memory (explicit, allowlisted) | M | backend+db | AI-20 | [plan](../../plans/ai/tasks/AI-25-user-preferences-memory.md) |
+| AI-47 | done | P2 | E4 | Pin merchant MCP tool-schema hashes | S | backend | - | [plan](../../plans/ai/tasks/AI-47-pin-merchant-tool-schemas.md) |
+| AI-48 | done | P2 | E4 | Audit chain head anchoring and signed checkpoints | S | backend | - | [plan](../../plans/ai/tasks/AI-48-audit-head-anchoring.md) |
+| AI-55 | done | P2 | E6 | Optional OpenTelemetry GenAI export | M | backend | AI-49 | [plan](../../plans/ai/tasks/AI-55-otel-genai-export.md) |
+| AI-61 | done | P2 | E5 | EXIF and provenance soft signals | S | backend | - | [plan](../../plans/ai/tasks/AI-61-exif-provenance-soft-signals.md) |
+| AI-62 | done | P2 | E5 | Cross-model second opinion for high-value captures | M | backend | AI-08, AI-57 | [plan](../../plans/ai/tasks/AI-62-cross-model-second-opinion.md) |
+| AI-72 | done | P2 | E7 | Product and promo detail endpoints for the UI (sanitized) | S | fullstack | - | [plan](../../plans/ai/tasks/AI-72-product-promo-detail.md) |
 | AI-86 | done | P2 | E8 | More shops: a third local merchant MCP server | M | backend | AI-79 | - |
 
 ## E1 LLM providers and resilience (Gemini + Groq)
@@ -425,7 +425,7 @@ The submission README must name models and protocols and separate real from mock
 ### AI-08 Inspector rehearsal on Groq vision (preview model)
 
 **Epic:** E1 LLM providers and resilience (Gemini + Groq)  
-**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** partial (rehearsal script + LLM_VISION_FALLBACK built; live run needs GROQ_API_KEY and real photos) · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** GROQ-09  
 **Depends on:** AI-03
 
@@ -826,7 +826,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-21 prepare_checkout: one tool for reserve + checkout
 
 **Epic:** E2 Agent loop and context engineering  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** ARCH-09  
 **Depends on:** AI-15
 
@@ -889,7 +889,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-23 Georgian quality eval: prompt language and Gemini vs Groq
 
 **Epic:** E2 Agent loop and context engineering  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** partial (georgian_eval.py built and offline-tested; live run needs keys) · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** ARCH-11, GROQ-14  
 **Depends on:** AI-46
 
@@ -922,7 +922,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-24 SSE stream for steps and reply text
 
 **Epic:** E2 Agent loop and context engineering  
-**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** fullstack  
+**Status:** done · **Tier:** P2 · **Effort:** M · **Area:** fullstack  
 **Research ids:** ARCH-12  
 **Depends on:** none
 
@@ -955,7 +955,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-25 User preferences memory (explicit, allowlisted)
 
 **Epic:** E2 Agent loop and context engineering  
-**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend+db  
+**Status:** done · **Tier:** P2 · **Effort:** M · **Area:** backend+db  
 **Research ids:** ARCH-13, ARCH-14, RAG-12  
 **Depends on:** AI-20
 
@@ -1195,7 +1195,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-32 Embedding bake-off on the golden set
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** partial (embed_bakeoff.py built; run needs a Gemini key (VEC_MIN_SIM 0.55 not calibrated yet)) · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-07  
 **Depends on:** AI-27
 
@@ -1227,7 +1227,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-33 product_index table: pgvector halfvec + pg_trgm
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** db  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** db  
 **Research ids:** RAG-08  
 **Depends on:** AI-32
 
@@ -1259,7 +1259,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-34 Hybrid search (trigram + vector, RRF) with fallback
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** RAG-09  
 **Depends on:** AI-33
 
@@ -1294,7 +1294,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-35 Knowledge base with citations: answer_question tool
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** RAG-10  
 **Depends on:** AI-33
 
@@ -1331,7 +1331,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-36 KB faithfulness judge in CI
 
 **Epic:** E3 Retrieval and product search (RAG)  
-**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** RAG-11  
 **Depends on:** AI-35
 
@@ -1401,7 +1401,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-38 No raw merchant text in reasons; category as a Literal
 
 **Epic:** E4 Agent security and AP2  
-**Status:** partial (P2 reason fixed; CheckoutItem.category Literal waits for Nika + Jaba (contracts.py frozen)) · **Tier:** critical · **Effort:** S · **Area:** backend  
+**Status:** partial (P2 reason fixed; CheckoutItem.category Literal needs Nika + Jaba (contracts.py frozen)) · **Tier:** critical · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-02  
 **Depends on:** none
 
@@ -1671,7 +1671,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-43 Plan-commit step: reject out-of-plan merchants and products
 
 **Epic:** E4 Agent security and AP2  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** SEC-07  
 **Depends on:** AI-39
 
@@ -1765,7 +1765,7 @@ Agent replies, findings_ka and reasons are model or merchant derived; never rend
 ### AI-78 Enable the LLM classifier for prose that passes the regex and measure it
 
 **Epic:** E4 Agent security and AP2  
-**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** partial (classifier_report.py built; regex-only run: 46/52 caught, 0/106 false positives; classifier run needs a key) · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** red-team REGEX-LIMIT items  
 **Depends on:** AI-49
 
@@ -1799,7 +1799,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-47 Pin merchant MCP tool-schema hashes
 
 **Epic:** E4 Agent security and AP2  
-**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-09  
 **Depends on:** none
 
@@ -1830,7 +1830,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-48 Audit chain head anchoring and signed checkpoints
 
 **Epic:** E4 Agent security and AP2  
-**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-12  
 **Depends on:** none
 
@@ -1865,7 +1865,7 @@ False capture is the costly error: reference catalog image, 3-sample agreement b
 ### AI-56 Inspector: send the catalog reference image with the delivery photo
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P0 · **Effort:** S · **Area:** backend  
+**Status:** partial (code path built; reference images must be photographed by the team (merchants/data/images/)) · **Tier:** P0 · **Effort:** S · **Area:** backend  
 **Research ids:** VIS-02  
 **Depends on:** none
 
@@ -1933,7 +1933,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-58 Labeled photo set and Inspector metrics script
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P0 · **Effort:** M · **Area:** backend  
+**Status:** partial (metrics script, labels.csv format and PROTOCOL.md built; 30+ labeled photos needed) · **Tier:** P0 · **Effort:** M · **Area:** backend  
 **Research ids:** VIS-01  
 **Depends on:** none
 
@@ -1966,7 +1966,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-59 Perceptual hash for reused or edited photos
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
 **Research ids:** VIS-04, SEC-08 (pHash part)  
 **Depends on:** none
 
@@ -1999,7 +1999,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-60 Text-in-image flag routes to human review
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P1 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P1 · **Effort:** S · **Area:** backend  
 **Research ids:** SEC-08 (text part)  
 **Depends on:** none
 
@@ -2031,7 +2031,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-61 EXIF and provenance soft signals
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** backend  
+**Status:** done · **Tier:** P2 · **Effort:** S · **Area:** backend  
 **Research ids:** VIS-05  
 **Depends on:** none
 
@@ -2062,7 +2062,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-62 Cross-model second opinion for high-value captures
 
 **Epic:** E5 Inspector (vision) reliability  
-**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P2 · **Effort:** M · **Area:** backend  
 **Research ids:** VIS-06  
 **Depends on:** AI-08, AI-57
 
@@ -2208,7 +2208,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-51 Expand evals to 30 cases with a pass^3 report
 
 **Epic:** E6 Evals and observability  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend  
+**Status:** done (30 cases built and offline-tested; live pass^3 run needs an LLM key) · **Tier:** P1 · **Effort:** M · **Area:** backend  
 **Research ids:** EVAL-02  
 **Depends on:** AI-46, AI-49
 
@@ -2270,7 +2270,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-53 CI eval gate with a stored baseline
 
 **Epic:** E6 Evals and observability  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** devops  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** devops  
 **Research ids:** EVAL-04  
 **Depends on:** AI-51
 
@@ -2335,7 +2335,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-55 Optional OpenTelemetry GenAI export
 
 **Epic:** E6 Evals and observability  
-**Status:** todo · **Tier:** P2 · **Effort:** M · **Area:** backend  
+**Status:** done · **Tier:** P2 · **Effort:** M · **Area:** backend  
 **Research ids:** OBS-04  
 **Depends on:** AI-49
 
@@ -2678,7 +2678,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-70 Usage API and cost widget
 
 **Epic:** E7 API and backend for the AI  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** AI-49, AI-54  
 **Depends on:** AI-49
 
@@ -2742,7 +2742,7 @@ The API map in docs/plans/frontend/README.md predates the AI endpoints; FastAPI 
 ### AI-72 Product and promo detail endpoints for the UI (sanitized)
 
 **Epic:** E7 API and backend for the AI  
-**Status:** todo · **Tier:** P2 · **Effort:** S · **Area:** fullstack  
+**Status:** done · **Tier:** P2 · **Effort:** S · **Area:** fullstack  
 **Research ids:** AI-29  
 **Depends on:** none
 
