@@ -1,0 +1,13 @@
+id: en-extract-cashback-next-friday
+lang: en
+description: English extraction of require_cashback and "next Friday" (accepts the coming Friday or the one after).
+tags: [mandate, en, extraction, cashback]
+turns:
+  - "Find me noise cancelling headphones for at most 280 GEL, delivered by next Friday. Cashback is a must."
+expect:
+  mandate: {max_amount: 280, categories: [headphones], deadline: next friday, require_cashback: true}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: en
+  max_steps: 4

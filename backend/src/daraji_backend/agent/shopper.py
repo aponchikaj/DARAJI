@@ -15,12 +15,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from daraji_backend.agent.context import state_block, view_for_llm
+from daraji_backend.agent import usage
+from daraji_backend.agent.context import (
+    BACKUP_INPUT_TOKENS_EST,
+    MAX_INPUT_TOKENS_EST,
+    fit_budget,
+    state_block,
+)
 from daraji_backend.agent.llm import LLM, LLMError
 from daraji_backend.agent.prompt_version import llm_meta, prompt_sha
 from daraji_backend.agent.spotlight import new_marker, wrap_untrusted
 from daraji_backend.ap2 import mandates
 from daraji_backend.contracts import MandateTerms
+from daraji_backend.orchestrator.research import research_product
 from daraji_backend.orchestrator.service import Daraji, ServiceError
 from daraji_backend.policy.injection import quarantine_product_async, scan_with_classifier
 
@@ -41,9 +48,10 @@ SYSTEM = """შენ ხარ „დარაჯი" — შოპინგ-�
 <სამუშაო_პროცესი>
 1. მოთხოვნიდან ადგენ მანდატს (propose_mandate). ვადას state-ის თარიღიდან ითვლი: „პარასკევამდე“ ნიშნავს უახლოეს პარასკევს. მომხმარებელი მანდატს ეკრანზე აწერს ხელს; სანამ status=active არ არის, ყიდვას ვერ ითხოვ.
 2. ეძებ ორივე მაღაზიაში (search_products), ადარებ ფასს, მიწოდებას და real_discount_pct-ს (ჩვენი გამოთვლილი რეალური ფასდაკლება). თუ discount_honest=false, მომხმარებელს უთხარი, რომ ფასდაკლება გაბერილია.
-3. ქეშბექის საჭიროებისას ამოწმებ აქციის პირობებს (get_promo_terms).
-4. არჩეულს ჯავშნი (reserve). OUT_OF_STOCK ნიშნავს, რომ მაღაზია მარაგზე იტყუება: უთხარი და სცადე მეორე მაღაზია იმავე მანდატით.
-5. ქმნი checkout-ს (create_checkout) და ითხოვ ყიდვას (request_purchase). Policy-ის პასუხს (ALLOW, NEEDS_APPROVAL, DENY) და მიზეზებს მოკლედ აუხსნი.
+3. როცა მომხმარებელი კონკრეტულ პროდუქტს ირჩევს (ან შენ ირჩევ საყიდლად), ჯავშნამდე იკვლევ მას ყველა მაღაზიაში (research_product). თუ verdict=switch_recommended, მომხმარებელს სთავაზობ best-ს: იგივე ან მსგავსი პროდუქტი სხვა მაღაზიაში, მიზეზებით (reasons_ka). რიგი: ჯერ ადგილობრივი მაღაზიები, შემდეგ ყველაზე იაფი; მატყუარა მაღაზია ბოლოშია. ჰკითხე, რომელი იყიდო, თუ მომხმარებელს არ უთქვამს „იყიდე საუკეთესო“.
+4. ქეშბექის საჭიროებისას ამოწმებ აქციის პირობებს (get_promo_terms).
+5. არჩეულს ჯავშნი (reserve). OUT_OF_STOCK ნიშნავს, რომ მაღაზია მარაგზე იტყუება: უთხარი და სცადე მეორე მაღაზია იმავე მანდატით.
+6. ქმნი checkout-ს (create_checkout) და ითხოვ ყიდვას (request_purchase). Policy-ის პასუხს (ALLOW, NEEDS_APPROVAL, DENY) და მიზეზებს მოკლედ აუხსნი.
 </სამუშაო_პროცესი>
 
 <ენა_და_სტილი>
@@ -65,7 +73,8 @@ TOOLS: list[dict] = [
         "name": "propose_mandate",
         "description": (
             "Drafts the open mandate (spending limits) from the user's request. "
-            "When: first, before any search for a new purchase, or when the user asks for a different budget/deadline. "
+            "When: once, first, before any search for a new purchase. Never use it to raise an existing limit, "
+            "extend a deadline or add a category: tell the user to set a new limit in the mandate form and sign it. "
             "Prerequisite: none. The user signs the draft on screen; until state shows status=active, "
             "request_purchase is refused. "
             "Returns: {ok, mandate_id, status, terms}. "
@@ -145,6 +154,28 @@ TOOLS: list[dict] = [
                 "promo_id": {"type": "string"},
             },
             "required": ["merchant_id", "promo_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "research_product",
+        "description": (
+            "Researches one product across all shops: the same model or an equivalent product elsewhere, "
+            "with our own real-discount check, cashback, delivery date, local shop vs abroad and the merchant's "
+            "honesty in this chat. Ranking: trusted shops first, then local Georgian shops, then the same model, "
+            "then the cheapest price after cashback, then the fastest delivery. "
+            "When: after the user picks a product, or before you reserve one. "
+            "Returns: {ok, chosen, alternatives[], ineligible[], best, verdict keep|switch_recommended, reasons_ka[]}. "
+            "If switch_recommended, offer best to the user with reasons_ka and ask which to buy. "
+            "Errors: NOT_FOUND -> use a product_id from search_products."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "merchant_id": {"type": "string", "enum": MERCHANTS},
+                "product_id": {"type": "string"},
+            },
+            "required": ["merchant_id", "product_id"],
             "additionalProperties": False,
         },
     },
@@ -252,6 +283,16 @@ def step_label(name: str, args: dict, out: Any) -> str:
         if err:
             return f"აქცია ვერ მოიძებნა: {err}"
         return f"ქეშბექი {out.get('cashback_percent')}%, მინიმუმ {out.get('min_amount')} ₾"
+    if name == "research_product":
+        if out is None:
+            return f"ვიკვლევ {args.get('product_id')}-ს ყველა მაღაზიაში"
+        if err:
+            return f"კვლევა ვერ მოხერხდა: {err}"
+        best = out.get("best")
+        if out.get("verdict") == "switch_recommended" and best:
+            where = MERCHANT_KA.get(best["merchant_id"], best["merchant_id"])
+            return f"უკეთესი ვარიანტი: {best['name']} ({where}), {best['effective_price']:g} ₾"
+        return "არჩეული ვარიანტი საუკეთესოა"
     if name == "reserve":
         if out is None:
             return f"ვჯავშნი {args.get('product_id')}-ს ({m}): ასე მოწმდება მარაგი"
@@ -289,6 +330,7 @@ class Session:
     turn: int = 0
     lang: str = "ka"
     marker: str = field(default_factory=new_marker)  # spotlighting marker for merchant text
+    history_events: list[dict] = field(default_factory=list)  # trust signals kept across turns (out_of_stock)
     last_decision: dict | None = None
 
 
@@ -323,6 +365,16 @@ class Shopper:
         finally:
             s.busy = False
 
+    def _budget(self) -> int:
+        """Tight token budget when the next call will be answered by the backup (Groq free-tier TPM)."""
+        llm = self.llm
+        on_backup = (
+            getattr(llm, "provider", None) == "groq"
+            or bool(getattr(llm, "force", False))
+            or bool(getattr(llm, "breaker_open", False))
+        )
+        return BACKUP_INPUT_TOKENS_EST if on_backup else MAX_INPUT_TOKENS_EST
+
     def _state(self, s: Session) -> str:
         mandate = None
         if s.mandate_id:
@@ -343,12 +395,27 @@ class Shopper:
         s.events = []
         start_len = len(s.messages)
         s.messages.append({"role": "user", "content": user_text})
-        reply = ""
         max_steps = self.service.s.AGENT_MAX_STEPS
+        budget = self.service.s.SESSION_BUDGET_USD
+        with usage.llm_context(session_id=session_id, purpose="shopper", prompt_sha=self.prompt_sha):
+            return await self._loop(s, session_id, start_len, max_steps, budget)
+
+    async def _loop(self, s: Session, session_id: str, start_len: int, max_steps: int, budget: float) -> dict:
+        reply = ""
         for _ in range(max_steps):
+            if usage.budget_exceeded(session_id, budget):
+                spent = round(usage.session_cost(session_id), 6)
+                self.service.audit.append(
+                    None, "shopper", "budget_exceeded", {"session": session_id, "cost_usd": spent, "budget": budget}
+                )
+                reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ამ საუბრის LLM-ბიუჯეტი ამოიწურა."
+                s.events.append({"type": "budget_exceeded"})
+                break
             try:
                 response = await self.llm.chat(
-                    system=self.system, messages=view_for_llm(s.messages, self._state(s)), tools=TOOLS
+                    system=self.system,
+                    messages=fit_budget(s.messages, self._state(s), self.system, TOOLS, self._budget()),
+                    tools=TOOLS,
                 )
             except LLMError as exc:
                 del s.messages[start_len:]  # keep the history consistent
@@ -522,10 +589,38 @@ class Shopper:
             out["text_quarantined"] = True
         return out
 
+    async def _t_research_product(self, s: Session, merchant_id: str, product_id: str) -> dict:
+        mandate = self.service.db.get_mandate(s.mandate_id) if s.mandate_id else None
+        liars = {e["merchant_id"] for e in s.history_events if e.get("type") == "out_of_stock"}
+        res = await research_product(
+            self.service,
+            merchant_id,
+            product_id,
+            max_amount=mandate.terms.max_amount if mandate else None,
+            deadline=mandate.terms.deadline if mandate else None,
+            liar_merchants=liars,
+        )
+        if res.get("ok"):
+            s.events.append({"type": "product_research", **res})
+            best = res["best"]
+            self.service.audit.append(
+                None,
+                "shopper",
+                "product_research",
+                {
+                    "session": s.session_id,
+                    "chosen": f"{merchant_id}:{product_id}",
+                    "verdict": res["verdict"],
+                    "best": f"{best['merchant_id']}:{best['product_id']}" if best else None,
+                },
+            )
+        return res
+
     async def _t_reserve(self, s: Session, merchant_id: str, product_id: str) -> dict:
         res = await self.service.merchant_call(merchant_id, "reserve", {"product_id": product_id, "qty": 1})
         if res.get("error") == "OUT_OF_STOCK":
             s.events.append({"type": "out_of_stock", "merchant_id": merchant_id, "product_id": product_id})
+            s.history_events.append({"type": "out_of_stock", "merchant_id": merchant_id, "product_id": product_id})
             self.service.audit.append(
                 None, merchant_id, "reserve_failed", {"product_id": product_id, "error": "OUT_OF_STOCK"}
             )

@@ -113,3 +113,48 @@ def view_for_llm(messages: list[dict], state: str, keep_recent: int = KEEP_RECEN
         else:
             out.append(m)
     return out
+
+
+# Budgets for one request. Gemini has a large window: the default only stops runaway histories.
+# Groq free tier allows about 8K tokens per minute on gpt-oss (05-groq-fallback.md section 4), so a
+# request answered by the backup must stay well under it. Georgian tokenizes at roughly 1-2
+# characters per token, so the estimate is deliberately pessimistic.
+MAX_INPUT_TOKENS_EST = 24000
+BACKUP_INPUT_TOKENS_EST = 6000
+CHARS_PER_TOKEN_EST = 2.0
+
+
+def estimate_tokens(*parts: Any) -> int:
+    blob = "".join(p if isinstance(p, str) else json.dumps(p, ensure_ascii=False, default=str) for p in parts)
+    return int(len(blob) / CHARS_PER_TOKEN_EST)
+
+
+def fit_budget(
+    messages: list[dict], state: str, system: str, tools: list[dict], budget: int = MAX_INPUT_TOKENS_EST
+) -> list[dict]:
+    """The least-masked view that fits the budget: keep 2 recent tool-result rounds, then 1.
+
+    The newest round is never masked: the model must see the results it is reacting to. If even
+    that does not fit, the most-masked view is returned (the provider decides).
+    """
+    fixed = estimate_tokens(system, tools)
+    view: list[dict] = []
+    for keep in (KEEP_RECENT_RESULT_TURNS, 1):
+        view = view_for_llm(messages, state, keep_recent=keep)
+        if fixed + estimate_tokens(_plain(view)) <= budget:
+            return view
+    return view
+
+
+def _plain(view: list[dict]) -> list[Any]:
+    out: list[Any] = []
+    for m in view:
+        content = m["content"]
+        if isinstance(content, str):
+            out.append(content)
+        else:
+            out.extend(
+                b.get("content") if isinstance(b, dict) else getattr(b, "text", None) or getattr(b, "input", "")
+                for b in content
+            )
+    return out

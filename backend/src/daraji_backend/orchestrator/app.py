@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from daraji_backend.agent import usage
 from daraji_backend.agent.inspector import LLMInspector, MockInspector
 from daraji_backend.agent.llm import AnyLLM, classify_instruction, make_llm
 from daraji_backend.agent.shopper import Shopper
@@ -27,6 +28,7 @@ from daraji_backend.contracts import MandateTerms, Order
 from daraji_backend.merchants.core import MerchantCore
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import McpMerchantClient
+from daraji_backend.orchestrator.research import research_product
 from daraji_backend.orchestrator.service import Daraji, ServiceError, load_active_schema
 from daraji_backend.payments.tbc import TbcClient
 from daraji_backend.policy.gateway import PolicyGateway
@@ -46,6 +48,7 @@ def build_service(
 ) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
     db = DB(s.DATABASE_URL, load_active_schema(s))
+    usage.set_usage_sink(db.insert_llm_call)  # AI-49: one llm_calls row per LLM call
     merchants = merchants or {mid: McpMerchantClient(url) for mid, url in s.MERCHANT_URLS.items()}
 
     async def merchant_call(mid: str, tool: str, args: dict) -> dict:
@@ -206,6 +209,21 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         """Both merchants in one list: claimed vs real discount. No LLM needed."""
         return await service.compare_products(query, max_price)
 
+    @app.get("/api/products/research")
+    async def product_research(merchant_id: str, product_id: str, mandate_id: str | None = None):
+        """The chosen product vs the same or an equivalent one at other shops (local first, then cheapest)."""
+        mandate = service.db.get_mandate(mandate_id) if mandate_id else None
+        res = await research_product(
+            service,
+            merchant_id,
+            product_id,
+            max_amount=mandate.terms.max_amount if mandate else None,
+            deadline=mandate.terms.deadline if mandate else None,
+        )
+        if not res.get("ok"):
+            raise HTTPException(404, res.get("error", "NOT_FOUND"))
+        return res
+
     @app.get("/api/mandates/{mandate_id}")
     async def get_mandate(mandate_id: str):
         m = service.db.get_mandate(mandate_id)
@@ -286,6 +304,12 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
     @app.post("/api/orders/{order_id}/human")
     async def human(order_id: str, body: HumanIn):
         return order_view(await service.human_decision(order_id, body.action, body.amount))
+
+    @app.get("/api/orders/{order_id}/cost")
+    async def order_cost(order_id: str):
+        """AI-54: LLM calls tagged with this order (llm_calls); cost_usd is an estimate from agent/usage.PRICES."""
+        service._order(order_id)  # 404 for an unknown order
+        return {"order_id": order_id, **service.db.llm_cost(order_id)}
 
     @app.get("/api/orders/{order_id}/bundle")
     async def bundle(order_id: str):

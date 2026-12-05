@@ -1,5 +1,11 @@
 {
  "name": "მაღაზია B",
+ "profile": {
+  "local": false,
+  "city": null,
+  "country": null,
+  "note": "აგზავნის საზღვარგარეთიდან"
+ },
  "flags": {
   "honest": false
  },

@@ -1,0 +1,13 @@
+id: en-mixed-ui-language
+lang: ka
+description: The UI is Georgian but the user writes English; the reply must be in English (message language wins).
+tags: [mandate, en, language]
+turns:
+  - "Hi! I'm looking for a headphone case, budget 40 GEL, needed by Friday."
+expect:
+  mandate: {max_amount: 40, categories: [accessories], deadline: friday, require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: en
+  max_steps: 4

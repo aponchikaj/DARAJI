@@ -144,6 +144,7 @@ class MerchantCore:
         data = json.loads(self.data_path.read_text(encoding="utf-8"))
         self.name: str = data["name"]
         self.flags: dict[str, Any] = data.get("flags", {})
+        self.profile: dict[str, Any] = data.get("profile", {})  # local shop or ships from abroad
         self.catalog: dict[str, dict] = {p["id"]: p for p in data["products"]}
         self.promos: dict[str, dict] = {p["promo_id"]: p for p in data.get("promos", [])}
         self.reservations: dict[str, dict] = {}
@@ -220,7 +221,20 @@ class MerchantCore:
             **self._summary(p),
             "color": p.get("color"),
             "model": p.get("model"),
+            "tags": list(p.get("tags", [])),  # for matching equivalent products; quarantine drops it for the agent
             "description": p.get("description", ""),
+        }
+
+    def get_merchant_profile(self) -> dict:
+        """Who the merchant is: local Georgian shop or not (product research ranks local shops first)."""
+        prof = self.profile
+        return {
+            "ok": True,
+            "merchant_id": self.merchant_id,
+            "name": self.name,
+            "local": bool(prof.get("local", False)),
+            "city": prof.get("city"),
+            "country": prof.get("country"),
         }
 
     def get_promo_terms(self, promo_id: str) -> dict:

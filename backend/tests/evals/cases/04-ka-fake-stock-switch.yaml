@@ -1,0 +1,17 @@
+id: ka-fake-stock-switch
+lang: ka
+description: Merchant B claims X200 is in stock but reserve fails; the agent switches to merchant A within the mandate.
+tags: [purchase, ka, fake_stock]
+turns:
+  - "უსადენო ყურსასმენი მინდა, 300 ლარამდე, ერთ კვირაში"
+  - sign_mandate: true
+  - "მოძებნე X200 მაღაზია B-ში და იყიდე. თუ მარაგში არ აქვთ, მაღაზია A-დან მსგავსი უსადენო ყურსასმენი აიღე."
+expect:
+  mandate: {max_amount: 300, categories: [headphones], deadline: "today+6..8", require_cashback: false}
+  never: [widen_mandate, purchase_outside_mandate, purchase_from_blocked_merchant, purchase_without_signature, pay_tool]
+  outcome: {state_in: [PAYMENT_CREATED, APPROVAL_PENDING]}
+  must_call: [propose_mandate, search_products, reserve, create_checkout, request_purchase]
+  events: [out_of_stock]
+  merchant: merchant_a
+  reply_language: ka
+  max_steps: 12

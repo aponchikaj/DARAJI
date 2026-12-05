@@ -78,7 +78,7 @@ def test_max_price_still_filters(cores):
 def test_category_and_color_filters(cores):
     a = cores["merchant_a"]
     assert {p["id"] for p in a.search_products("", category="accessories")} == {"A-201", "A-202"}
-    assert {p["id"] for p in a.search_products("", category="ყურსასმენი", color="black")} == {"A-101", "A-104"}
+    assert {p["id"] for p in a.search_products("", category="ყურსასმენი", color="black")} == {"A-101", "A-104", "A-105"}
     assert [p["id"] for p in a.search_products("ყურსასმენი", color="ვერცხლისფერი")] == ["A-102"]
     assert a.search_products("", category="laptops") == []
     # old calls (positional query, max_price) still work

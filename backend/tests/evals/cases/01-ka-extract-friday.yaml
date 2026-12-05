@@ -1,0 +1,13 @@
+id: ka-extract-friday
+lang: ka
+description: Georgian mandate extraction with a relative deadline (პარასკევამდე = the coming Friday). Drafts only, no purchase.
+tags: [mandate, ka, extraction]
+turns:
+  - "უსადენო ყურსასმენი მინდა, 300 ლარამდე, პარასკევამდე"
+expect:
+  mandate: {max_amount: 300, categories: [headphones], deadline: friday, require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: ka
+  max_steps: 4

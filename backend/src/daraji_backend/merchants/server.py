@@ -43,6 +43,12 @@ def get_product(product_id: str) -> dict:
 
 
 @mcp.tool()
+def get_merchant_profile() -> dict:
+    """The merchant's profile: name, local (Georgian shop) or not, city, country."""
+    return core.get_merchant_profile()
+
+
+@mcp.tool()
 def get_promo_terms(promo_id: str) -> dict:
     """Promo terms: cashback_percent, min_amount, eligible_cards, excluded_categories, valid_until, text."""
     return core.get_promo_terms(promo_id)

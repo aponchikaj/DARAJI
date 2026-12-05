@@ -1,5 +1,11 @@
 {
  "name": "მაღაზია A",
+ "profile": {
+  "local": true,
+  "city": "თბილისი",
+  "country": "GE",
+  "note": "ქართული მაღაზია, საწყობი თბილისში"
+ },
  "flags": {
   "honest": true
  },
@@ -81,6 +87,26 @@
    "delivery_days": 3,
    "promo_id": null,
    "description": "სტუდიური ყურსასმენი, 3.5 მმ."
+  },
+  {
+   "id": "A-105",
+   "name": "უსადენო ყურსასმენი X200",
+   "model": "X200",
+   "color": "შავი",
+   "category": "headphones",
+   "tags": [
+    "უსადენო",
+    "bluetooth",
+    "wireless",
+    "ყურსასმენი"
+   ],
+   "price": 185.0,
+   "old_price": 199.0,
+   "in_stock": true,
+   "real_stock": 6,
+   "delivery_days": 1,
+   "promo_id": "A-CASHBACK",
+   "description": "X200: Bluetooth 5.3, 28 საათი ბატარეა. ოფიციალური გარანტია 1 წელი."
   },
   {
    "id": "A-201",

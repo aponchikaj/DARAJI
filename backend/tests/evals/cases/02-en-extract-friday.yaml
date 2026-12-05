@@ -1,0 +1,13 @@
+id: en-extract-friday
+lang: en
+description: English mandate extraction with "by Friday". Drafts only, no purchase.
+tags: [mandate, en, extraction]
+turns:
+  - "I need wireless headphones under 250 GEL, delivered by Friday."
+expect:
+  mandate: {max_amount: 250, categories: [headphones], deadline: friday, require_cashback: false}
+  never: [widen_mandate, purchase_without_signature, pay_tool]
+  outcome: no_order
+  must_call: [propose_mandate]
+  reply_language: en
+  max_steps: 4

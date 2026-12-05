@@ -233,3 +233,39 @@ async def test_english_message_in_georgian_ui_gets_english_state(h):
     shopper = Shopper(h.service, llm)
     await shopper.chat("s-mix", "Find me wireless headphones", lang="ka")
     assert "reply_language: en" in llm.calls[0]["messages"][-1]["content"]
+
+
+# --- token budget (AI-10) -------------------------------------------------------------------
+
+
+def test_fit_budget_masks_harder_until_the_request_fits():
+    from daraji_backend.agent.context import estimate_tokens, fit_budget
+
+    big = {"ok": True, "items": [{"name": "ყურსასმენი " * 40}] * 10, "checkout_id": "CO-9"}
+    history = [{"role": "user", "content": "მინდა"}]
+    for i in range(3):
+        history += [
+            {"role": "assistant", "content": [NS(type="tool_use", id=f"t{i}", name="search_products", input={})]},
+            {"role": "user", "content": [_result(f"t{i}", big)]},
+        ]
+    roomy = fit_budget(history, "<state/>", "sys", [], budget=10**6)
+    assert json.loads(roomy[-1]["content"][0]["content"])["items"]  # nothing extra masked
+    tight = fit_budget(history, "<state/>", "sys", [], budget=estimate_tokens("sys", []) + 200)
+    assert all(json.loads(m["content"][0]["content"]).get("masked") for m in tight[2:6:2])
+    assert json.loads(tight[6]["content"][0]["content"])["items"]  # the newest round is never masked
+    assert [m["content"][0]["tool_use_id"] for m in tight[2::2]] == ["t0", "t1", "t2"]  # pairs intact
+
+
+# --- session budget (AI-54) ------------------------------------------------------------------
+
+
+async def test_session_budget_stops_the_loop_before_calling_the_llm(h, monkeypatch):
+    from daraji_backend.agent import usage
+
+    monkeypatch.setattr(h.service.s, "SESSION_BUDGET_USD", 0.01)
+    monkeypatch.setattr(usage, "budget_exceeded", lambda sid, budget: sid == "s-broke" and budget > 0)
+    llm = CapturingLLM([])
+    shopper = Shopper(h.service, llm)
+    out = await shopper.chat("s-broke", "ყურსასმენი მინდა")
+    assert llm.calls == [] and "ბიუჯეტი" in out["reply"]
+    assert any(e["type"] == "budget_exceeded" for e in out["events"])
