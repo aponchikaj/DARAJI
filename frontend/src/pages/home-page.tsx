@@ -1,7 +1,13 @@
 import { PageHeader } from "@/components/page-header";
+import { MandateCard } from "@/features/mandate/mandate-card";
+import { MandateForm } from "@/features/mandate/mandate-form";
 import { S } from "@/lib/strings";
+import { useUi } from "@/store/ui";
 
 export function HomePage() {
+  const mandateId = useUi((s) => s.currentMandateId);
+  const setMandate = useUi((s) => s.setMandate);
+
   return (
     <section aria-labelledby="home-title">
       <PageHeader
@@ -9,6 +15,15 @@ export function HomePage() {
         title={S.pages.agentTitle}
         lead={S.pages.agentLead}
       />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+        <div className="min-w-0">
+          {mandateId ? (
+            <MandateCard mandateId={mandateId} onNew={() => setMandate(null)} />
+          ) : (
+            <MandateForm />
+          )}
+        </div>
+      </div>
     </section>
   );
 }
