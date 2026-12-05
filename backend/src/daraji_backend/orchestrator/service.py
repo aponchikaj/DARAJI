@@ -27,6 +27,7 @@ from daraji_backend.orchestrator.photos import PhotoStore, make_photo_store
 from daraji_backend.payments.tbc import Payment, TbcError
 from daraji_backend.policy import injection, rules, settlement
 from daraji_backend.policy.gateway import MalformedCheckout, PolicyGateway, open_mandate_problem
+from daraji_backend.users import notify
 
 
 def active_schema_file(s: Settings) -> Path:
@@ -116,6 +117,8 @@ class Daraji:
         with self.db.transaction():
             self.db.save_order(order)
             self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
+        # after the commit; never raises (a lost notification must not undo or block the state change)
+        notify.order_state_changed(self, order.order_id, old, new)
 
     # =================================================================== mandate
 

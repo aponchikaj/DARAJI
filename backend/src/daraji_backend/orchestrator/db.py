@@ -175,6 +175,34 @@ class DB:
             rows = self.conn.execute(sql, args).fetchall()
         return [Order.model_validate(r[0]) for r in rows]
 
+    def list_orders_page(
+        self, limit: int, cursor: str | None = None, states: set[OrderState] | None = None
+    ) -> tuple[list[Order], str | None]:
+        """One page of orders, newest first (created_at DESC, order_id DESC), plus the next page's cursor.
+
+        Keyset paging through orders_created (schema step 210); the cursor is the same opaque format as /api/me/*.
+        Raises users.repo.BadCursor for a cursor that does not decode.
+        """
+        from daraji_backend.users.repo import decode_cursor, encode_cursor
+
+        where, args = [], []
+        if states:
+            where.append("state = ANY(%s)")
+            args.append([s.value for s in states])
+        c = decode_cursor(cursor)
+        if c:
+            where.append("(created_at, order_id) < (%s::timestamptz, %s)")
+            args.extend(c)
+        query = "SELECT created_at, order_id, data FROM orders"
+        if where:
+            query += " WHERE " + " AND ".join(where)
+        query += " ORDER BY created_at DESC, order_id DESC LIMIT %s"
+        args.append(limit + 1)
+        with self.lock:
+            rows = self.conn.execute(query, args).fetchall()
+        nxt = encode_cursor(rows[limit - 1][0], rows[limit - 1][1]) if len(rows) > limit else None
+        return [Order.model_validate(r[2]) for r in rows[:limit]], nxt
+
     def checkout_in_use(self, merchant_id: str, checkout_id: str) -> Order | None:
         """The first order (by order_id) that holds this merchant checkout and is not DENIED/PAYMENT_FAILED.
 

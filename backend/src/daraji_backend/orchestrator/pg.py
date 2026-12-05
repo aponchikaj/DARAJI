@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
 STATEMENT_TIMEOUT = "15s"  # nothing in DARAJI should take longer; a stuck query must not freeze the demo
 IDLE_TX_TIMEOUT = "30s"
@@ -40,6 +41,20 @@ def use_schema(conn: psycopg.Connection, schema: str) -> None:
     conn.execute(sql.SQL("SET search_path TO {}").format(ident))
 
 
+def _unreachable_hint(url: str) -> str:
+    """What to do when Postgres does not answer. Host, port and database only: never the password."""
+    try:
+        info = conninfo_to_dict(url)
+    except psycopg.ProgrammingError:
+        info = {}
+    where = f"{info.get('host', '?')}:{info.get('port', 5432)}/{info.get('dbname', '?')}"
+    return (
+        f"Cannot connect to Postgres at {where} (DATABASE_URL). Local: run `supabase start` from the repo root "
+        "(`supabase status` prints the URL). Hosted Supabase: use the direct connection or the session pooler "
+        "(:5432) and check the password."
+    )
+
+
 def connect(url: str, schema: str = "public") -> psycopg.Connection:
     """autocommit: every statement commits on its own; several statements -> conn.transaction().
 
@@ -54,7 +69,10 @@ def connect(url: str, schema: str = "public") -> psycopg.Connection:
         )
     require_tls(url)
     validate_schema(schema)
-    conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)
+    try:
+        conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)
+    except psycopg.OperationalError as exc:
+        raise psycopg.OperationalError(f"{exc}\n{_unreachable_hint(url)}") from exc
     conn.execute("SELECT set_config('statement_timeout', %s, false)", (STATEMENT_TIMEOUT,))
     conn.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, false)", (IDLE_TX_TIMEOUT,))
     conn.execute("SELECT set_config('application_name', %s, false)", (APP_NAME,))

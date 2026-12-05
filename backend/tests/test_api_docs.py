@@ -56,7 +56,9 @@ def test_frontend_api_map_lists_every_api_route(spec):
     if not README.exists():
         pytest.skip("docs/plans/frontend/README.md is not in this checkout")
     text = README.read_text(encoding="utf-8")
-    rows = re.findall(r"^\|\s*((?:GET|POST|DELETE)(?:/(?:GET|POST|DELETE))?)\s+`(/[^`?\s]*)", text, re.MULTILINE)
+    rows = re.findall(
+        r"^\|\s*((?:GET|POST|DELETE|PATCH|PUT)(?:/(?:GET|POST|DELETE|PATCH|PUT))*)\s+`(/[^`?\s]*)", text, re.MULTILINE
+    )
     documented = {(normalize(path), m) for methods, path in rows for m in methods.split("/")}
     actual = {(normalize(p), m) for m, p, _ in operations(spec) if p.startswith("/api/")}
     missing = sorted(actual - documented)

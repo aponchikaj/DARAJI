@@ -21,6 +21,18 @@ TABLES = {
     "product_index",
     "kb_chunk",
     "user_preferences",
+    "profiles",
+    "addresses",
+    "payment_methods",
+    "notifications",
+    "notification_settings",
+    "watchlist",
+    "disputes",
+    "support_tickets",
+    "ticket_messages",
+    "merchant_reviews",
+    "consents",
+    "data_requests",
 }
 
 

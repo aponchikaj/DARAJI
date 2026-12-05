@@ -32,7 +32,7 @@ from daraji_backend.ap2.bundle import verify_bundle, verify_chain
 from daraji_backend.audit.log import head_snapshot
 from daraji_backend.config import BACKEND_DIR, Settings
 from daraji_backend.config import settings as default_settings
-from daraji_backend.contracts import MandateTerms, Order
+from daraji_backend.contracts import MandateTerms, Order, OrderState
 from daraji_backend.merchants.core import MerchantCore
 from daraji_backend.orchestrator import schema_pins
 from daraji_backend.orchestrator.db import DB
@@ -42,6 +42,8 @@ from daraji_backend.orchestrator.service import Daraji, ServiceError, load_activ
 from daraji_backend.payments.tbc import TbcClient
 from daraji_backend.policy.gateway import PolicyGateway
 from daraji_backend.policy.injection import quarantine_product_async, scan_with_classifier
+from daraji_backend.users.auth import AuthUser, jwks_verifier, optional_user
+from daraji_backend.users.repo import BadCursor, UsersRepo
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_PHOTO_FILES = 6
@@ -55,6 +57,7 @@ MAX_COMPLAINT_CHARS = 1000  # the complaint lands in the order history and the a
 MAX_PHOTO_REQUEST_BYTES = MAX_PHOTO_FILES * MAX_PHOTO_BYTES + 64 * 1024  # whole multipart body, before parsing
 MAX_SSE_PER_SESSION = 4  # open event streams per chat session (a tab or two, StrictMode remounts)
 MAX_QUERY_CHARS = 200  # /api/products/compare?query=
+MAX_ORDERS_PAGE = 200  # GET /api/orders?limit=
 
 OPENAPI_TAGS = [  # AI-74: /docs groups every route under one of these
     {"name": "health", "description": "Liveness, payment mode, LLM status, audit chain, admin lock"},
@@ -63,12 +66,18 @@ OPENAPI_TAGS = [  # AI-74: /docs groups every route under one of these
     {"name": "orders", "description": "Orders: approval, payment refresh, photos, offers, human console, evidence"},
     {"name": "audit", "description": "Append-only hash-chained audit log"},
     {"name": "llm", "description": "LLM cost per order (estimates)"},
-    {"name": "admin", "description": "Operator controls: payments kill switch (X-Admin-Token when ADMIN_TOKEN is set)"},
+    {
+        "name": "admin",
+        "description": "Operator controls: payments kill switch (X-Admin-Token when ADMIN_TOKEN is set); "
+        "users, disputes, tickets, reviews (Bearer token, profiles.role = operator)",
+    },
     {
         "name": "demo",
         "description": "Demo buttons: reset, deliver, fast-forward (X-Admin-Token when ADMIN_TOKEN is set)",
     },
     {"name": "payments", "description": "TBC Checkout callback"},
+    {"name": "account", "description": "Signed-in user (Supabase Bearer token): /api/me*"},
+    {"name": "public", "description": "Shop directory with trust stats, contact form"},
     {"name": "ui", "description": "Browser pages"},
 ]
 
@@ -307,6 +316,7 @@ def create_app(
         )
     app.add_middleware(PhotoBodyLimit)
     app.state.service = service
+    app.state.token_verifier = jwks_verifier(service.s)  # Supabase access tokens; tests swap in a local key
 
     @app.exception_handler(ServiceError)
     async def service_error(_req: Request, exc: ServiceError):
@@ -393,13 +403,20 @@ def create_app(
 
     # --- agent and mandate ---
     @app.post("/api/chat", tags=["agent"], summary="Send a message to the Shopper (rate limited)")
-    async def chat(body: ChatIn, request: Request):
+    async def chat(body: ChatIn, request: Request, user: AuthUser | None = Depends(optional_user)):
+        """A valid Bearer token links this chat, its mandates and their orders to the user (unowned rows only).
+        Without a token, or with a bad one, the chat is anonymous exactly as before."""
         limited = chat_rate_limit(body.session_id, request.client.host if request.client else "unknown")
         if limited:  # before the Shopper, the LLM and Session.busy
             return limited
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
-        return await shopper.chat(body.session_id, body.message, body.lang)
+        if user:  # earlier mandates first, so orders created in this turn inherit the owner (orders trigger)
+            _claim_session(service, user, body.session_id)
+        out = await shopper.chat(body.session_id, body.message, body.lang)
+        if user:
+            _claim_session(service, user, body.session_id)
+        return out
 
     @app.get("/api/chat/{session_id}/steps", tags=["agent"], summary="Live agent steps")
     async def chat_steps(session_id: str = Path(pattern=SESSION_ID_PATTERN), since: int = 0):
@@ -498,9 +515,13 @@ def create_app(
         return json.loads(m.model_dump_json())
 
     @app.post("/api/mandates", tags=["mandates"], summary="Create a draft mandate")
-    async def create_mandate(terms: MandateTerms):
-        """Create a mandate without the agent: handy for tests and as a demo fallback."""
-        return json.loads(service.propose_mandate(terms).model_dump_json())
+    async def create_mandate(terms: MandateTerms, user: AuthUser | None = Depends(optional_user)):
+        """Create a mandate without the agent: handy for tests and as a demo fallback.
+        A valid Bearer token makes the caller its owner; without one (or with a bad one) it stays anonymous."""
+        m = service.propose_mandate(terms)
+        if user:
+            UsersRepo(service.db).claim_mandate(user.user_id, m.mandate_id)
+        return json.loads(m.model_dump_json())
 
     @app.post("/api/mandates/{mandate_id}/confirm", tags=["mandates"], summary="Sign (confirm) a mandate")
     async def confirm_mandate(mandate_id: str, body: ConfirmMandateIn):
@@ -519,9 +540,30 @@ def create_app(
         return order_view(await service.request_purchase(body.mandate_id, co["checkout_jwt"]))
 
     # --- orders ---
-    @app.get("/api/orders", tags=["orders"], summary="List orders")
-    async def list_orders():
-        return [order_view(o) for o in service.db.list_orders()]
+    @app.get("/api/orders", tags=["orders"], summary="List orders (every order, or one page with ?limit)")
+    async def list_orders(
+        limit: int | None = Query(None, ge=1, le=MAX_ORDERS_PAGE),
+        cursor: str | None = Query(None, max_length=512),
+        state: list[OrderState] | None = Query(None),
+    ):
+        """Without `limit`: every order (optionally only these `state`s), ordered by order_id, as before.
+
+        With `limit`: one page, newest first; the next page's cursor is in the `X-Next-Cursor` header (absent on
+        the last page). The body is a JSON array of OrderView either way. The result is serialized once
+        (JSONResponse) instead of being re-walked by FastAPI's encoder: the same bytes, ~1 s less at 5000 orders.
+        """
+        states = set(state) if state else None
+        headers = {}
+        if limit is None:
+            orders = service.db.list_orders(states)
+        else:
+            try:
+                orders, nxt = service.db.list_orders_page(limit, cursor, states)
+            except BadCursor as exc:
+                raise HTTPException(422, "არასწორი cursor") from exc
+            if nxt:
+                headers["X-Next-Cursor"] = nxt
+        return JSONResponse([order_view(o) for o in orders], headers=headers)
 
     @app.get("/api/orders/{order_id}", tags=["orders"], summary="Get an order")
     async def get_order(order_id: str):
@@ -723,7 +765,21 @@ def create_app(
             await _safe_callback(service, pay_id)
         return JSONResponse({}, status_code=200)
 
+    # --- user platform: /api/me*, operator queues, public shop pages (users/) ---
+    from daraji_backend.users import admin_routes, public_routes, routes
+
+    app.include_router(routes.build_router())
+    app.include_router(admin_routes.build_router())
+    app.include_router(public_routes.build_router(service.s.CONTACT_RATE_PER_IP, clock))
     return app
+
+
+def _claim_session(service: Daraji, user: AuthUser, session_id: str) -> None:
+    """Link the chat's unowned rows to the signed-in user. Never fails the chat turn."""
+    try:
+        UsersRepo(service.db).claim_session(user.user_id, session_id)
+    except Exception as exc:  # noqa: BLE001
+        service.audit.append(None, "orchestrator", "claim_failed", {"session": session_id, "error": type(exc).__name__})
 
 
 async def _safe_callback(service: Daraji, pay_id: str) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
@@ -19,6 +20,10 @@ _UNSET: Any = object()
 
 
 ERROR_MAX_CHARS = 200
+# One deadline for a whole MCP call (connect, initialize, pin check, call_tool). Without it a shop that accepts the
+# connection and never answers holds the caller for the SDK read timeouts (30 s per request, 300 s for a stream),
+# often while the service lock is held (purchase, tick), which stalls every other order.
+MERCHANT_CALL_TIMEOUT_S = 15.0
 
 
 def _error(text: str) -> dict:
@@ -52,6 +57,8 @@ class McpMerchantClient:
     enforce reports it and refuses this and every later call; off skips the check. A failed check (network) is
     retried on the next call.
     """
+
+    call_timeout_s = MERCHANT_CALL_TIMEOUT_S
 
     def __init__(
         self,
@@ -99,7 +106,7 @@ class McpMerchantClient:
         if self.drift and mode == "enforce":
             return dict(schema_pins.REFUSED)
         try:
-            async with self._session_factory() as session:
+            async with asyncio.timeout(self.call_timeout_s), self._session_factory() as session:
                 await session.initialize()
                 if mode != "off" and not self.pin_checked:
                     await self._check_pin(session)

@@ -34,7 +34,10 @@ class Settings(BaseSettings):
     # --- Database: PostgreSQL on Supabase
     DATABASE_URL: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
     DB_SCHEMA: str = "daraji"  # private: not exposed by the Supabase API (D07)
-    SUPABASE_URL: str = "http://127.0.0.1:54321"
+    SUPABASE_URL: str = "http://127.0.0.1:54321"  # Supabase Auth: access tokens are verified against its JWKS
+    SUPABASE_JWT_AUDIENCE: str = "authenticated"  # `aud` of a Supabase access token
+    SUPABASE_JWT_ISSUER: str = ""  # empty = {SUPABASE_URL}/auth/v1
+    SUPABASE_JWKS_CACHE_SECONDS: float = Field(300, gt=0)  # how long the fetched signing keys are reused
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""  # backend only
     # Delivery photos: backend disk (PHOTO_DIR) or Cloudinary (private, type=authenticated, signed URLs only)
@@ -117,6 +120,7 @@ class Settings(BaseSettings):
     ADMIN_TOKEN: str = Field("", repr=False)  # X-Admin-Token for /api/admin/* and /api/demo/*; empty = open (dev)
     CHAT_RATE_PER_SESSION: int = Field(10, ge=0)  # POST /api/chat messages per minute per session; 0 = off
     CHAT_RATE_PER_IP: int = Field(30, ge=0)  # POST /api/chat messages per minute per client address; 0 = off
+    CONTACT_RATE_PER_IP: int = Field(5, ge=0)  # POST /api/contact messages per hour per client address; 0 = off
 
     # --- Audit anchoring and telemetry (AI-48, AI-55)
     AUDIT_CHECKPOINT_EVERY_S: float = Field(60, ge=0)  # signed audit head checkpoint interval; 0 = off
@@ -139,6 +143,14 @@ class Settings(BaseSettings):
             "merchant_b": self.MERCHANT_B_MCP_URL,
             "merchant_c": self.MERCHANT_C_MCP_URL,
         }
+
+    @property
+    def supabase_jwt_issuer(self) -> str:
+        return self.SUPABASE_JWT_ISSUER or f"{self.SUPABASE_URL.rstrip('/')}/auth/v1"
+
+    @property
+    def supabase_jwks_url(self) -> str:
+        return f"{self.SUPABASE_URL.rstrip('/')}/auth/v1/.well-known/jwks.json"
 
     @property
     def cors_origins(self) -> list[str]:
