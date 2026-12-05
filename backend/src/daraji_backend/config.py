@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     GROQ_CLASSIFIER_MODEL: str = ""  # empty = openai/gpt-oss-20b (text-only JSON: injection classifier)
     LLM_BREAKER_FAILURES: int = Field(3, ge=1)  # consecutive outages before the primary is skipped
     LLM_BREAKER_COOLDOWN_S: float = Field(30, ge=0)  # how long the primary is skipped, then one probe call
+    LLM_BOTH_DOWN_RETRY_S: float = Field(4.0, ge=0, le=30)  # both providers down: one wait, then one more round
     LLM_FORCE_FALLBACK: bool = False  # demo: every call goes to the backup
     LLM_FAULT_INJECT: Literal["", "429", "timeout", "500"] = ""  # demo/tests: the primary fails before calling out
 
