@@ -19,12 +19,13 @@ MerchantCall = Callable[[str, str, dict], Awaitable[dict]]   # (merchant_id, too
 
 class PolicyGateway:
     def __init__(self, tbc: TbcClient, audit: AuditLog, merchant_call: MerchantCall, public_base_url: str,
-                 classifier: Optional[injection.Classifier] = None):
+                 classifier: Optional[injection.Classifier] = None, expiration_minutes: int = 12):
         self._tbc = tbc
         self.audit = audit
         self.merchant_call = merchant_call
         self.public_base_url = public_base_url.rstrip("/")
         self.classifier = classifier
+        self.expiration_minutes = expiration_minutes
         self.blocked_merchants: set[str] = set()
 
     # --- ყიდვამდე -------------------------------------------------------------
@@ -85,7 +86,8 @@ class PolicyGateway:
                 order_id=order.order_id, amount=order.total, currency=order.checkout.currency,
                 extra=mandates.extra_field(order.checkout_jwt),
                 return_url=f"{self.public_base_url}/ui/return?order={order.order_id}",
-                callback_url=f"{self.public_base_url}/payments/tbc/callback")
+                callback_url=f"{self.public_base_url}/payments/tbc/callback",
+                expiration_minutes=self.expiration_minutes)
         except TbcError as exc:
             self.audit.append(order.order_id, "payments", "tbc_create_error",
                               {"http": exc.http_status, "problem": exc.problem})

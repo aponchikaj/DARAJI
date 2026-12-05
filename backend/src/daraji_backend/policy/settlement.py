@@ -4,11 +4,12 @@ from __future__ import annotations
 from daraji_backend.contracts import SettlementAction, Verdict
 
 MAX_EVIDENCE_ATTEMPTS = 2
-MIN_CONFIDENCE = 0.8
+MIN_CONFIDENCE = 0.8  # default; INSPECTOR_MIN_CONFIDENCE overrides
 
 
 def decide(verdict: Verdict, *, total: float, auto_refund_limit: float, attempt: int,
-           fraud_signals: list[str], minor_discount_pct: float = 15.0) -> SettlementAction:
+           fraud_signals: list[str], minor_discount_pct: float = 15.0,
+           min_confidence: float = MIN_CONFIDENCE) -> SettlementAction:
     """attempt: მიმდინარე ინსპექციის რიგითი ნომერი (1-დან)."""
     if fraud_signals:
         return SettlementAction(kind="human_review",
@@ -24,10 +25,10 @@ def decide(verdict: Verdict, *, total: float, auto_refund_limit: float, attempt:
         return SettlementAction(kind="human_review", reasons_ka=["ფოტოები მესამე მცდელობაზეც ბუნდოვანია"])
 
     if verdict.product_match == "mismatch" or verdict.damage == "major":
-        if verdict.confidence >= MIN_CONFIDENCE and total <= auto_refund_limit:
+        if verdict.confidence >= min_confidence and total <= auto_refund_limit:
             return SettlementAction(kind="release", reasons_ka=verdict.findings_ka or ["ნივთი არ შეესაბამება შეკვეთას"])
         why = (f"თანხა {total:.2f} ₾ ავტო-დაბრუნების ლიმიტს ({auto_refund_limit:.0f} ₾) აღემატება"
-               if total > auto_refund_limit else f"Inspector-ის სიზუსტე {verdict.confidence:.2f} < {MIN_CONFIDENCE}")
+               if total > auto_refund_limit else f"Inspector-ის სიზუსტე {verdict.confidence:.2f} < {min_confidence}")
         return SettlementAction(kind="human_review", reasons_ka=verdict.findings_ka + [why])
 
     if verdict.damage == "minor":

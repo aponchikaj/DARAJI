@@ -157,7 +157,8 @@ class Shopper:
         start_len = len(s.messages)
         s.messages.append({"role": "user", "content": f"[დღეს არის {date.today().isoformat()}]\n{user_text}"})
         reply = ""
-        for step in range(MAX_STEPS):
+        max_steps = self.service.s.AGENT_MAX_STEPS
+        for step in range(max_steps):
             try:
                 response = await self.llm.chat(system=SYSTEM, messages=s.messages, tools=TOOLS)
             except LLMError as exc:
@@ -181,7 +182,7 @@ class Shopper:
                                 "is_error": isinstance(out, dict) and out.get("ok") is False})
             s.messages.append({"role": "user", "content": results})
         else:
-            self.service.audit.append(None, "shopper", "loop_limit", {"session": session_id, "steps": MAX_STEPS})
+            self.service.audit.append(None, "shopper", "loop_limit", {"session": session_id, "steps": max_steps})
             reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ნაბიჯების ლიმიტი ამოიწურა. საქმეს ადამიანს გადავცემ."
             s.events.append({"type": "loop_limit"})
         return {"reply": reply, "events": s.events, "mandate_id": s.mandate_id,

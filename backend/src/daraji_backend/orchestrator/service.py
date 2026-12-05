@@ -278,7 +278,8 @@ class Daraji:
                 action = settlement.decide(verdict, total=order.total,
                                            auto_refund_limit=self._mandate_terms(order).auto_refund_limit,
                                            attempt=order.inspection_attempts, fraud_signals=order.fraud_signals,
-                                           minor_discount_pct=self.s.MINOR_DISCOUNT_PCT)
+                                           minor_discount_pct=self.s.PARTIAL_CAPTURE_DISCOUNT_PERCENT,
+                                           min_confidence=self.s.INSPECTOR_MIN_CONFIDENCE)
             self.audit.append(order_id, "policy", "settlement_decision", action.model_dump())
             await self._execute(order, action, "policy")
             return {"order": order, "verdict": verdict, "action": action}
@@ -364,10 +365,10 @@ class Daraji:
     # =================================================================== ტაიმერები
 
     async def tick(self) -> None:
-        """ფონური ციკლი (ყოველ POLL_SECONDS-ში): polling, მიწოდება, ორი ტაიმერი."""
+        """ფონური ციკლი (ყოველ TBC_POLL_INTERVAL_SECONDS-ში): polling, მიწოდება, ორი ტაიმერი."""
         now = self.clock()
         for order in self.db.list_orders({S.PAYMENT_CREATED}):
-            if order.payment_created_at and now - order.payment_created_at > timedelta(minutes=self.s.PAYMENT_TIMEOUT_MINUTES + 1):
+            if order.payment_created_at and now - order.payment_created_at > timedelta(minutes=self.s.TBC_EXPIRATION_MINUTES + 1):
                 self.audit.append(order.order_id, "payments", "poll_timeout", {})
             try:
                 await self.refresh_payment(order.order_id, "poll")

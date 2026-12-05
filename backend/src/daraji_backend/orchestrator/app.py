@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -47,14 +48,16 @@ def build_service(s: Settings = default_settings, *, merchants=None, tbc_transpo
     if s.INJECTION_CLASSIFIER and s.LLM_PROVIDER != "mock":
         llm = llm or LLM()
         classifier = lambda text: classify_instruction(llm, text)      # noqa: E731
-    gateway = PolicyGateway(tbc, db.audit, merchant_call, s.PUBLIC_BASE_URL, classifier=classifier)
+    gateway = PolicyGateway(tbc, db.audit, merchant_call, s.PUBLIC_BASE_URL, classifier=classifier,
+                            expiration_minutes=s.TBC_EXPIRATION_MINUTES)
     if inspector is None:
         if s.LLM_PROVIDER == "mock":
             inspector = MockInspector()
         else:
             llm = llm or LLM()
             catalogs = {mid: MerchantCore(mid).catalog for mid in s.MERCHANT_URLS}
-            inspector = LLMInspector(llm, lambda mid, pid: catalogs.get(mid, {}).get(pid))
+            vision = LLM(model=s.vision_model) if s.vision_model != llm.model else llm
+            inspector = LLMInspector(vision, lambda mid, pid: catalogs.get(mid, {}).get(pid))
     service = Daraji(db, gateway, merchants, inspector, s)
     shopper = Shopper(service, llm or LLM()) if s.LLM_PROVIDER != "mock" else None
     return service, shopper
@@ -104,7 +107,7 @@ def order_view(o: Order) -> dict:
 def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: bool = True) -> FastAPI:
     async def ticker():
         while True:
-            await asyncio.sleep(service.s.POLL_SECONDS)
+            await asyncio.sleep(service.s.TBC_POLL_INTERVAL_SECONDS)
             try:
                 await service.tick()
             except Exception as exc:                       # ფონური ციკლი არ უნდა მოკვდეს
@@ -117,7 +120,10 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         if task:
             task.cancel()
 
-    app = FastAPI(title="დარაჯი orchestrator", lifespan=lifespan)
+    app = FastAPI(title="DARAJI orchestrator", lifespan=lifespan)
+    if service.s.cors_origins:  # the Vite proxy makes CORS unnecessary in dev; this covers direct calls
+        app.add_middleware(CORSMiddleware, allow_origins=service.s.cors_origins, allow_methods=["*"],
+                           allow_headers=["*"])
     app.state.service = service
 
     @app.exception_handler(ServiceError)

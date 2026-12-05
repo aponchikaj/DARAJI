@@ -1,4 +1,5 @@
-"""B02: pydantic-settings."""
+"""Settings: names from backend/.env.example, .env + .env.local, empty values fall back to defaults."""
+
 from __future__ import annotations
 
 import pytest
@@ -6,54 +7,75 @@ from pydantic import ValidationError
 
 from daraji_backend.config import Settings
 
+TEAM_KEYS = ("PAYMENT_MODE", "AUTO_APPROVE_LIMIT", "DATABASE_URL", "LLM_PROVIDER", "LLM_MODEL", "TBC_BASE_URL",
+             "TBC_POLL_INTERVAL_SECONDS", "PUBLIC_BASE_URL", "FRONTEND_URL", "MERCHANT_B_MCP_URL")
 
-def test_defaults(monkeypatch):
-    for k in ("PAYMENT_MODE", "AUTO_APPROVE_LIMIT", "DATABASE_URL"):
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for k in TEAM_KEYS:
         monkeypatch.delenv(k, raising=False)
+
+
+def test_defaults():
     s = Settings(_env_file=None)
-    assert s.PAYMENT_MODE == "emulator"
-    assert s.AUTO_APPROVE_LIMIT == 150 and s.HOLD_MAX_DAYS == 7
-    assert s.DATABASE_URL.startswith("postgresql://")
+    assert s.PAYMENT_MODE == "emulator" and s.AUTO_APPROVE_LIMIT == 150 and s.HOLD_MAX_DAYS == 7
+    assert s.DATABASE_URL == "postgresql://postgres:postgres@127.0.0.1:54322/postgres"  # local `supabase start`
+    assert s.INSPECTOR_MIN_CONFIDENCE == 0.8 and s.PARTIAL_CAPTURE_DISCOUNT_PERCENT == 15
+    assert s.TBC_EXPIRATION_MINUTES == 12 and s.AGENT_MAX_STEPS == 12
 
 
 def test_env_overrides_default(monkeypatch):
     monkeypatch.setenv("AUTO_APPROVE_LIMIT", "99.5")
-    monkeypatch.setenv("PAYMENT_MODE", "tbc")
+    monkeypatch.setenv("PAYMENT_MODE", "sandbox")
     s = Settings(_env_file=None)
-    assert s.AUTO_APPROVE_LIMIT == 99.5 and s.PAYMENT_MODE == "tbc"
+    assert s.AUTO_APPROVE_LIMIT == 99.5 and s.PAYMENT_MODE == "sandbox"
 
 
-def test_env_file(tmp_path, monkeypatch):
-    monkeypatch.delenv("TBC_BASE_URL", raising=False)
-    env = tmp_path / ".env"
-    env.write_text("TBC_BASE_URL=https://sandbox.example\nLLM_PROVIDER=mock  \nUNKNOWN_KEY=x\n", encoding="utf-8")
-    s = Settings(_env_file=env)
-    assert s.TBC_BASE_URL == "https://sandbox.example" and s.LLM_PROVIDER == "mock"
+def test_env_local_overrides_env(tmp_path):
+    (tmp_path / ".env").write_text("TBC_BASE_URL=https://from-env\nLLM_PROVIDER=mock\n", encoding="utf-8")
+    (tmp_path / ".env.local").write_text("TBC_BASE_URL=https://from-env-local\n", encoding="utf-8")
+    s = Settings(_env_file=(tmp_path / ".env", tmp_path / ".env.local"))
+    assert s.TBC_BASE_URL == "https://from-env-local" and s.LLM_PROVIDER == "mock"
 
 
 def test_environment_wins_over_env_file(tmp_path, monkeypatch):
-    env = tmp_path / ".env"
-    env.write_text("POLL_SECONDS=9\n", encoding="utf-8")
-    monkeypatch.setenv("POLL_SECONDS", "2")
-    assert Settings(_env_file=env).POLL_SECONDS == 2
+    env = tmp_path / ".env.local"
+    env.write_text("TBC_POLL_INTERVAL_SECONDS=9\n", encoding="utf-8")
+    monkeypatch.setenv("TBC_POLL_INTERVAL_SECONDS", "2")
+    assert Settings(_env_file=env).TBC_POLL_INTERVAL_SECONDS == 2
+
+
+def test_team_env_example_loads_as_is():
+    """A fresh copy of .env.example (with empty LLM_PROVIDER=, LLM_MODEL=...) must start without errors."""
+    from daraji_backend.config import BACKEND_DIR
+
+    s = Settings(_env_file=BACKEND_DIR / ".env.example")
+    assert s.LLM_PROVIDER == "anthropic" and s.LLM_MODEL == "claude-opus-5" and s.vision_model == "claude-opus-5"
+    assert s.cors_origins == ["http://localhost:5173"] and s.PAYMENT_MODE == "emulator"
 
 
 @pytest.mark.parametrize("key,value", [("AUTO_APPROVE_LIMIT", "abc"), ("AUTO_REFUND_LIMIT", "-1"),
-                                       ("PAYMENT_MODE", "paypal"), ("MINOR_DISCOUNT_PCT", "150")])
+                                       ("PAYMENT_MODE", "tbc"), ("PARTIAL_CAPTURE_DISCOUNT_PERCENT", "150"),
+                                       ("TBC_EXPIRATION_MINUTES", "30"), ("INSPECTOR_MIN_CONFIDENCE", "1.5")])
 def test_invalid_values_fail_at_startup(monkeypatch, key, value):
     monkeypatch.setenv(key, value)
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
 
 
-def test_merchant_urls_and_trailing_slash(monkeypatch):
-    monkeypatch.setenv("MERCHANT_B_URL", "http://m-b:9/mcp")
+def test_merchant_urls_cors_and_trailing_slash(monkeypatch):
+    monkeypatch.setenv("MERCHANT_B_MCP_URL", "http://m-b:9/mcp")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://x.trycloudflare.com/")
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, http://127.0.0.1:5173")
     s = Settings(_env_file=None)
     assert s.MERCHANT_URLS == {"merchant_a": "http://localhost:8101/mcp", "merchant_b": "http://m-b:9/mcp"}
     assert s.PUBLIC_BASE_URL == "https://x.trycloudflare.com"
+    assert s.cors_origins == ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
-def test_empty_public_url_falls_back(monkeypatch):
+def test_empty_values_fall_back(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "")
-    assert Settings(_env_file=None).PUBLIC_BASE_URL == "http://localhost:8000"
+    monkeypatch.setenv("LLM_VISION_MODEL", "")
+    s = Settings(_env_file=None)
+    assert s.PUBLIC_BASE_URL == "http://localhost:8000" and s.vision_model == s.LLM_MODEL

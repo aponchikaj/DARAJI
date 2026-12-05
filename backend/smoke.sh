@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")"
 PY=${PY:-.venv/bin/python}
-export KEY_DIR=$PWD/.smoke/keys PHOTO_DIR=$PWD/.smoke/photos LLM_PROVIDER=mock POLL_SECONDS=1
+export KEY_DIR=$PWD/.smoke/keys PHOTO_DIR=$PWD/.smoke/photos LLM_PROVIDER=mock TBC_POLL_INTERVAL_SECONDS=1
 # ცალკე schema ყოველ გაშვებაზე, რომ ნამდვილ მონაცემებს არ შეეხოს; ბოლოს იშლება
 export DB_SCHEMA=smoke_$(date +%s)
 DBURL=$($PY -c 'from daraji_backend.config import settings; print(settings.DATABASE_URL)')
