@@ -90,3 +90,22 @@ def test_missing_installer_gives_clear_error(pg_schema):
 
     with pytest.raises(RuntimeError, match="supabase db reset"):
         pg.install_schema(FakeConn(), schema)
+
+
+def test_every_foreign_key_column_is_indexed(pg_schema):
+    url, schema = pg_schema
+    d = DB(url, schema)
+    missing = d.conn.execute(
+        """
+        SELECT c.conrelid::regclass::text, a.attname
+        FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+        WHERE c.contype = 'f' AND c.connamespace = %s::regnamespace
+          AND NOT EXISTS (
+            SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid AND i.indkey[0] = a.attnum
+          )
+        """,
+        (schema,),
+    ).fetchall()
+    assert missing == []
+    d.close()

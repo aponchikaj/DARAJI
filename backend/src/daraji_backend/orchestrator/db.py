@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 from contextlib import contextmanager
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from daraji_backend.audit.log import AuditLog
@@ -20,11 +21,22 @@ _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
 
 class DB:
     def __init__(self, url: str, schema: str = "public"):
+        self.url = url
         self.lock = threading.RLock()
         self.schema = schema
-        self.conn = connect(url, schema)
-        self.audit = AuditLog(self.conn, self.lock)
+        self._conn = connect(url, schema)
+        self.audit = AuditLog(self._conn, self.lock)
         self._ensure_tables()
+
+    @property
+    def conn(self) -> psycopg.Connection:
+        """The shared connection, reopened on the same schema if the last one died (wifi drop, DB restart)."""
+        if self._conn.closed or self._conn.broken:
+            with self.lock:
+                if self._conn.closed or self._conn.broken:
+                    self._conn = connect(self.url, self.schema)
+                    self.audit.conn = self._conn
+        return self._conn
 
     def _ensure_tables(self) -> None:
         with self.lock:
@@ -42,7 +54,7 @@ class DB:
             self._ensure_tables()
 
     def close(self) -> None:
-        self.conn.close()
+        self._conn.close()
 
     @contextmanager
     def transaction(self):

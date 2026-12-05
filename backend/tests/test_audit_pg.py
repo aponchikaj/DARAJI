@@ -118,3 +118,31 @@ def test_first_entry_must_start_from_genesis(log):
             "VALUES ('t', NULL, 'a', 'x', '{}', %s, %s)",
             ("1" * 64, "2" * 64),
         )
+
+
+def _schema(log) -> str:
+    return log.conn.execute("SELECT current_schema()").fetchone()[0]
+
+
+def test_incremental_verify_reads_only_new_rows(log):
+    for i in range(5):
+        log.append("ORD-1", "policy", "x", {"i": i})
+    assert log.verify_chain() == (True, None)
+    log.append("ORD-1", "policy", "x", {"i": 5})
+    assert log.verify_chain() == (True, None)
+    assert log._verified[_schema(log)][0] == 6
+
+
+def test_full_verify_still_finds_old_tampering(log):
+    for i in range(3):
+        log.append("ORD-1", "policy", "x", {"i": i})
+    assert log.verify_chain() == (True, None)
+    log.conn.execute("ALTER TABLE audit_log DISABLE TRIGGER audit_no_update")
+    log.conn.execute("""UPDATE audit_log SET detail='{"i": 9}' WHERE seq=2""")
+    assert log.verify_chain(full=True) == (False, 2)
+
+
+def test_entries_after_seq(log):
+    for i in range(4):
+        log.append("ORD-1", "policy", "x", {"i": i})
+    assert [e["seq"] for e in log.entries(after_seq=2)] == [3, 4]

@@ -6,6 +6,9 @@ import re
 
 import psycopg
 
+STATEMENT_TIMEOUT = "15s"  # nothing in DARAJI should take longer; a stuck query must not freeze the demo
+IDLE_TX_TIMEOUT = "30s"
+APP_NAME = "daraji-orchestrator"
 TRANSACTION_POOLER = re.compile(r"pooler\.supabase\.com:6543|:6543/")
 _SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
@@ -36,6 +39,9 @@ def connect(url: str, schema: str = "public") -> psycopg.Connection:
         )
     validate_schema(schema)
     conn = psycopg.connect(url, autocommit=True, prepare_threshold=None, connect_timeout=10)
+    conn.execute("SELECT set_config('statement_timeout', %s, false)", (STATEMENT_TIMEOUT,))
+    conn.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, false)", (IDLE_TX_TIMEOUT,))
+    conn.execute("SELECT set_config('application_name', %s, false)", (APP_NAME,))
     use_schema(conn, schema)
     return conn
 

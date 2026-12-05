@@ -188,3 +188,27 @@ def test_transaction_rolls_back_order_and_audit_together(db):
             raise RuntimeError("crash before commit")
     assert db.get_order("ORD-1").state == S.HELD
     assert db.audit.entries("ORD-1") == []
+
+
+def test_connection_has_timeouts_and_name(db):
+    def setting(name: str) -> str:
+        return db.conn.execute("SELECT current_setting(%s)", (name,)).fetchone()[0]
+
+    assert setting("statement_timeout") == "15s"
+    assert setting("idle_in_transaction_session_timeout") == "30s"
+    assert setting("application_name") == "daraji-orchestrator"
+
+
+def test_db_recovers_after_connection_is_killed(pg_schema):
+    url, schema = pg_schema
+    d = DB(url, schema)
+    mandate(d)
+    pid = d.conn.execute("SELECT pg_backend_pid()").fetchone()[0]
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    with pytest.raises(psycopg.OperationalError):
+        d.get_mandate("MND-1")  # the request that hits the dead connection fails ...
+    assert d.get_mandate("MND-1").mandate_id == "MND-1"  # ... the next one reconnects
+    d.audit.append(None, "system", "after_reconnect")
+    assert d.audit.verify_chain() == (True, None)
+    d.close()
