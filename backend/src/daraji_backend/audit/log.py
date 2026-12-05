@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -17,7 +16,7 @@ import psycopg
 from daraji_backend.orchestrator.pg import install_schema
 
 GENESIS = "0" * 64
-CHAIN_LOCK_KEY = 0x0DA4A71  # advisory lock key for the audit chain
+CHAIN_LOCK_KEY = 0x0DA4A71  # advisory lock key for the audit chain (= 14305905 in SQL audit_append)
 
 
 def _entry_hash(prev_hash: str, ts: str, order_id: str | None, actor: str, action: str, detail: str) -> str:
@@ -30,13 +29,14 @@ class AuditLog:
         self.conn = conn
         self.lock = lock
         self._verified: dict[str, tuple[int, str]] = {}  # schema -> (last good seq, its hash)
+        self.schema = ""  # set by ensure_schema(); DB.switch_schema() calls it again
         self.ensure_schema()
 
     def ensure_schema(self) -> None:
         """Tables come from supabase/migrations; install or upgrade them in the current schema."""
         with self.lock:
-            schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
-            install_schema(self.conn, schema)
+            self.schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
+            install_schema(self.conn, self.schema)
 
     def last_hash(self) -> tuple[int, str]:
         """(entry count, last hash): used to anchor a new chain to the old one on demo reset."""
@@ -47,18 +47,17 @@ class AuditLog:
         return row[0], row[1] or GENESIS
 
     def append(self, order_id: str | None, actor: str, action: str, detail: dict[str, Any] | None = None) -> dict:
+        """One network round trip: SQL audit_append() takes the chain lock, links to the newest hash, inserts.
+
+        The database builds the same text _entry_hash() hashes; verify_chain() re-checks every row in Python,
+        so any difference between the two would show up as a broken chain (tests/test_audit_encoding.py).
+        """
         detail_json = json.dumps(detail or {}, ensure_ascii=False, sort_keys=True, default=str)
-        with self.lock, self.conn.transaction():
-            self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (CHAIN_LOCK_KEY,))
-            ts = datetime.now(UTC).astimezone().isoformat(timespec="microseconds")
-            row = self.conn.execute("SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
-            prev = row[0] if row else GENESIS
-            h = _entry_hash(prev, ts, order_id, actor, action, detail_json)
-            seq = self.conn.execute(
-                "INSERT INTO audit_log (ts, order_id, actor, action, detail, prev_hash, hash) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
-                (ts, order_id, actor, action, detail_json, prev, h),
-            ).fetchone()[0]
+        with self.lock:
+            seq, ts, prev, h = self.conn.execute(
+                "SELECT seq, ts, prev_hash, hash FROM audit_append(%s, %s, %s, %s)",
+                (order_id, actor, action, detail_json),
+            ).fetchone()
         return {
             "seq": seq,
             "ts": ts,
@@ -99,8 +98,8 @@ class AuditLog:
         Default: checks only rows added since the last good check in this schema (cheap for 2 s polling;
         rows cannot change afterwards because of the append-only triggers). full=True re-hashes everything.
         """
+        schema = self.schema
         with self.lock:
-            schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
             start_seq, prev = (0, GENESIS) if full else self._verified.get(schema, (0, GENESIS))
             rows = self.conn.execute(
                 "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log "

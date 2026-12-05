@@ -58,9 +58,25 @@ class DB:
 
     @contextmanager
     def transaction(self):
-        """One commit for several writes, e.g. a state change and its audit entry."""
-        with self.lock, self.conn.transaction():
-            yield
+        """One commit for several writes, e.g. a state change and its audit entry.
+
+        Pipeline mode with plain BEGIN/COMMIT: statements go out without waiting for each reply, so a state
+        change plus its audit entry costs two network round trips instead of ~9 (each 30-80 ms on hosted
+        Supabase). psycopg's own transaction() adds syncs in pipeline mode, so it is used only when nested.
+        """
+        with self.lock:
+            if self.conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                with self.conn.transaction():  # already inside a transaction: savepoint
+                    yield
+                return
+            try:
+                with self.conn.pipeline():  # leaving the block sends COMMIT and waits once
+                    self.conn.execute("BEGIN")
+                    yield
+                    self.conn.execute("COMMIT")
+            except BaseException:
+                _rollback(self.conn)
+                raise
 
     def next_id(self, name: str) -> int:
         with self.lock:
@@ -134,3 +150,13 @@ class DB:
                 "SELECT sha256, path, created_at FROM photos WHERE order_id=%s ORDER BY photo_id", (order_id,)
             ).fetchall()
         return [{"sha256": r[0], "path": r[1], "created_at": r[2].isoformat()} for r in rows]
+
+
+def _rollback(conn: psycopg.Connection) -> None:
+    """Undo an open transaction after an error (a DB error or one raised by the caller's code)."""
+    if conn.closed or conn.broken:
+        return  # nothing to undo; DB.conn reconnects on next use
+    try:
+        conn.execute("ROLLBACK")
+    except psycopg.Error:
+        pass
