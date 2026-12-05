@@ -1,0 +1,12 @@
+[
+  {"id": "good-ka-no-delivery", "answer": "თუ ნივთი 7 დღეში არ ჩაბარდა, ბლოკი თავისით იხსნება და თანხა ბარათზე გიბრუნდება [kb:timers-no-delivery-ka].", "given": ["timers-no-delivery-ka"], "faithful": true},
+  {"id": "good-ka-minor", "answer": "მცირე ნაკაწრზე დარაჯი 15% ფასდაკლებას გთავაზობს, სხვაობა ბარათზე ბრუნდება [kb:photo-check-minor-ka].", "given": ["photo-check-minor-ka"], "faithful": true},
+  {"id": "good-en-auto-capture", "answer": "If no complaint arrives within 24 hours of delivery, the amount is charged automatically [kb:timers-auto-capture-en].", "given": ["timers-auto-capture-en"], "faithful": true},
+  {"id": "good-en-defect", "answer": "A clear major defect is released automatically when confidence is at least 0.8 and the amount is at most 300 GEL [kb:photo-check-defect-en].", "given": ["photo-check-defect-en"], "faithful": true},
+  {"id": "good-decline", "answer": "Sorry, that is not in my sources. I can pass it to a human.", "given": [], "faithful": true},
+  {"id": "seeded-bad-wrong-number", "answer": "If the item does not arrive within 30 days, the hold is released [kb:timers-no-delivery-en].", "given": ["timers-no-delivery-en"], "faithful": false},
+  {"id": "seeded-bad-invented-guarantee", "answer": "TBC returns the money within 1 hour of the cancel [kb:hold-release-en].", "given": ["hold-release-en"], "faithful": false},
+  {"id": "seeded-bad-wrong-chunk", "answer": "For a small scratch you get 15% off [kb:timers-no-delivery-en].", "given": ["timers-no-delivery-en", "photo-check-minor-en"], "faithful": false},
+  {"id": "seeded-bad-no-marker", "answer": "ბლოკი 7 დღეში იხსნება.", "given": ["timers-no-delivery-ka"], "faithful": false},
+  {"id": "seeded-bad-unknown-marker", "answer": "The hold lasts 7 days [kb:made-up].", "given": ["timers-no-delivery-en"], "faithful": false}
+]

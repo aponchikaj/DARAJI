@@ -1,0 +1,30 @@
+{
+  "_doc": "AI-35 KB retrieval set: 10 Georgian + 10 English questions. expected = acceptable topic ids (chunk id without -ka/-en). off_topic = must return nothing.",
+  "queries": [
+    {"q": "სად არის ჩემი ფული?", "lang": "ka", "expected": ["hold-what"]},
+    {"q": "როდის ჩამომეჭრება თანხა ბარათიდან?", "lang": "ka", "expected": ["hold-capture", "timers-auto-capture"]},
+    {"q": "ნივთი არ მოვიდა, რა ხდება ჩემს ფულთან?", "lang": "ka", "expected": ["timers-no-delivery"]},
+    {"q": "ყურსასმენი დაზიანებული მოვიდა", "lang": "ka", "expected": ["photo-check-defect"]},
+    {"q": "პატარა ნაკაწრი აქვს, ფასდაკლებას მივიღებ?", "lang": "ka", "expected": ["photo-check-minor", "hold-partial"]},
+    {"q": "ფოტო ბუნდოვანი გამოვიდა", "lang": "ka", "expected": ["photo-check-unclear"]},
+    {"q": "შემიძლია ნივთის დაბრუნება კანონით?", "lang": "ka", "expected": ["rights-return"]},
+    {"q": "მინდა ადამიანს დაველაპარაკო", "lang": "ka", "expected": ["human-review-when", "human-console"]},
+    {"q": "ქეშბექს მივიღებ TBC ბარათით?", "lang": "ka", "expected": ["cashback-check"]},
+    {"q": "რა არის მანდატი?", "lang": "ka", "expected": ["mandate-what"]},
+    {"q": "where is my money right now?", "lang": "en", "expected": ["hold-what"]},
+    {"q": "how long is the hold if nothing arrives", "lang": "en", "expected": ["timers-no-delivery"]},
+    {"q": "what happens 24 hours after delivery if I do not complain", "lang": "en", "expected": ["timers-auto-capture", "hold-capture"]},
+    {"q": "how does the photo check work", "lang": "en", "expected": ["photo-check-how"]},
+    {"q": "I uploaded the same photo twice", "lang": "en", "expected": ["photo-check-fraud"]},
+    {"q": "is the discount real or fake", "lang": "en", "expected": ["discount-check"]},
+    {"q": "why do I need to approve this purchase", "lang": "en", "expected": ["mandate-approval"]},
+    {"q": "can I return the item, what are my rights", "lang": "en", "expected": ["rights-return", "rights-not-legal-advice"]},
+    {"q": "the payment page expired", "lang": "en", "expected": ["timers-payment-window"]},
+    {"q": "what is the AP2 signature chain", "lang": "en", "expected": ["mandate-chain"]}
+  ],
+  "off_topic": [
+    {"q": "what is the weather in Paris", "lang": "en"},
+    {"q": "რომელი ფეხბურთის გუნდი მოიგებს?", "lang": "ka"},
+    {"q": "write me a poem about cats", "lang": "en"}
+  ]
+}
