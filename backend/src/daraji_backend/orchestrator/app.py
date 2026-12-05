@@ -27,7 +27,7 @@ from daraji_backend.agent.inspector import LLMInspector, MockInspector
 from daraji_backend.agent.llm import AnyLLM, classify_instruction, llm_status, make_llm
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
-from daraji_backend.ap2.bundle import verify_bundle
+from daraji_backend.ap2.bundle import verify_bundle, verify_chain
 from daraji_backend.config import BACKEND_DIR, Settings
 from daraji_backend.config import settings as default_settings
 from daraji_backend.contracts import MandateTerms, Order
@@ -334,6 +334,23 @@ def create_app(
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return shopper.steps_since(session_id, max(since, 0))
 
+    @app.get("/api/chat/{session_id}", tags=["agent"], summary="Chat history for the UI")
+    async def chat_history(session_id: str = Path(pattern=SESSION_ID_PATTERN)):
+        """AI-68: user texts, agent replies and typed UI events per turn (no tool internals, no merchant text)."""
+        if not shopper:
+            raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
+        return shopper.history(session_id)
+
+    @app.post("/api/chat/{session_id}/reset", tags=["agent"], summary="Forget one chat (new conversation)")
+    async def chat_reset(session_id: str = Path(pattern=SESSION_ID_PATTERN)):
+        """AI-68: clears the session in memory and in the DB. Orders, mandates and audit stay. 409 while busy."""
+        if not shopper:
+            raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
+        if not shopper.reset(session_id):
+            return JSONResponse({"error": "აგენტი მუშაობს; დაელოდე პასუხს"}, status_code=409)
+        service.audit.append(None, "human", "chat_reset", {"session": session_id})
+        return {"reset": True}
+
     @app.get("/api/products/compare", tags=["agent"], summary="Compare both merchants (claimed vs real discount)")
     async def compare(query: str = "", max_price: float | None = None):
         """Both merchants in one list: claimed vs real discount. No LLM needed."""
@@ -454,6 +471,30 @@ def create_app(
     async def bundle(order_id: str):
         b = service.evidence_bundle(order_id)
         return {"bundle": b, "verification": verify_bundle(b)}
+
+    @app.get("/api/orders/{order_id}/verify", tags=["orders"], summary="Verify the AP2 evidence chain link by link")
+    async def verify_evidence(order_id: str):
+        """AI-44: independent per-link checks (signatures, hashes, amounts, mandate bounds, TBC extra, audit chain).
+
+        Read-only: no jti is consumed and no audit row is written. TBC is asked (GET) for the payment's `extra`.
+        """
+        from daraji_backend.payments.tbc import TbcError
+
+        order = service._order(order_id)  # 404 for an unknown order
+        b = service.evidence_bundle(order_id)
+        mandate = service.db.get_mandate(order.mandate_id)
+        ctx: dict = {
+            "mandate_status": mandate.status if mandate else "missing",
+            "needed_approval": order.decision.outcome == "NEEDS_APPROVAL" if order.decision else None,
+        }
+        if order.pay_id:
+            try:
+                payment = await service.gateway._tbc.get_payment(order.pay_id)
+                ctx["tbc_extra"] = payment.raw.get("extra")
+            except TbcError:
+                ctx["tbc_error"] = True
+        ctx["chain_ok"], ctx["chain_broken_at"] = service.audit.verify_chain(full=True)
+        return verify_chain(b, ctx)
 
     @app.get("/api/audit", tags=["audit"], summary="Audit entries and chain check")
     async def audit(order_id: str | None = None, after_seq: int = 0, full: bool = False):
