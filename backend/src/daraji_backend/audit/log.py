@@ -14,30 +14,10 @@ from typing import Any
 
 import psycopg
 
+from daraji_backend.orchestrator.pg import install_schema
+
 GENESIS = "0" * 64
 CHAIN_LOCK_KEY = 0x0DA4A71  # advisory lock key for the audit chain
-DDL_LOCK_KEY = 0x0DA4A70  # schema creation: processes starting at once do not deadlock
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS audit_log (
-    seq BIGSERIAL PRIMARY KEY,
-    ts TEXT NOT NULL,
-    order_id TEXT,
-    actor TEXT NOT NULL,
-    action TEXT NOT NULL,
-    detail TEXT NOT NULL,
-    prev_hash TEXT NOT NULL,
-    hash TEXT NOT NULL UNIQUE
-);
-CREATE INDEX IF NOT EXISTS audit_log_order ON audit_log(order_id);
-CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$
-BEGIN RAISE EXCEPTION 'audit_log is append-only'; END;
-$$ LANGUAGE plpgsql;
-CREATE OR REPLACE TRIGGER audit_no_update BEFORE UPDATE OR DELETE ON audit_log
-FOR EACH ROW EXECUTE FUNCTION audit_log_append_only();
-CREATE OR REPLACE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit_log
-FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();
-"""
 
 
 def _entry_hash(prev_hash: str, ts: str, order_id: str | None, actor: str, action: str, detail: str) -> str:
@@ -49,12 +29,14 @@ class AuditLog:
     def __init__(self, conn: psycopg.Connection, lock: threading.RLock):
         self.conn = conn
         self.lock = lock
+        self._verified: dict[str, tuple[int, str]] = {}  # schema -> (last good seq, its hash)
         self.ensure_schema()
 
     def ensure_schema(self) -> None:
-        with self.lock, self.conn.transaction():
-            self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (DDL_LOCK_KEY,))
-            self.conn.execute(SCHEMA)
+        """Tables come from supabase/migrations; install or upgrade them in the current schema."""
+        with self.lock:
+            schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
+            install_schema(self.conn, schema)
 
     def last_hash(self) -> tuple[int, str]:
         """(entry count, last hash): used to anchor a new chain to the old one on demo reset."""
@@ -88,15 +70,15 @@ class AuditLog:
             "hash": h,
         }
 
-    def entries(self, order_id: str | None = None, limit: int = 500) -> list[dict]:
-        sql = "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log"
-        args: tuple = ()
+    def entries(self, order_id: str | None = None, limit: int = 500, after_seq: int = 0) -> list[dict]:
+        query = "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log WHERE seq > %s"
+        args: tuple = (after_seq,)
         if order_id:
-            sql += " WHERE order_id = %s"
-            args = (order_id,)
-        sql += " ORDER BY seq LIMIT %s"
+            query += " AND order_id = %s"
+            args += (order_id,)
+        query += " ORDER BY seq LIMIT %s"
         with self.lock:
-            rows = self.conn.execute(sql, args + (limit,)).fetchall()
+            rows = self.conn.execute(query, args + (limit,)).fetchall()
         return [
             {
                 "seq": r[0],
@@ -111,15 +93,25 @@ class AuditLog:
             for r in rows
         ]
 
-    def verify_chain(self) -> tuple[bool, int | None]:
-        """(True, None) if the chain is intact, else (False, first broken seq)."""
-        prev = GENESIS
+    def verify_chain(self, full: bool = False) -> tuple[bool, int | None]:
+        """(True, None) if the chain is intact, else (False, first broken seq).
+
+        Default: checks only rows added since the last good check in this schema (cheap for 2 s polling;
+        rows cannot change afterwards because of the append-only triggers). full=True re-hashes everything.
+        """
         with self.lock:
+            schema = self.conn.execute("SELECT current_schema()").fetchone()[0]
+            start_seq, prev = (0, GENESIS) if full else self._verified.get(schema, (0, GENESIS))
             rows = self.conn.execute(
-                "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log ORDER BY seq"
+                "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log "
+                "WHERE seq > %s ORDER BY seq",
+                (start_seq,),
             ).fetchall()
+        last_seq = start_seq
         for seq, ts, order_id, actor, action, detail, prev_hash, h in rows:
             if prev_hash != prev or _entry_hash(prev, ts, order_id, actor, action, detail) != h:
+                self._verified.pop(schema, None)
                 return False, seq
-            prev = h
+            prev, last_seq = h, seq
+        self._verified[schema] = (last_seq, prev)
         return True, None

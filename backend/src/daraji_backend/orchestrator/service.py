@@ -20,6 +20,7 @@ from daraji_backend.contracts import OrderState as S
 from daraji_backend.orchestrator import state
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
+from daraji_backend.orchestrator.photos import PhotoStore, make_photo_store
 from daraji_backend.payments.tbc import Payment, TbcError
 from daraji_backend.policy import rules, settlement
 from daraji_backend.policy.gateway import PolicyGateway
@@ -74,6 +75,7 @@ class Daraji:
         inspector: Inspector | None,
         settings: Settings,
         clock: Callable[[], datetime] = state.now,
+        photo_store: PhotoStore | None = None,
     ):
         self.db = db
         self.audit = db.audit
@@ -82,6 +84,7 @@ class Daraji:
         self.inspector = inspector
         self.s = settings
         self.clock = clock
+        self.photo_store = photo_store or make_photo_store(settings)
         self._lock = asyncio.Lock()
         self._tick_errors: set[tuple[str, str]] = set()
 
@@ -100,8 +103,9 @@ class Daraji:
     def _move(self, order: Order, new: S, actor: str, reason: str = "") -> None:
         old = order.state
         state.transition(order, new, reason)
-        self.db.save_order(order)
-        self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
+        with self.db.transaction():
+            self.db.save_order(order)
+            self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
 
     # =================================================================== mandate
 
@@ -263,8 +267,9 @@ class Daraji:
             order.merchant_order_id = res["order_id"]
             if order.warning and order.warning.startswith("merchant confirm_order"):
                 order.warning = None
-            self.db.save_order(order)
-            self.audit.append(order.order_id, order.merchant_id, "order_confirmed", res)
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, order.merchant_id, "order_confirmed", res)
             return
         warning = f"merchant confirm_order failed: {res.get('error')}"
         if order.warning != warning:  # one audit row per distinct failure, not one per tick
@@ -280,8 +285,9 @@ class Daraji:
         res = await self.merchant_call(order.merchant_id, "get_order_status", {"order_id": order.merchant_order_id})
         if res.get("status") == "delivered":
             order.delivered_at = self.clock()
-            self.db.save_order(order)
-            self.audit.append(order.order_id, order.merchant_id, "delivered", res)
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, order.merchant_id, "delivered", res)
 
     async def demo_deliver(self, order_id: str, damaged: bool = False) -> Order:
         async with self._lock:
@@ -324,16 +330,14 @@ class Daraji:
                 order.complaint_count += 1
                 if order.complaint_count > 1:
                     signals.append("repeat_complaint")
-            Path(self.s.PHOTO_DIR).mkdir(parents=True, exist_ok=True)
             for data, media_type in photos:
                 digest = hashlib.sha256(data).hexdigest()
                 others = [o for o in self.db.photo_orders(digest) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
                 ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
-                path = Path(self.s.PHOTO_DIR) / f"{order_id}-{digest[:12]}.{ext}"
-                path.write_bytes(data)
-                self.db.add_photo(order_id, digest, str(path), self.clock().isoformat())
+                path = self.photo_store.save(order_id, digest, ext, data)
+                self.db.add_photo(order_id, digest, path, self.clock().isoformat())
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
             order.inspection_attempts += 1
             if order.state == S.HELD:
@@ -382,8 +386,9 @@ class Daraji:
                 )
                 continue
             order.verdict = verdict
-            self.db.save_order(order)
-            self.audit.append(order.order_id, "inspector", "verdict", verdict.model_dump())
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, "inspector", "verdict", verdict.model_dump())
             return verdict
         return None
 
@@ -504,10 +509,31 @@ class Daraji:
             # refund did NOT happen (keep the state so it can be retried); PartialReturned means it did.
             return self._refund_found(order, payment, action, actor)
         if action.kind in ("capture_full", "capture_partial") and payment.status == "Succeeded":
-            full = (payment.confirmed_amount or 0) >= order.total - 0.001
+            if payment.confirmed_amount is None:
+                # TBC says Succeeded but not how much: never guess full vs partial
+                order.warning = f"{action.kind}: კავშირი გაწყდა; TBC: Succeeded, თანხა უცნობია. შეამოწმე TBC-ის სტატუსი"
+                self.db.save_order(order)
+                return False
+            kept = round(payment.confirmed_amount, 2)
+            expected = order.total if action.kind == "capture_full" else round(action.amount, 2)
+            order.confirmed_amount = kept
             order.pending_offer = None
+            if abs(kept - expected) >= 0.005:
+                # the money moved, but not as this action asked: record what TBC kept and flag it for a human
+                order.warning = f"{action.kind}: TBC-მ ჩამოჭრა {kept:.2f} ₾, მოსალოდნელი იყო {expected:.2f} ₾. შეამოწმე"
+                self.audit.append(
+                    order.order_id,
+                    "payments",
+                    "tbc_amount_mismatch",
+                    {"payId": order.pay_id, "action": action.kind, "kept": kept, "expected": expected},
+                )
+            self.gateway.record_reconciled(order, payment.status, kept, action.kind, actor)
+            full = kept >= order.total - 0.001
             self._move(
-                order, S.CAPTURED if full else S.PARTIAL_CAPTURED, actor, "settled (reconciled after network error)"
+                order,
+                S.CAPTURED if full else S.PARTIAL_CAPTURED,
+                actor,
+                f"settled {kept:.2f} (reconciled after network error)",
             )
             return True
         if action.kind == "release" and payment.status in ("Returned", "Cancelled", "Canceled", "Expired"):

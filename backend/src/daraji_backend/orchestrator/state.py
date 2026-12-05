@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from daraji_backend.contracts import Order
 from daraji_backend.contracts import OrderState as S
 
+# Mirrored in supabase/migrations/*_order_guards.sql (daraji_admin.order_transitions);
+# tests/test_db_guards.py keeps the two copies equal. Change both together.
 TRANSITIONS: dict[S, set[S]] = {
     S.MANDATE_SET: {S.CHECKOUT_READY},
     S.CHECKOUT_READY: {S.APPROVAL_PENDING, S.PAYMENT_CREATED, S.DENIED},

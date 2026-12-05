@@ -275,9 +275,10 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         return {"bundle": b, "verification": verify_bundle(b)}
 
     @app.get("/api/audit")
-    async def audit(order_id: str | None = None):
-        ok, broken = service.audit.verify_chain()
-        return {"chain_ok": ok, "broken_at": broken, "entries": service.audit.entries(order_id)}
+    async def audit(order_id: str | None = None, after_seq: int = 0, full: bool = False):
+        """Polling: pass after_seq=<last seq seen>. full=true re-hashes the whole chain (the UI verify button)."""
+        ok, broken = service.audit.verify_chain(full=full)
+        return {"chain_ok": ok, "broken_at": broken, "entries": service.audit.entries(order_id, after_seq=after_seq)}
 
     # --- demo buttons ---
     @app.post("/api/demo/reset")

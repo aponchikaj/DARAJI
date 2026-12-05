@@ -15,9 +15,19 @@ cp .env.example .env.local        # fill DATABASE_URL, LLM_API_KEY (never commit
 Only the API: `uv run fastapi dev src/daraji_backend/main.py --port 8000`. Health: `curl localhost:8000/api/health`.
 API docs: http://localhost:8000/docs. The frontend calls `/api` through the Vite proxy.
 
-Database: local `supabase start` (default `DATABASE_URL`) or the hosted project's connection string with
-`?sslmode=require`. Use the direct connection or the session pooler (port 5432); the transaction pooler (6543) is
-refused at startup because the per-connection `search_path` would not stick.
+### Database
+
+PostgreSQL 17 on Supabase (hosted for the demo, `supabase start` locally). Details and diagram: [docs/DATABASE.md](../docs/DATABASE.md).
+
+- Schema comes only from `supabase/migrations/`. The backend calls `daraji_admin.install_schema('<DB_SCHEMA>')` at startup and never runs DDL itself.
+- App data lives in the private schema `daraji` (not exposed by the Supabase API); RLS is on for every table and the API roles `anon`/`authenticated` have no rights. The browser never talks to Supabase.
+- The audit log is append-only (triggers) and SHA-256 hash-chained; Postgres also refuses a row whose `prev_hash` does not link. `GET /api/audit` checks new rows on each poll (`?after_seq=<last seq>` returns only new entries); `?full=true` re-hashes the whole chain. A state change and its audit entry commit together.
+- Order rules are enforced twice: in Python, and in Postgres (allowed state transitions, one active payment per mandate, one open checkout per mandate, amounts).
+- Connection: local `supabase start` (default `DATABASE_URL`), or the hosted direct connection or session pooler (port 5432) with `?sslmode=require`. The transaction pooler (6543) is refused at startup because the per-connection `search_path` would not stick.
+- Setup: `supabase start && supabase db reset` (repo root), then `uv run python -m scripts.check_db` (connection) and `uv run python -m scripts.db_bench` (latency).
+- Photos: on the backend disk by default, or private Cloudinary assets with `PHOTO_STORE=cloudinary` (signed URLs only; check with `uv run python -m scripts.check_cloudinary`).
+- Known limits: one shared synchronous connection, reopened if it drops, with a `statement_timeout` (enough for a single-user demo).
+- Demo day: [docs/plans/database/demo-day-checklist.md](../docs/plans/database/demo-day-checklist.md).
 
 LLM: Gemini by default (`LLM_PROVIDER=gemini`, `LLM_API_KEY` = Google AI Studio key, model `gemini-3.5-flash-lite`).
 The free tier allows only 5 requests/min on `gemini-3.5-flash`; one agent turn makes 5-8 calls, so use flash-lite
@@ -71,7 +81,8 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 | MCP protocol | real | streamable HTTP, two servers |
 | Policy engine, audit log | real | P1-P10; SHA-256 chain in Postgres, append-only trigger |
 | Vision inspection | real | Gemini vision (or Claude), `agent/inspector.py` |
-| Database | real | Postgres / Supabase |
+| Database | real | Postgres / Supabase: migrations, RLS, append-only hash-chained audit log, DB-level order rules |
+| Delivery photos | real | backend disk by default; private Cloudinary assets with `PHOTO_STORE=cloudinary` |
 | TBC Checkout | sandbox or emulator | one adapter, `TBC_BASE_URL` selects |
 | AP2 mandates | imitation | JWT ES256, no SD-JWT or Credential Provider |
 | Merchants, catalogs, delivery | mock | JSON files, delivery status set by a demo button |
@@ -111,9 +122,9 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 
 ## Open items
 
-- Tables are still created by the backend at startup. CLAUDE.md asks for SQL migrations in `supabase/migrations/`
-  and a psycopg pool; pending agreement with Lazare (D03/D04).
-- Inspection photos are stored on local disk; moving to the Supabase Storage bucket `inspection-photos` (D06).
+- CLAUDE.md asks for a psycopg pool; the backend uses one shared connection that reconnects (D09).
+- Cloudinary photo storage (`PHOTO_STORE=cloudinary`) is built and unit-tested; the live check
+  (`scripts.check_cloudinary`) still needs the team's Cloudinary keys (D06).
 
 ## API (port 8000)
 
@@ -135,7 +146,7 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 | POST | `/api/orders/{id}/offer` `{accept}` | accept or decline the discount for a minor defect |
 | POST | `/api/orders/{id}/human` `{action, amount?}` | human console: `capture_full`, `capture_partial`, `release` |
 | GET | `/api/orders/{id}/bundle` | evidence bundle + `verify_bundle` result |
-| GET | `/api/audit?order_id=` | audit log + `chain_ok` |
+| GET | `/api/audit?order_id=&after_seq=&full=` | audit log + `chain_ok`; `after_seq` for polling, `full=true` re-checks every row |
 | POST | `/api/demo/reset` | restart the demo: active holds are released first, then a new schema (kept across restarts via `data/active_schema`) and merchant stock restored; old orders and audit kept, the new chain records the old last hash. Off with `DEMO_RESET_ENABLED=false` |
 | POST | `/api/demo/orders/{id}/deliver` `{damaged}` | demo button: delivered |
 | POST | `/api/demo/orders/{id}/fast-forward` `{timer}` | `auto_capture` (24 h) or `hold_expiry` (7 days) |

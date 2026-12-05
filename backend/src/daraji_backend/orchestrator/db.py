@@ -1,64 +1,46 @@
 """Postgres (local or Supabase): mandates, orders, photos (+ audit_log in audit/log.py).
 
 Models are stored as JSONB; lookup fields (state, pay_id, mandate_id) are separate columns.
+Tables come from supabase/migrations (daraji_admin.install_schema); this module never runs DDL.
 """
 
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 
+import psycopg
 from psycopg.types.json import Jsonb
 
-from daraji_backend.audit.log import DDL_LOCK_KEY, AuditLog
+from daraji_backend.audit.log import AuditLog
 from daraji_backend.contracts import OpenMandate, Order, OrderState
-from daraji_backend.orchestrator.pg import connect, use_schema
-
-_STATES = ", ".join(f"'{s.value}'" for s in OrderState)
-
-SCHEMA = f"""
-CREATE SEQUENCE IF NOT EXISTS mandate_seq START 1001;
-CREATE SEQUENCE IF NOT EXISTS order_seq START 1001;
-CREATE TABLE IF NOT EXISTS mandates (
-    mandate_id TEXT PRIMARY KEY,
-    status TEXT NOT NULL CHECK (status IN ('draft', 'active', 'closed')),
-    data JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS orders (
-    order_id TEXT PRIMARY KEY,
-    mandate_id TEXT NOT NULL REFERENCES mandates(mandate_id),
-    state TEXT NOT NULL CHECK (state IN ({_STATES})),
-    pay_id TEXT UNIQUE,
-    data JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS orders_mandate ON orders(mandate_id);
-CREATE INDEX IF NOT EXISTS orders_state ON orders(state);
-CREATE TABLE IF NOT EXISTS photos (
-    photo_id BIGSERIAL PRIMARY KEY,
-    order_id TEXT NOT NULL REFERENCES orders(order_id),
-    sha256 TEXT NOT NULL,
-    path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS photos_sha ON photos(sha256);
-"""
+from daraji_backend.orchestrator.pg import connect, install_schema, use_schema
 
 _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
 
 
 class DB:
     def __init__(self, url: str, schema: str = "public"):
+        self.url = url
         self.lock = threading.RLock()
         self.schema = schema
-        self.conn = connect(url, schema)
-        self.audit = AuditLog(self.conn, self.lock)
+        self._conn = connect(url, schema)
+        self.audit = AuditLog(self._conn, self.lock)
         self._ensure_tables()
 
+    @property
+    def conn(self) -> psycopg.Connection:
+        """The shared connection, reopened on the same schema if the last one died (wifi drop, DB restart)."""
+        if self._conn.closed or self._conn.broken:
+            with self.lock:
+                if self._conn.closed or self._conn.broken:
+                    self._conn = connect(self.url, self.schema)
+                    self.audit.conn = self._conn
+        return self._conn
+
     def _ensure_tables(self) -> None:
-        with self.lock, self.conn.transaction():
-            self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (DDL_LOCK_KEY,))
-            self.conn.execute(SCHEMA)
+        with self.lock:
+            install_schema(self.conn, self.schema)
 
     def switch_schema(self, schema: str) -> None:
         """Demo reset: a new schema with empty tables. Old data and audit stay where they are.
@@ -72,7 +54,13 @@ class DB:
             self._ensure_tables()
 
     def close(self) -> None:
-        self.conn.close()
+        self._conn.close()
+
+    @contextmanager
+    def transaction(self):
+        """One commit for several writes, e.g. a state change and its audit entry."""
+        with self.lock, self.conn.transaction():
+            yield
 
     def next_id(self, name: str) -> int:
         with self.lock:
@@ -145,4 +133,4 @@ class DB:
             rows = self.conn.execute(
                 "SELECT sha256, path, created_at FROM photos WHERE order_id=%s ORDER BY photo_id", (order_id,)
             ).fetchall()
-        return [{"sha256": r[0], "path": r[1], "created_at": r[2]} for r in rows]
+        return [{"sha256": r[0], "path": r[1], "created_at": r[2].isoformat()} for r in rows]

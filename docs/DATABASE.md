@@ -1,0 +1,133 @@
+# DARAJI database
+
+PostgreSQL 17 on Supabase. Local: `supabase start`. Hosted: direct connection or session pooler (port 5432).
+The schema is owned by `supabase/migrations/`; the backend calls `daraji_admin.install_schema('<schema>')` at startup
+and never runs DDL itself.
+
+## Schemas
+
+| Schema | What | Exposed by Supabase API |
+| --- | --- | --- |
+| `daraji` | live app data (`DB_SCHEMA`) | no |
+| `daraji_r<timestamp>` | one per demo reset (`YYYYMMDDHHMMSS` + microseconds); old ones keep their data and audit chain | no |
+| `daraji_admin` | step registry (`schema_steps`, `installed_steps`), `install_schema()`, `upgrade_all()`, `order_transitions`, `check_order_transition()` | no |
+| `t_<hex>` | one per backend test, dropped afterwards | no |
+| `public` | empty on purpose | yes (Supabase default) |
+
+The active schema after a demo reset is remembered in `backend/data/active_schema`, so a restart keeps it.
+
+## How a schema gets its tables
+
+Each migration inserts numbered DDL templates into `daraji_admin.schema_steps` (`%1$I` = target schema) and ends
+with `select daraji_admin.upgrade_all();`.
+
+- `install_schema(target)` checks the name (`^[a-z_][a-z0-9_]{0,62}$`), takes an advisory lock, creates the schema
+  if needed and applies every step not yet recorded in `daraji_admin.installed_steps` for that schema.
+- `installed_steps` stores the schema's oid: a schema that was dropped and re-created gets a fresh install.
+- `upgrade_all()` re-runs `install_schema` for every schema already installed, so a new migration reaches `daraji`,
+  every `daraji_r...` schema and any open test schema.
+
+| Step | Name | Migration file |
+| --- | --- | --- |
+| 10 | `core_tables` | `20261205164149_daraji_admin_and_core.sql` |
+| 20 | `audit_log` | `20261205164149_daraji_admin_and_core.sql` |
+| 25 | `audit_chain_link` | `20261205165052_audit_chain_link.sql` |
+| 30 | `order_guards` | `20261205165221_order_guards.sql` |
+| 40 | `lockdown` | `20261205165436_lockdown.sql` |
+
+`supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
+
+## Diagram
+
+```mermaid
+erDiagram
+    mandates ||--o{ orders : "has"
+    orders ||--o{ photos : "has"
+    orders ||--o{ audit_log : "logged in (order_id, no FK)"
+    mandates {
+        text mandate_id PK "MND-1001..."
+        text status "draft | active | closed"
+        jsonb data "OpenMandate (contracts.py)"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    orders {
+        text order_id PK "ORD-1001..."
+        text mandate_id FK "on delete restrict"
+        text state "12 OrderState values"
+        text pay_id UK "TBC payId, nullable"
+        jsonb data "Order (contracts.py)"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    photos {
+        bigint photo_id PK "identity"
+        text order_id FK "on delete restrict"
+        text sha256 "duplicate-photo check"
+        text path "file path or cloudinary:<public_id>.<format>"
+        timestamptz created_at
+    }
+    audit_log {
+        bigint seq PK "identity"
+        text ts "hashed as text"
+        text order_id "nullable"
+        text actor
+        text action
+        text detail "canonical JSON, hashed as text"
+        text prev_hash "64 hex"
+        text hash UK "64 hex"
+    }
+```
+
+Sequences per schema: `mandate_seq`, `order_seq` (both start at 1001).
+
+Indexes besides primary keys and unique constraints:
+
+| Index | Columns | Why |
+| --- | --- | --- |
+| `orders_mandate` | `orders (mandate_id)` | FK lookups, orders per mandate |
+| `orders_state` | `orders (state)` | lists by state (timers, demo reset) |
+| `orders_one_active_payment` | `orders (mandate_id)` partial, unique | P10 (see rules) |
+| `orders_one_open_checkout` | `orders (mandate_id)` partial, unique | one open checkout (see rules) |
+| `photos_order` | `photos (order_id, photo_id)` | FK, photos of one order in upload order |
+| `photos_sha` | `photos (sha256)` | same photo on another order (fraud signal) |
+| `audit_log_order_seq` | `audit_log (order_id, seq)` | audit entries of one order in chain order |
+
+## Rules the database enforces
+
+| Rule | How | Migration step |
+| --- | --- | --- |
+| `data` is a JSON object | `jsonb_typeof(data) = 'object'` CHECK on `mandates` and `orders` | 10 |
+| JSONB copy equals the lookup columns | `mandates_data_matches` (`mandate_id`, `status`), `orders_data_matches` (`order_id`, `mandate_id`, `state`, `pay_id`) | 10 |
+| Only the 3 mandate statuses and 12 known order states | `mandates.status` and `orders.state` CHECK | 10 |
+| One TBC payment per `pay_id` (callback idempotency) | `orders.pay_id` UNIQUE | 10 |
+| No orphan orders or photos | FKs with `on delete restrict` | 10 |
+| Photo rows carry a hash | `photos.sha256` CHECK `length(sha256) > 0` | 10 |
+| Hashes are SHA-256 hex | `prev_hash`, `hash` CHECK `~ '^[0-9a-f]{64}$'`; `hash` UNIQUE | 20 |
+| Audit is append-only | triggers `audit_no_update` (UPDATE, DELETE) and `audit_no_truncate` (TRUNCATE), function `audit_log_append_only()` | 20 |
+| Audit rows chain (`prev_hash` = newest `hash`, 64 zeros when empty) | trigger `audit_chain_link`, function `audit_log_chain_link()` | 25 |
+| Only allowed state transitions (`state.TRANSITIONS`) | trigger `orders_transition` -> `daraji_admin.check_order_transition()` + table `daraji_admin.order_transitions` (a test keeps it equal to Python) | 30 |
+| P10: one active payment per mandate | partial unique index `orders_one_active_payment` (`PAYMENT_CREATED`, `HELD`, `INSPECTING`, `HUMAN_REVIEW`) | 30 |
+| One open checkout per mandate (AP2) | partial unique index `orders_one_open_checkout` (`CHECKOUT_READY`, `APPROVAL_PENDING`) | 30 |
+| `total > 0`, `confirmed_amount <= total` | `orders_amounts_valid` CHECK on `data` | 30 |
+| No access for the public API roles | RLS on for all 4 tables (no policies), all rights on tables, sequences, functions and the schema revoked from `anon`, `authenticated`; same for `daraji_admin` | 40 |
+
+The backend connects as `postgres`, which bypasses RLS. The browser never talks to Supabase; it calls `/api` only.
+
+## Design decisions
+
+- **Models as JSONB, lookups as columns.** `Order` has ~30 nested fields that changed during the hackathon; storing
+  the pydantic model as JSONB means no migration per field. Columns exist only for what queries filter on (`state`,
+  `pay_id`, `mandate_id`), and checks keep them equal to the JSONB.
+- **Audit `ts` and `detail` are text.** The SHA-256 chain is computed over these exact strings; a
+  `timestamptz`/`jsonb` round trip could change the bytes and break verification.
+- **Hash computed in Python, chain checked in both places.** Python computes it under `pg_advisory_xact_lock`;
+  Postgres refuses rows whose `prev_hash` does not link. A state change and its audit entry commit in one
+  transaction.
+- **Schema per demo reset.** Reset never deletes audit history; the new chain's first row records the old schema,
+  its entry count and its last hash.
+- **Photos.** By default files on the backend disk (`PHOTO_DIR`). With `PHOTO_STORE=cloudinary` they are uploaded to
+  Cloudinary as private assets (`type=authenticated`, folder `CLOUDINARY_FOLDER`) and read back only through signed
+  URLs built by the backend; the API secret stays in the backend. Either way `photos` holds the sha256 and the path
+  (`cloudinary:<public_id>.<format>` for Cloudinary). There is no Supabase Storage bucket.
+- **Catalogs and price history** are mock JSON files, not tables (backend README: real vs mock).

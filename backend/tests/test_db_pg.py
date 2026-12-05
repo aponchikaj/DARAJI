@@ -134,8 +134,9 @@ def test_invalid_state_rejected_by_database(db):
 
 def test_photos(db):
     mandate(db)
+    mandate(db, "MND-2")
     db.save_order(order("ORD-1", pay_id="p1"))
-    db.save_order(order("ORD-2", pay_id="p2"))
+    db.save_order(order("ORD-2", pay_id="p2", mandate_id="MND-2"))
     db.add_photo("ORD-1", "abc", "/p/1.jpg", NOW.isoformat())
     db.add_photo("ORD-2", "abc", "/p/2.jpg", NOW.isoformat())
     db.add_photo("ORD-2", "def", "/p/3.jpg", NOW.isoformat())
@@ -173,3 +174,41 @@ def test_data_survives_restart(pg_schema):
     assert d2.audit.verify_chain() == (True, None) and len(d2.audit.entries()) == 1
     assert d2.next_id("order") == 1001
     d2.close()
+
+
+def test_transaction_rolls_back_order_and_audit_together(db):
+    mandate(db)
+    db.save_order(order())
+    with pytest.raises(RuntimeError):
+        with db.transaction():
+            o = db.get_order("ORD-1")
+            o.state = S.CAPTURED
+            db.save_order(o)
+            db.audit.append("ORD-1", "policy", "state", {"to": "CAPTURED"})
+            raise RuntimeError("crash before commit")
+    assert db.get_order("ORD-1").state == S.HELD
+    assert db.audit.entries("ORD-1") == []
+
+
+def test_connection_has_timeouts_and_name(db):
+    def setting(name: str) -> str:
+        return db.conn.execute("SELECT current_setting(%s)", (name,)).fetchone()[0]
+
+    assert setting("statement_timeout") == "15s"
+    assert setting("idle_in_transaction_session_timeout") == "30s"
+    assert setting("application_name") == "daraji-orchestrator"
+
+
+def test_db_recovers_after_connection_is_killed(pg_schema):
+    url, schema = pg_schema
+    d = DB(url, schema)
+    mandate(d)
+    pid = d.conn.execute("SELECT pg_backend_pid()").fetchone()[0]
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    with pytest.raises(psycopg.OperationalError):
+        d.get_mandate("MND-1")  # the request that hits the dead connection fails ...
+    assert d.get_mandate("MND-1").mandate_id == "MND-1"  # ... the next one reconnects
+    d.audit.append(None, "system", "after_reconnect")
+    assert d.audit.verify_chain() == (True, None)
+    d.close()
