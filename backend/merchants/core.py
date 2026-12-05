@@ -20,7 +20,11 @@ ORDER_STATUSES = ("preparing", "shipped", "delivered", "cancelled")
 class MerchantCore:
     def __init__(self, merchant_id: str, data_path: Optional[Path] = None):
         self.merchant_id = merchant_id
-        data = json.loads((data_path or DATA_DIR / f"{merchant_id}.json").read_text(encoding="utf-8"))
+        self.data_path = data_path or DATA_DIR / f"{merchant_id}.json"
+        self._load()
+
+    def _load(self) -> None:
+        data = json.loads(self.data_path.read_text(encoding="utf-8"))
         self.name: str = data["name"]
         self.flags: dict[str, Any] = data.get("flags", {})
         self.catalog: dict[str, dict] = {p["id"]: p for p in data["products"]}
@@ -136,6 +140,11 @@ class MerchantCore:
         if not o:
             return {"ok": False, "error": "NOT_FOUND"}
         return {"ok": True, "order_id": order_id, "status": o["status"], "damaged": o["damaged"]}
+
+    def demo_reset(self) -> dict:
+        """დემოს reset: კატალოგი, მარაგი, დაჯავშნები და შეკვეთები თავიდან JSON-იდან."""
+        self._load()
+        return {"ok": True, "merchant_id": self.merchant_id, "products": len(self.catalog)}
 
     def demo_set_status(self, order_id: str, status: str, damaged: bool = False) -> dict:
         """მხოლოდ დემოს ღილაკისთვის; აგენტს ეს tool არ მიეწოდება."""

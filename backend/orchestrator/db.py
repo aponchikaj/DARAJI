@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 
 from audit.log import DDL_LOCK_KEY, AuditLog
 from contracts import OpenMandate, Order, OrderState
-from orchestrator.pg import connect
+from orchestrator.pg import connect, use_schema
 
 _STATES = ", ".join(f"'{s.value}'" for s in OrderState)
 
@@ -50,11 +50,26 @@ _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
 class DB:
     def __init__(self, url: str, schema: str = "public"):
         self.lock = threading.RLock()
+        self.schema = schema
         self.conn = connect(url, schema)
         self.audit = AuditLog(self.conn, self.lock)
+        self._ensure_tables()
+
+    def _ensure_tables(self) -> None:
         with self.lock, self.conn.transaction():
             self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (DDL_LOCK_KEY,))
             self.conn.execute(SCHEMA)
+
+    def switch_schema(self, schema: str) -> None:
+        """დემოს reset: ახალი schema, ცარიელი ცხრილებით. ძველი მონაცემები და audit ადგილზე რჩება.
+
+        self.audit იგივე ობიექტია, ამიტომ მასზე მიბმული ყველა მოდული ავტომატურად ახალ schema-ში წერს.
+        """
+        with self.lock:
+            use_schema(self.conn, schema)
+            self.schema = schema
+            self.audit.ensure_schema()
+            self._ensure_tables()
 
     def close(self) -> None:
         self.conn.close()

@@ -28,7 +28,10 @@ def pg_schema():
         pytest.skip(f"Postgres მიუწვდომელია ({TEST_DATABASE_URL}): {exc}")
     name = f"t_{uuid.uuid4().hex[:12]}"
     yield TEST_DATABASE_URL, name
-    admin.execute(f'DROP SCHEMA IF EXISTS "{name}" CASCADE')
+    # reset ქმნის <name>_r<დრო> schema-ებს: ისინიც იშლება
+    for (schema,) in admin.execute("SELECT schema_name FROM information_schema.schemata WHERE schema_name = %s "
+                                   "OR schema_name LIKE %s", (name, name + "\\_r%")).fetchall():
+        admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
     admin.close()
 
 

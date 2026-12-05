@@ -19,10 +19,12 @@ from orchestrator import state
 from orchestrator.db import DB
 from orchestrator.merchant_client import MerchantClient
 from payments.tbc import TbcError
-from policy import settlement
+from policy import rules, settlement
 from policy.gateway import PolicyGateway
 
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
+MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
+HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
 
 
 class InvalidVerdict(Exception):
@@ -405,6 +407,67 @@ class Daraji:
         self.audit.append(order_id, "human", "demo_fast_forward", {"timer": timer})
         await self.tick()
         return self._order(order_id)
+
+    # =================================================================== შედარება (F06)
+
+    async def compare_products(self, query: str = "", max_price: Optional[float] = None) -> dict:
+        """ორივე მაღაზიის პროდუქტები ერთ სიაში: განცხადებული და რეალური ფასდაკლება (30-დღიანი მედიანით).
+
+        მარაგი აქ მაღაზიის განცხადებაა; სიმართლე მხოლოდ დაჯავშნისას ირკვევა.
+        """
+        items, blocked, errors = [], [], {}
+        for mid in self.merchants:
+            if mid in self.gateway.blocked_merchants:
+                blocked.append(mid)
+                continue
+            args = {"query": query} | ({"max_price": max_price} if max_price is not None else {})
+            res = await self.merchant_call(mid, "search_products", args)
+            if res.get("ok") is False:
+                errors[mid] = res.get("error")
+                continue
+            for p in res.get("products", []):
+                history = rules.price_history(mid, p["id"])
+                claimed, real, median = rules.real_discount(p["price"], p.get("old_price"), history)
+                honest = None if not p.get("old_price") else (
+                    real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
+                items.append({
+                    "merchant_id": mid, "merchant_name": MERCHANT_NAMES.get(mid, mid),
+                    "product_id": p["id"], "name": p["name"], "category": p.get("category"),
+                    "price": p["price"], "old_price": p.get("old_price"),
+                    "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,
+                    "real_discount_pct": None if real is None else max(round(real), 0),
+                    "median_30d": None if median is None else round(median, 2),
+                    "discount_honest": honest,
+                    "in_stock_claimed": p.get("in_stock"), "delivery_days": p.get("delivery_days"),
+                    "promo_id": p.get("promo_id"),
+                })
+        items.sort(key=lambda x: x["price"])
+        return {"query": query, "max_price": max_price, "items": items, "blocked_merchants": blocked,
+                "errors": errors}
+
+    # =================================================================== დემოს reset (F13, D08)
+
+    async def demo_reset(self) -> dict:
+        """ახალი schema ცარიელი ცხრილებით; მაღაზიების მარაგი თავიდან; დაბლოკილი მაღაზიები იხსნება.
+
+        audit log არ იშლება: ძველი ჯაჭვი ძველ schema-ში რჩება, ახალი კი მის ბოლო ჰეშს იმოწმებს.
+        """
+        if not self.s.DEMO_RESET_ENABLED:
+            raise ServiceError("დემოს reset გამორთულია (DEMO_RESET_ENABLED=false)", 403)
+        async with self._lock:
+            old_schema = self.db.schema
+            count, last = self.audit.last_hash()
+            new_schema = f"{self.s.DB_SCHEMA}_r{self.clock().strftime('%Y%m%d%H%M%S%f')}"
+            self.audit.append(None, "human", "demo_reset_to", {"new_schema": new_schema})
+            _, last = self.audit.last_hash()
+            merchants = {mid: await self.merchant_call(mid, "demo_reset", {}) for mid in self.merchants}
+            self.gateway.blocked_merchants.clear()
+            self.db.switch_schema(new_schema)
+            self.audit.append(None, "human", "demo_reset", {"previous_schema": old_schema,
+                                                             "previous_entries": count + 1,
+                                                             "previous_last_hash": last})
+            return {"ok": True, "schema": new_schema, "previous_schema": old_schema,
+                    "previous_last_hash": last, "merchants": merchants}
 
     # =================================================================== მტკიცებულებები
 

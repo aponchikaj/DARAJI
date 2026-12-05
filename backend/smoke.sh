@@ -15,7 +15,7 @@ LLM_PROVIDER=mock ./run.sh > .smoke/servers.log 2>&1 &
 RUN_PID=$!
 cleanup() {
   kill $RUN_PID 2>/dev/null; wait $RUN_PID 2>/dev/null
-  $PY -c "import psycopg,sys; c=psycopg.connect(sys.argv[1], autocommit=True); c.execute(f'DROP SCHEMA IF EXISTS \"{sys.argv[2]}\" CASCADE')" "$DBURL" "$DB_SCHEMA" 2>/dev/null
+  $PY -c "import psycopg,sys; c=psycopg.connect(sys.argv[1], autocommit=True); [c.execute(f'DROP SCHEMA IF EXISTS \"{n}\" CASCADE') for (n,) in c.execute('SELECT schema_name FROM information_schema.schemata WHERE schema_name = %s OR schema_name LIKE %s', (sys.argv[2], sys.argv[2] + chr(92) + '_r%')).fetchall()]" "$DBURL" "$DB_SCHEMA" 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -34,6 +34,10 @@ mandate() {
 }
 buy() { post /api/purchase "{\"mandate_id\":\"$1\",\"merchant_id\":\"$2\",\"product_id\":\"$3\"}"; }
 pay() { curl -s -o /dev/null -XPOST "localhost:8200/checkout/$1/$2"; sleep 1.5; }
+
+echo "0. მაღაზიების შედარება (MCP-ით, LLM-ის გარეშე, დაბლოკვამდე)"
+C=$(curl -s "$API/api/products/compare?query=%E1%83%A7%E1%83%A3%E1%83%A0%E1%83%A1%E1%83%90%E1%83%A1%E1%83%9B%E1%83%94%E1%83%9C%E1%83%98")
+check "B-104: განცხადებული 43%, რეალური 5%" "$(echo "$C" | j '[(i["claimed_discount_pct"],i["real_discount_pct"]) for i in d["items"] if i["product_id"]=="B-104"][0]')" "(43, 5)"
 
 echo "1. ყალბი მარაგი (მაღაზია B, B-104)"
 check "დაჯავშნა ვარდება" "$(buy "$(mandate)" merchant_b B-104 | j 'd["error"]')" "OUT_OF_STOCK"
@@ -77,6 +81,13 @@ check "ავტომატური CAPTURED" "$(post /api/demo/orders/$OID/fa
 
 echo "8. audit log"
 check "ჰეშების ჯაჭვი მთელია" "$(curl -s $API/api/audit | j 'd["chain_ok"]')" "True"
+
+echo "9. დემოს reset"
+R=$(post /api/demo/reset)
+check "შეკვეთები გასუფთავდა" "$(curl -s $API/api/orders | j 'len(d)')" "0"
+check "ახალი ნომრები 1001-დან" "$(buy "$(mandate)" merchant_a A-101 | j 'd["order_id"]')" "ORD-1001"
+PREV=$(echo "$R" | j 'd["previous_last_hash"]'); FIRST=$(curl -s $API/api/audit | j 'd["entries"][0]["detail"]["previous_last_hash"]')
+check "ახალი audit ძველის ბოლო ჰეშს ებმის" "$FIRST" "$PREV"
 
 echo; echo "გავიდა: $PASS, ჩავარდა: $FAIL  (სერვერების ლოგი: .smoke/servers.log)"
 [ "$FAIL" -eq 0 ]

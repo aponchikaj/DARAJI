@@ -50,9 +50,19 @@ class AuditLog:
     def __init__(self, conn: psycopg.Connection, lock: threading.RLock):
         self.conn = conn
         self.lock = lock
+        self.ensure_schema()
+
+    def ensure_schema(self) -> None:
         with self.lock, self.conn.transaction():
             self.conn.execute("SELECT pg_advisory_xact_lock(%s)", (DDL_LOCK_KEY,))
             self.conn.execute(SCHEMA)
+
+    def last_hash(self) -> tuple[int, str]:
+        """(ჩანაწერების რაოდენობა, ბოლო ჰეში) — reset-ისას ახალი ჯაჭვის ძველზე მისაბმელად."""
+        with self.lock:
+            row = self.conn.execute("SELECT count(*), (SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1) "
+                                    "FROM audit_log").fetchone()
+        return row[0], row[1] or GENESIS
 
     def append(self, order_id: Optional[str], actor: str, action: str,
                detail: dict[str, Any] | None = None) -> dict:

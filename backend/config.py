@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     TBC_CLIENT_ID: str = "emulator-client"
     TBC_CLIENT_SECRET: str = "emulator-secret"
     PUBLIC_BASE_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = ""                      # TBC-დან დაბრუნება აქ (Vite: http://localhost:5173); ცარიელი = ბექის /
+    DEMO_RESET_ENABLED: bool = True             # POST /api/demo/reset; production-ზე გამორთე
 
     LLM_PROVIDER: Literal["anthropic", "mock"] = "anthropic"
     LLM_API_KEY: str = ""
@@ -49,6 +51,7 @@ class Settings(BaseSettings):
 
     def model_post_init(self, _ctx) -> None:
         self.PUBLIC_BASE_URL = (self.PUBLIC_BASE_URL or "http://localhost:8000").rstrip("/")
+        self.FRONTEND_URL = self.FRONTEND_URL.rstrip("/")
 
 
 settings = Settings()

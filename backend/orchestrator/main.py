@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from urllib.parse import urlencode
 from pathlib import Path
 from typing import Optional
 
@@ -136,7 +137,8 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         with contextlib.suppress(Exception):
             if order:
                 await service.refresh_payment(order, "return")
-        return RedirectResponse(f"/?order={order}", status_code=303)
+        target = service.s.FRONTEND_URL or ""
+        return RedirectResponse(f"{target}/?{urlencode({'order': order})}", status_code=303)
 
     @app.get("/health")
     async def health():
@@ -150,6 +152,18 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return await shopper.chat(body.session_id, body.message)
+
+    @app.get("/api/chat/{session_id}/steps")
+    async def chat_steps(session_id: str, since: int = 0):
+        """აგენტის ნაბიჯები ცოცხლად: ფრონტი POST /api/chat-ის პარალელურად წამში ერთხელ კითხულობს."""
+        if not shopper:
+            raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
+        return shopper.steps_since(session_id, max(since, 0))
+
+    @app.get("/api/products/compare")
+    async def compare(query: str = "", max_price: Optional[float] = None):
+        """ორივე მაღაზია ერთ სიაში: განცხადებული vs რეალური ფასდაკლება. LLM არ სჭირდება."""
+        return await service.compare_products(query, max_price)
 
     @app.get("/api/mandates/{mandate_id}")
     async def get_mandate(mandate_id: str):
@@ -236,6 +250,14 @@ def create_app(service: Daraji, shopper: Optional[Shopper], *, run_background: b
         return {"chain_ok": ok, "broken_at": broken, "entries": service.audit.entries(order_id)}
 
     # --- დემოს ღილაკები ---
+    @app.post("/api/demo/reset")
+    async def demo_reset():
+        """დემოს თავიდან დაწყება. ძველი შეკვეთები და audit ძველ schema-ში რჩება (არაფერი იშლება)."""
+        result = await service.demo_reset()
+        if shopper:
+            shopper.sessions.clear()
+        return result
+
     @app.post("/api/demo/orders/{order_id}/deliver")
     async def demo_deliver(order_id: str, body: DeliverIn):
         return order_view(await service.demo_deliver(order_id, body.damaged))

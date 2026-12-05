@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from agent.llm import LLM, LLMError
@@ -70,6 +70,55 @@ TOOLS: list[dict] = [
 ]
 
 
+MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
+
+
+def step_label(name: str, args: dict, out: Any) -> str:
+    """ნაბიჯის ქართული წარწერა UI-სთვის. out=None → მიმდინარე ნაბიჯი, თორემ შედეგი."""
+    m = MERCHANT_KA.get(args.get("merchant_id", ""), args.get("merchant_id", ""))
+    err = out.get("error") if isinstance(out, dict) and out.get("ok") is False else None
+    if name == "propose_mandate":
+        if out is None:
+            return f"ვადგენ მანდატს: {args.get('max_amount')} ₾-მდე, {args.get('deadline')}-მდე"
+        return f"ვერ შედგა: {err}" if err else "მანდატი მზადაა, დაადასტურე ეკრანზე"
+    if name == "search_products":
+        if out is None:
+            return f"ვეძებ ორივე მაღაზიაში: „{args.get('query', '')}“"
+        if err:
+            return f"ძიება ვერ მოხერხდა: {err}"
+        items = out.get("items", [])
+        fake = [i for i in items if i.get("discount_honest") is False]
+        tail = f"; {len(fake)}-ზე ფასდაკლება გაბერილია" if fake else ""
+        return f"ნაპოვნია {len(items)} პროდუქტი{tail}"
+    if name == "get_product":
+        if out is None:
+            return f"ვამოწმებ {args.get('product_id')}-ს ({m})"
+        if err:
+            return f"ვერ მოიძებნა: {err}"
+        return ("აღწერა დაიბლოკა: აგენტისთვის მიწერილი ინსტრუქცია ან ზეწოლაა"
+                if out.get("description_quarantined") else "დეტალები მიღებულია")
+    if name == "reserve":
+        if out is None:
+            return f"ვჯავშნი {args.get('product_id')}-ს ({m}): ასე მოწმდება მარაგი"
+        if err == "OUT_OF_STOCK":
+            return f"მარაგი არ არის: {m} საიტზე სხვას წერს"
+        return f"ვერ დაიჯავშნა: {err}" if err else "დაჯავშნილია, მარაგი დადასტურდა"
+    if name == "create_checkout":
+        if out is None:
+            return f"ვითხოვ ხელმოწერილ checkout-ს ({m})"
+        return f"ვერ შეიქმნა: {err}" if err else f"checkout მზადაა: {out.get('total')} ₾"
+    if name == "request_purchase":
+        if out is None:
+            return "Policy engine ამოწმებს წესებს P1–P10"
+        if err:
+            return f"ყიდვა ვერ მოხერხდა: {err}"
+        verdict = {"ALLOW": "დაშვებულია: თანხა დაიბლოკება TBC-ზე",
+                   "NEEDS_APPROVAL": "საჭიროა შენი თანხმობა", "DENY": "უარყოფილია"}[out["outcome"]]
+        rules_failed = ", ".join(out.get("failed_rules") or [])
+        return f"{verdict}" + (f" ({rules_failed})" if rules_failed else "")
+    return name
+
+
 @dataclass
 class Session:
     session_id: str
@@ -77,6 +126,9 @@ class Session:
     mandate_id: Optional[str] = None
     checkouts: dict[str, dict] = field(default_factory=dict)     # checkout_id -> {merchant_id, jwt}
     events: list[dict] = field(default_factory=list)             # UI-სთვის: mandate_draft, decision, ...
+    steps: list[dict] = field(default_factory=list)              # ცოცხალი ნაბიჯები: GET /api/chat/{id}/steps
+    busy: bool = False
+    turn: int = 0
 
 
 class Shopper:
@@ -90,6 +142,17 @@ class Shopper:
 
     async def chat(self, session_id: str, user_text: str) -> dict:
         s = self.session(session_id)
+        if s.busy:
+            return {"reply": "აგენტი ჯერ წინა შეტყობინებას ამუშავებს. ცოტა ხანში სცადე.", "events": [],
+                    "error": True, "busy": True}
+        s.busy = True
+        s.turn += 1
+        try:
+            return await self._chat(s, session_id, user_text)
+        finally:
+            s.busy = False
+
+    async def _chat(self, s: Session, session_id: str, user_text: str) -> dict:
         s.events = []
         start_len = len(s.messages)
         s.messages.append({"role": "user", "content": f"[დღეს არის {date.today().isoformat()}]\n{user_text}"})
@@ -107,7 +170,9 @@ class Shopper:
                 break
             results = []
             for tu in tool_uses:
+                step = self._step_start(s, tu.name, tu.input)
                 out = await self._run_tool(s, tu.name, tu.input)
+                self._step_done(step, tu.name, tu.input, out)
                 self.service.audit.append(None, "shopper", f"tool:{tu.name}",
                                           {"session": session_id, "input": tu.input,
                                            "ok": out.get("ok", True) if isinstance(out, dict) else True})
@@ -119,7 +184,27 @@ class Shopper:
             self.service.audit.append(None, "shopper", "loop_limit", {"session": session_id, "steps": MAX_STEPS})
             reply = (reply + "\n\n" if reply else "") + "შევჩერდი: ნაბიჯების ლიმიტი ამოიწურა. საქმეს ადამიანს გადავცემ."
             s.events.append({"type": "loop_limit"})
-        return {"reply": reply, "events": s.events, "mandate_id": s.mandate_id}
+        return {"reply": reply, "events": s.events, "mandate_id": s.mandate_id,
+                "steps": [x for x in s.steps if x["turn"] == s.turn]}
+
+    def steps_since(self, session_id: str, since: int = 0) -> dict:
+        s = self.session(session_id)
+        return {"steps": s.steps[since:], "next": len(s.steps), "busy": s.busy, "turn": s.turn}
+
+    # --- ცოცხალი ნაბიჯები (F05) ------------------------------------------------
+
+    def _step_start(self, s: Session, name: str, args: dict) -> dict:
+        step = {"i": len(s.steps), "turn": s.turn, "tool": name, "status": "running",
+                "label_ka": step_label(name, args, None), "result_ka": None,
+                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        s.steps.append(step)
+        return step
+
+    @staticmethod
+    def _step_done(step: dict, name: str, args: dict, out: Any) -> None:
+        ok = not (isinstance(out, dict) and out.get("ok") is False)
+        step["status"] = "done" if ok else "error"
+        step["result_ka"] = step_label(name, args, out)
 
     # --- tools ---------------------------------------------------------------
 
@@ -144,15 +229,14 @@ class Shopper:
                 "terms": terms.model_dump(mode="json")}
 
     async def _t_search_products(self, s: Session, query: str, max_price: Optional[float] = None) -> dict:
-        out = {}
-        for mid in self.service.merchants:
-            if mid in self.service.gateway.blocked_merchants:
-                out[mid] = {"ok": False, "error": "მაღაზია ამ სესიაში დაბლოკილია (P8)"}
-                continue
-            args = {"query": query} | ({"max_price": max_price} if max_price is not None else {})
-            res = await self.service.merchant_call(mid, "search_products", args)
-            out[mid] = res.get("products", res)
-        return {"ok": True, "results": out}
+        """სტრუქტურირებული ველები + რეალური ფასდაკლება, რომელიც ჩვენ დავთვალეთ (მაღაზიის ტექსტი არა)."""
+        cmp = await self.service.compare_products(query, max_price)
+        s.events.append({"type": "comparison", **cmp})
+        keep = ("merchant_id", "product_id", "name", "price", "old_price", "claimed_discount_pct",
+                "real_discount_pct", "discount_honest", "in_stock_claimed", "delivery_days", "promo_id")
+        return {"ok": True, "items": [{k: it[k] for k in keep} for it in cmp["items"]],
+                "blocked_merchants": cmp["blocked_merchants"],
+                "note": "in_stock_claimed მაღაზიის განცხადებაა; მარაგი მხოლოდ reserve-ით დასტურდება"}
 
     async def _t_get_product(self, s: Session, merchant_id: str, product_id: str) -> dict:
         res = await self.service.merchant_call(merchant_id, "get_product", {"product_id": product_id})

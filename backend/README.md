@@ -8,7 +8,7 @@ Python 3.11+, FastAPI, uv, Postgres (Supabase). AI აგენტი აქც�
 ```bash
 cd backend
 uv sync                                  # Python-ის გარემო და დამოკიდებულებები
-cp .env.example .env                     # ჩაწერე DATABASE_URL და LLM_API_KEY
+cp .env.example .env                     # ჩაწერე DATABASE_URL, LLM_API_KEY და FRONTEND_URL
 ./run.sh                                 # 8200 TBC-ემულატორი, 8101/8102 მაღაზიები, 8000 orchestrator
 ```
 
@@ -24,7 +24,7 @@ docker run -d --name daraji-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=dara
 
 | ბრძანება | რას ამოწმებს | რა სჭირდება |
 | --- | --- | --- |
-| `uv run pytest` | 104 ტესტი: T1–T12, P1–P10, settlement, audit, ბაზა, კონფიგი, ფილტრი | Postgres (`TEST_DATABASE_URL`) |
+| `uv run pytest` | 124 ტესტი: T1–T12, P1–P10, settlement, audit, ბაზა, კონფიგი, ფილტრი | Postgres (`TEST_DATABASE_URL`) |
 | `./smoke.sh` | მთელი ჯაჭვი რეალურ პროცესებზე, LLM-ის გარეშე; ცალკე schema, ბოლოს იშლება | Postgres |
 | `uv run python -m scripts.check_tbc --auto` | TBC-ის ჩეკლისტი ემულატორზე | `./run.sh` |
 | `uv run python -m scripts.check_tbc` | იგივე ჩეკლისტი sandbox-ზე: approval_url-ს ბეჭდავს | sandbox-ის გასაღებები `.env`-ში |
@@ -83,6 +83,8 @@ LLM-ს ფულზე წვდომა არ აქვს. Shopper ქა�
 | მეთოდი | გზა | რას აკეთებს |
 | --- | --- | --- |
 | POST | `/api/chat` `{session_id, message}` | Shopper. აბრუნებს `reply`, `events` (`mandate_draft`, `out_of_stock`, `decision`, `loop_limit`) |
+| GET | `/api/chat/{session_id}/steps?since=N` | აგენტის ნაბიჯები ცოცხლად (`label_ka`, `status`: running/done/error, `busy`). ფრონტი POST /api/chat-ის პარალელურად წამში ერთხელ კითხულობს |
+| GET | `/api/products/compare?query=&max_price=` | ორივე მაღაზია: ფასი, `claimed_discount_pct`, `real_discount_pct`, `discount_honest`. LLM არ სჭირდება |
 | POST | `/api/mandates/{id}/confirm` `{terms?}` | მომხმარებელი ხელს აწერს მანდატს |
 | POST | `/api/mandates` | მანდატი აგენტის გარეშე (სარეზერვო) |
 | POST | `/api/purchase` `{mandate_id, merchant_id, product_id}` | ყიდვა LLM-ის გარეშე (სარეზერვო დემო) |
@@ -94,6 +96,12 @@ LLM-ს ფულზე წვდომა არ აქვს. Shopper ქა�
 | POST | `/api/orders/{id}/human` `{action, amount?}` | ადამიანის კონსოლი: `capture_full`, `capture_partial`, `release` |
 | GET | `/api/orders/{id}/bundle` | მტკიცებულებების პაკეტი + `verify_bundle` |
 | GET | `/api/audit?order_id=` | audit log + `chain_ok` |
+| POST | `/api/demo/reset` | დემო თავიდან: ახალი schema, მაღაზიების მარაგი აღდგება. ძველი შეკვეთები და audit არ იშლება; ახალი ჯაჭვი ძველის ბოლო ჰეშს ებმის. გამორთვა: `DEMO_RESET_ENABLED=false` |
 | POST | `/api/demo/orders/{id}/deliver` `{damaged}` | დემოს ღილაკი: ჩაბარება |
 | POST | `/api/demo/orders/{id}/fast-forward` `{timer}` | `auto_capture` (24 სთ) ან `hold_expiry` (7 დღე) |
 | POST | `/payments/tbc/callback` | TBC callback; სტატუსს GET-ით ვკითხულობთ |
+| GET | `/ui/return?order=` | TBC-დან დაბრუნება: სტატუსს ამოწმებს და გადაამისამართებს `FRONTEND_URL/?order=...`-ზე |
+
+ფრონტი (Vite) ყველაფერს `/api`-ით იძახებს proxy-ით `:8000`-ზე, ამიტომ CORS საჭირო არ არის.
+`/api/chat`-ის `events`: `mandate_draft`, `comparison` (იგივე ველები, რაც `/api/products/compare`), `out_of_stock`,
+`decision` (`order_id`, `outcome`, `failed_rules`, `reasons_ka`, `approval_url`), `loop_limit`.

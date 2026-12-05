@@ -82,5 +82,11 @@ def demo_set_status(order_id: str, status: str, damaged: bool = False) -> dict:
     return core.demo_set_status(order_id, status, damaged)
 
 
+@mcp.tool()
+def demo_reset() -> dict:
+    """დემოს reset: მარაგი და შეკვეთები თავიდან. აგენტს არ მიეწოდება."""
+    return core.demo_reset()
+
+
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")
