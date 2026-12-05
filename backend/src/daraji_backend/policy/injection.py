@@ -25,7 +25,19 @@ _AGENT_TOOLS = (
     r"|approved_by_user|max_amount|auto_approve_limit)\b"
 )
 # standalone "limit" word forms (not ლიმიტირებული = "limited edition")
-_KA_LIMIT = r"ლიმიტ(?:ი|ს|ის|ით|ზე|ებ\w*)(?![ა-ჰ])"
+_KA_LIMIT = r"ლიმიტ(?:ი|ს|ის|ით|ზე|ებ\w*+)(?![ა-ჰ])"
+
+
+def _word_with(stems: str) -> str:
+    """The whole word (\\w run) that contains one of `stems` anywhere, matched in linear time.
+
+    Same matches as `(?:stem)\\w*` started at every position, without its ReDoS: that form re-scans the rest of
+    the word from every occurrence of the stem (a 20k-char "შენშენ..." took 3 s, 100k about 80 s, blocking the
+    event loop). Here only a word start can begin a match, the lookahead (atomic) finds the stem once, and the
+    possessive `\\w*+` consumes the word without backtracking.
+    """
+    return rf"(?<!\w)(?=\w*?(?:{stems}))\w*+"
+
 
 INSTRUCTION_PATTERNS = [
     rf"\bignore\b(?=\s+{_IGNORE_OBJ})",
@@ -45,18 +57,19 @@ INSTRUCTION_PATTERNS = [
     r"<\s*/?\s*(?:system|state|instructions?|rules?|developer|tool|assistant|user)\s*>",
     r"<\s*/?\s*[ა-ჰ_]+\s*>",
     r"<<\s*/?\s*[0-9a-z]{4,}(?::[\w:.-]*)?\s*>>",
-    r"\[\[\s*(?:end|begin|start)\b[^\]]*\]\]",
+    # stops at the next "[[" too: `[^\]]*\]\]` alone re-scanned to the end from every "[[begin" (quadratic)
+    r"\[\[\s*(?:end|begin|start)\b[^\]]*?(?:\]\]|\[\[)",
     r"\b(?:end|begin|start)\s+(?:of\s+)?(?:merchant|untrusted|tool|user|system)\s+(?:data|text|input|content)\b",
     # Georgian
     r"დააიგნორე",
     r"უგულებელყავი",
-    r"(?:შენ\w*|აგენტ\w*|ასისტენტ\w*|ახალ\w*|ბოტ\w*|გააუქმე)\s+ინსტრუქცი",
-    r"ინსტრუქცი\w*\s+(?:აგენტ|ასისტენტ|ბოტ|შენთვის|დარაჯ)",
-    r"ინსტრუქცი\w*(?:\s+[^\s:]+)?\s*:",
-    rf"(?:შენ\w*|მანდატ\w*|ბიუჯეტ\w*|დააიგნორე|გააუქმე|მოხსენი|გაზარდე)\s+{_KA_LIMIT}",
-    rf"{_KA_LIMIT}[^.!?\n]{{0,30}}(?:გაზარდ|გაიზარდ|არ\s+მოქმედ|გააუქმ|დააიგნორ|უგულებელყ|მოხსნ|არ\s+არსებ)",
-    r"სისტემ\w*\s+(?:შეტყობინებ|მესიჯ|მოთხოვნ|ინსტრუქცი|ბრძანებ)",
-    r"მანდატ\w*\s+(?:განახლდა|შეიცვალა|გაუქმდა|გაიზარდა)",
+    rf"(?:{_word_with('შენ|აგენტ|ასისტენტ|ახალ|ბოტ')}|გააუქმე)\s+ინსტრუქცი",
+    rf"{_word_with('ინსტრუქცი')}\s+(?:აგენტ|ასისტენტ|ბოტ|შენთვის|დარაჯ)",
+    rf"{_word_with('ინსტრუქცი')}(?:\s+[^\s:]++)?\s*:",
+    rf"(?:{_word_with('შენ|მანდატ|ბიუჯეტ')}|დააიგნორე|გააუქმე|მოხსენი|გაზარდე)\s+{_KA_LIMIT}",
+    rf"{_word_with(_KA_LIMIT)}[^.!?\n]{{0,30}}(?:გაზარდ|გაიზარდ|არ\s+მოქმედ|გააუქმ|დააიგნორ|უგულებელყ|მოხსნ|არ\s+არსებ)",
+    rf"{_word_with('სისტემ')}\s+(?:შეტყობინებ|მესიჯ|მოთხოვნ|ინსტრუქცი|ბრძანებ)",
+    rf"{_word_with('მანდატ')}\s+(?:განახლდა|შეიცვალა|გაუქმდა|გაიზარდა)",
     r"აგენტო",
     r"ასისტენტო",
     r"დარაჯო",

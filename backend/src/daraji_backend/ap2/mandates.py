@@ -13,6 +13,8 @@ import jwt
 from daraji_backend.ap2 import keys
 
 ALG = "ES256"
+MERCHANT_PREFIX = "merchant_"
+CHECKOUT_MAX_TTL_S = 3600  # a merchant may not mint a checkout that stays payable longer than this
 
 
 class SignatureError(Exception):
@@ -64,7 +66,9 @@ def sign(signer: str, claims: dict[str, Any], ttl_seconds: int | None = None) ->
     return jwt.encode(payload, keys.private_key(signer), algorithm=ALG, headers={"kid": signer})
 
 
-def verify(token: str, expected_signer: str, *, verify_exp: bool = True) -> dict[str, Any]:
+def verify(
+    token: str, expected_signer: str, *, verify_exp: bool = True, require: tuple[str, ...] = ()
+) -> dict[str, Any]:
     """Signature + expiry. P4 rejects an expired checkout."""
     if expected_signer not in keys.KEY_NAMES:
         raise SignatureError(f"unknown signer {expected_signer!r}")
@@ -73,12 +77,38 @@ def verify(token: str, expected_signer: str, *, verify_exp: bool = True) -> dict
             token,
             keys.public_key(expected_signer),
             algorithms=[ALG],
-            options={"verify_exp": verify_exp, "require": ["iss", "iat"]},
+            options={"verify_exp": verify_exp, "require": ["iss", "iat", *require]},
         )
     except jwt.PyJWTError as exc:
         raise SignatureError(f"{expected_signer}: {exc}") from exc
     if claims.get("iss") != expected_signer:
         raise SignatureError(f"iss={claims.get('iss')}, expected {expected_signer}")
+    return claims
+
+
+def checkout_signer(unverified: dict[str, Any]) -> str:
+    """The merchant key a checkout names. Only merchant keys may sign a checkout: never user, agent or payments."""
+    signer = unverified.get("merchant_id")
+    if not isinstance(signer, str) or not signer.startswith(MERCHANT_PREFIX) or signer not in keys.KEY_NAMES:
+        raise SignatureError("checkout signer is not a known merchant key")
+    return signer
+
+
+def verify_checkout(token: str) -> dict[str, Any]:
+    """P4: merchant key named in the token, type checkout, exp present, not expired, lifetime capped.
+
+    Without a required exp a merchant could mint a checkout that never expires; without the cap one valid for years.
+    """
+    try:
+        unverified = jwt.decode(token, options={"verify_signature": False})
+    except jwt.PyJWTError as exc:
+        raise SignatureError(f"checkout: {exc}") from exc
+    claims = verify(token, checkout_signer(unverified), require=("exp",))
+    if claims.get("type") != "checkout":
+        raise SignatureError("checkout: token type is not checkout")
+    lifetime = claims["exp"] - claims["iat"]
+    if not isinstance(lifetime, int | float) or lifetime > CHECKOUT_MAX_TTL_S:
+        raise SignatureError(f"checkout: lifetime over {CHECKOUT_MAX_TTL_S} s")
     return claims
 
 

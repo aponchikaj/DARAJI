@@ -13,6 +13,7 @@ numbers or values the user set in the mandate.
 from __future__ import annotations
 
 import json
+import math
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -20,12 +21,13 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from daraji_backend.contracts import CheckoutClaims, Decision, MandateTerms, RuleResult
+from daraji_backend.contracts import CheckoutClaims, CheckoutItem, Decision, MandateTerms, RuleResult
 from daraji_backend.policy.injection import normalize
 
 KILL_SWITCH_REASON_KA = "გადახდები დროებით შეჩერებულია (kill switch)"
 PRICE_HISTORY_PATH = Path(__file__).resolve().parent / "data" / "price_history.json"
 DISCOUNT_TOLERANCE_PTS = 10.0
+AMOUNT_TOLERANCE = 0.01  # GEL: the signed total must equal the sum of its lines to the tetri
 INTENT_PRICE_TOLERANCE_PCT = 15.0
 
 
@@ -150,17 +152,43 @@ def specific(keywords: frozenset[str]) -> frozenset[str]:
     return frozenset(k for k in keywords if not k.startswith("cat:"))
 
 
+def _amount_problem(terms: MandateTerms, checkout: CheckoutClaims) -> str:
+    """Why the signed amount cannot be compared with the mandate ("" when it can). Fixed text, no merchant strings.
+
+    A limit in GEL says nothing about a total in another currency; NaN/inf/negative/zero totals pass every `<=`
+    comparison or none; a total that differs from its lines lets P6/P12 judge one price while TBC charges another.
+    """
+    if checkout.currency != terms.currency:
+        return f"კალათის ვალუტა მანდატის ვალუტას ({terms.currency}) არ ემთხვევა"
+    if not checkout.items:
+        return "კალათა ცარიელია"
+    lines = [(i.qty, i.unit_price) for i in checkout.items]
+    if not math.isfinite(checkout.total) or checkout.total <= 0:
+        return "კალათის ჯამი არავალიდურია"
+    if any(q < 1 or not math.isfinite(p) or p < 0 for q, p in lines):
+        return "კალათის პოზიციის რაოდენობა ან ფასი არავალიდურია"
+    if abs(sum(q * p for q, p in lines) - checkout.total) > AMOUNT_TOLERANCE:
+        return f"კალათის ჯამი {checkout.total:.2f} ₾ პოზიციების ჯამს არ ემთხვევა"
+    return ""
+
+
 def evaluate_purchase(terms: MandateTerms, checkout: CheckoutClaims, ev: Evidence) -> Decision:
-    item = checkout.items[0]
     r: list[RuleResult] = []
 
     r.append(RuleResult(code="K1", ok=ev.payments_enabled, on_fail="DENY", reason_ka=KILL_SWITCH_REASON_KA))
+    amount_problem = _amount_problem(terms, checkout)
+    if not checkout.items:  # P5-P12 read the first line; an empty checkout is already denied by P1
+        checkout = checkout.model_copy(
+            update={"items": [CheckoutItem(product_id="", name="", category="", unit_price=0.0)]}
+        )
+    item = checkout.items[0]
     r.append(
         RuleResult(
             code="P1",
-            ok=checkout.total <= terms.max_amount,
+            ok=not amount_problem and checkout.total <= terms.max_amount,
             on_fail="DENY",
-            reason_ka=f"ფასი {checkout.total:.2f} ₾ აღემატება მანდატის ლიმიტს {terms.max_amount:.2f} ₾",
+            reason_ka=amount_problem
+            or f"ფასი {checkout.total:.2f} ₾ აღემატება მანდატის ლიმიტს {terms.max_amount:.2f} ₾",
         )
     )
     bad_cats = [i.category for i in checkout.items if i.category not in terms.categories]
@@ -189,12 +217,16 @@ def evaluate_purchase(terms: MandateTerms, checkout: CheckoutClaims, ev: Evidenc
             reason_ka="მაღაზიის ხელმოწერა არასწორია ან ვადაგასულია",  # detail goes to the audit, not here
         )
     )
+    # one reservation backs one product line: a second line would be paid for without any stock check
+    one_line = len(checkout.items) == 1
     r.append(
         RuleResult(
             code="P5",
-            ok=ev.reservation_active,
+            ok=ev.reservation_active and one_line,
             on_fail="DENY",
-            reason_ka="დაჯავშნა არ არსებობს ან ვადა გაუვიდა: მარაგი არ დადასტურდა",
+            reason_ka="დაჯავშნა არ არსებობს ან ვადა გაუვიდა: მარაგი არ დადასტურდა"
+            if one_line
+            else "კალათაში ერთზე მეტი პოზიციაა: დაჯავშნა მხოლოდ ერთს ფარავს",
         )
     )
 
@@ -310,13 +342,25 @@ def _cashback_ok(checkout: CheckoutClaims, ev: Evidence) -> tuple[bool, str]:
     promo = ev.promo_terms
     if not checkout.promo_id or not promo:
         return False, "მანდატი ქეშბექს ითხოვს, ამ შეკვეთას კი აქცია არ აქვს"
-    excluded = set(promo.get("excluded_categories") or [])
+    # promo terms are merchant data: anything malformed fails the rule (approval), never crashes it, and the
+    # reason shows parsed numbers and dates only, never the merchant's own strings
+    unreadable = "აქციის პირობები ვერ წავიკითხე: ქეშბექი ვერ დადასტურდა"
+    excluded = promo.get("excluded_categories") or []
+    if not isinstance(excluded, list):
+        return False, unreadable
     hit = [i.category for i in checkout.items if i.category in excluded]
     if hit:
         return False, "ქეშბექი ამ პროდუქტის კატეგორიაზე არ ვრცელდება (აქციის წვრილი ტექსტი)"
-    if checkout.total < float(promo.get("min_amount") or 0):
-        return False, f"ქეშბექისთვის მინიმუმია {promo['min_amount']} ₾"
-    valid_until = promo.get("valid_until")
-    if valid_until and date.fromisoformat(valid_until) < ev.today:
-        return False, f"აქციის ვადა გავიდა ({valid_until})"
+    try:
+        min_amount = float(promo.get("min_amount") or 0)
+        valid_until = promo.get("valid_until")
+        until = date.fromisoformat(valid_until) if valid_until else None
+    except (TypeError, ValueError):
+        return False, unreadable
+    if not math.isfinite(min_amount):
+        return False, unreadable
+    if checkout.total < min_amount:
+        return False, f"ქეშბექისთვის მინიმუმია {min_amount:.2f} ₾"
+    if until and until < ev.today:
+        return False, f"აქციის ვადა გავიდა ({until.isoformat()})"
     return True, ""

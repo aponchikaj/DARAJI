@@ -18,6 +18,22 @@ log = logging.getLogger("daraji.merchant_client")
 _UNSET: Any = object()
 
 
+ERROR_MAX_CHARS = 200
+
+
+def _error(text: str) -> dict:
+    """A merchant's error text reaches the agent and the UI: cap it and drop it when it fails the injection filter."""
+    from daraji_backend.policy import injection
+
+    text = text[:ERROR_MAX_CHARS]
+    return {"ok": False, "error": text if injection.scan(text).clean else "TOOL_ERROR"}
+
+
+def _answer(data: Any) -> dict:
+    """Callers read merchant answers with .get(): a list, string or number would crash them (e.g. the gateway)."""
+    return data if isinstance(data, dict) else {"ok": False, "error": "BAD_RESPONSE"}
+
+
 class MerchantClient(Protocol):
     async def call(self, tool: str, args: dict[str, Any]) -> dict: ...
 
@@ -88,15 +104,18 @@ class McpMerchantClient:
                         return dict(schema_pins.REFUSED)
                 result = await session.call_tool(tool, args)
         except Exception as exc:  # merchant unreachable: return an error to the agent instead of crashing
-            return {"ok": False, "error": f"MERCHANT_UNAVAILABLE: {type(exc).__name__}: {exc}"}
+            return _error(f"MERCHANT_UNAVAILABLE: {type(exc).__name__}: {exc}")
         if result.isError:
             text = next((c.text for c in result.content if getattr(c, "type", "") == "text"), "")
-            return {"ok": False, "error": text or "TOOL_ERROR"}
+            return _error(text or "TOOL_ERROR")
         if result.structuredContent:
             data = result.structuredContent
-            return data.get("result", data) if set(data) == {"result"} else data
+            return _answer(data.get("result", data) if set(data) == {"result"} else data)
         text = next((c.text for c in result.content if getattr(c, "type", "") == "text"), "{}")
-        return json.loads(text)
+        try:
+            return _answer(json.loads(text))
+        except ValueError:  # not JSON: the merchant's text is not passed on
+            return {"ok": False, "error": "BAD_RESPONSE"}
 
 
 class LocalMerchantClient:

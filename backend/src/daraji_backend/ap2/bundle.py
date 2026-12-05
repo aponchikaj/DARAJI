@@ -65,10 +65,24 @@ def verify_bundle(bundle: dict) -> dict:
             problems.append(f"{label}: {exc}")
             return None
 
-    om = check(bundle.get("open_mandate"), "user", "open_mandate")
+    def typed(claims: dict | None, want: str, label: str) -> dict | None:
+        # a validly signed token of another type (e.g. a checkout mandate offered as the payment mandate)
+        if claims is not None and claims.get("type") != want:
+            problems.append(f"{label}: token type is not {want}")
+            return None
+        return claims
+
+    om = typed(check(bundle.get("open_mandate"), "user", "open_mandate"), "open_mandate", "open_mandate")
     co_jwt = bundle.get("checkout_jwt")
-    unverified = mandates.jwt.decode(co_jwt, options={"verify_signature": False}) if co_jwt else {}
-    co = check(co_jwt, unverified.get("merchant_id", ""), "checkout_jwt")
+    co = None
+    if not co_jwt:
+        problems.append("checkout_jwt: missing")
+    else:
+        try:  # only a merchant key may sign a checkout (never user, agent or payments); garbage is a problem
+            signer = mandates.checkout_signer(mandates.jwt.decode(co_jwt, options={"verify_signature": False}))
+            co = typed(check(co_jwt, signer, "checkout_jwt"), "checkout", "checkout_jwt")
+        except (mandates.jwt.PyJWTError, mandates.SignatureError) as exc:
+            problems.append(f"checkout_jwt: {exc}")
     chash = mandates.checkout_hash(co_jwt) if co_jwt else None
 
     # once money moved (or receipts exist), both closed mandates are mandatory
@@ -79,22 +93,28 @@ def verify_bundle(bundle: dict) -> dict:
                 problems.append(f"{key}: missing although a payment exists")
 
     if bundle.get("checkout_mandate"):
-        cm = check(bundle["checkout_mandate"], "agent", "checkout_mandate")
+        cm = typed(
+            check(bundle["checkout_mandate"], "agent", "checkout_mandate"), "checkout_mandate", "checkout_mandate"
+        )
         if cm and cm.get("checkout_hash") != chash:
             problems.append("checkout_mandate: checkout_hash mismatch")
         if cm and om and cm.get("open_mandate_hash") != mandates.sha256_hex(bundle["open_mandate"]):
             problems.append("checkout_mandate: open_mandate_hash mismatch")
     pm = None
     if bundle.get("payment_mandate"):
-        pm = check(bundle["payment_mandate"], "agent", "payment_mandate")
+        pm = typed(check(bundle["payment_mandate"], "agent", "payment_mandate"), "payment_mandate", "payment_mandate")
         if pm and pm.get("checkout_hash") != chash:
             problems.append("payment_mandate: checkout_hash mismatch")
-        if pm and co and abs(pm.get("amount", 0) - co.get("total", -1)) > 0.001:
+        if pm and co and not _same_amount(pm.get("amount"), co.get("total")):
             problems.append("payment_mandate: amount differs from signed checkout")
+        if pm and co and pm.get("currency") != co.get("currency", "GEL"):
+            problems.append("payment_mandate: currency differs from signed checkout")
         if pm and co and pm.get("payee") != co.get("merchant_id"):
             problems.append("payment_mandate: payee differs from checkout merchant")
-    if om and co and co.get("total", 0) > om.get("max_amount", 0):
+    if om and co and not _within(co.get("total"), om.get("max_amount")):
         problems.append("checkout total exceeds open mandate max_amount")
+    if om and co and co.get("currency", "GEL") != om.get("currency", "GEL"):
+        problems.append("checkout currency differs from open mandate currency")
 
     ref = mandates.sha256_hex(bundle["payment_mandate"]) if bundle.get("payment_mandate") else None
     for i, r in enumerate(bundle.get("receipts") or []):
@@ -118,6 +138,22 @@ def verify_bundle(bundle: dict) -> dict:
     if warnings:  # key only present when something is flagged, keeps the existing response shape
         result["warnings"] = warnings
     return result
+
+
+def _num(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _same_amount(a: object, b: object) -> bool:
+    x, y = _num(a), _num(b)
+    return x is not None and y is not None and abs(x - y) <= 0.001
+
+
+def _within(total: object, limit: object) -> bool:
+    x, y = _num(total), _num(limit)
+    return x is not None and y is not None and 0 < x <= y + 0.001
 
 
 def _audit_head_problems(head: dict, entries: list[dict]) -> list[str]:

@@ -6,14 +6,17 @@ the gateway returns a result and the orchestrator turns it into a state.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
+
+import pydantic
 
 from daraji_backend import config
 from daraji_backend.agent import usage
 from daraji_backend.ap2 import mandates
 from daraji_backend.audit.log import AuditLog
-from daraji_backend.contracts import CheckoutClaims, Decision, OpenMandate, Order
+from daraji_backend.contracts import CheckoutClaims, Decision, MandateTerms, OpenMandate, Order
 from daraji_backend.payments.tbc import Payment, TbcClient, TbcError
 from daraji_backend.policy import injection, rules
 from daraji_backend.util.clock import today_tbilisi
@@ -26,6 +29,36 @@ class PaymentsDisabled(TbcError):
 
     def __init__(self, detail: str):
         super().__init__(403, {"title": "payments disabled", "detail": detail})
+
+
+class MalformedCheckout(ValueError):
+    """The checkout token is not a JWT or its payload is not a checkout: no order can be built from it."""
+
+
+def _dict(value: Any) -> dict:
+    """Merchant answers are untrusted: anything that is not an object counts as an empty answer."""
+    return value if isinstance(value, dict) else {}
+
+
+def open_mandate_problem(mandate: OpenMandate) -> str:
+    """ "" when the user's signed open mandate is valid, names this mandate and carries exactly its terms.
+
+    The rules read mandate.terms from the database; binding them to the signed JWT means a changed row
+    (limit, categories, deadline) cannot widen what the user signed.
+    """
+    try:
+        claims = mandates.verify(mandate.jwt or "", "user", require=("exp",))
+    except (mandates.SignatureError, FileNotFoundError, ValueError) as exc:
+        return str(exc)
+    if claims.get("type") != "open_mandate" or claims.get("mandate_id") != mandate.mandate_id:
+        return "open mandate: type or mandate_id differs"
+    try:
+        signed = MandateTerms.model_validate({k: claims[k] for k in MandateTerms.model_fields if k in claims})
+    except pydantic.ValidationError:
+        return "open mandate: signed terms unreadable"
+    if signed != mandate.terms:
+        return "open mandate: stored terms differ from the signed ones"
+    return ""
 
 
 class PolicyGateway:
@@ -76,30 +109,39 @@ class PolicyGateway:
         enabled = self.payments_enabled(payments_enabled)
         if not enabled:
             self.audit.append(order_id, "policy", "kill_switch", {"payments_enabled": False, "where": "evaluate"})
-        unverified = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
-        merchant_id = unverified.get("merchant_id", "")
+        claims = self.parse_checkout(checkout_jwt, order_id)
+        merchant_id = claims.merchant_id
         sig_ok, sig_err = True, ""
         try:
-            mandates.verify(checkout_jwt, merchant_id)
-            mandates.verify(mandate.jwt or "", "user")
+            mandates.verify_checkout(checkout_jwt)
         except (mandates.SignatureError, FileNotFoundError, ValueError) as exc:
             sig_ok, sig_err = False, str(exc)
-        claims = CheckoutClaims.model_validate(unverified)
-        item = claims.items[0]
+        if sig_ok and (problem := open_mandate_problem(mandate)):
+            sig_ok, sig_err = False, problem
+        # an empty checkout is denied by P1; the lookups below still need a line to ask about
+        item = claims.items[0] if claims.items else None
+        pid = item.product_id if item else ""
 
-        res = await self.merchant_call(merchant_id, "reservation_status", {"reservation_id": claims.reservation_id})
-        reservation_active = bool(res.get("active")) and res.get("product_id") == item.product_id
+        # independent merchant reads, concurrently (they used to be three sequential MCP round trips)
+        async def promo_terms() -> dict | None:
+            if not claims.promo_id:
+                return None
+            res = _dict(await self.merchant_call(merchant_id, "get_promo_terms", {"promo_id": claims.promo_id}))
+            return res if res.get("ok") else None
 
-        product = await self.merchant_call(merchant_id, "get_product", {"product_id": item.product_id})
-        promo = None
-        if claims.promo_id:
-            promo_res = await self.merchant_call(merchant_id, "get_promo_terms", {"promo_id": claims.promo_id})
-            promo = promo_res if promo_res.get("ok") else None
+        res, product, promo = await asyncio.gather(
+            self.merchant_call(merchant_id, "reservation_status", {"reservation_id": claims.reservation_id}),
+            self.merchant_call(merchant_id, "get_product", {"product_id": pid}),
+            promo_terms(),
+        )
+        res, product = _dict(res), _dict(product)
+        reservation_active = bool(item) and res.get("active") is True and res.get("product_id") == pid
+
         texts = [product.get("description"), (promo or {}).get("text")]
         hits: list[str] = []
         with usage.llm_context(order_id=order_id, purpose="classifier"):  # cost per order (llm_calls)
-            for t in texts:
-                hits += (await injection.scan_with_classifier(t, self.classifier)).hits
+            for result in await asyncio.gather(*(injection.scan_with_classifier(t, self.classifier) for t in texts)):
+                hits += result.hits
         # typed fields reach the agent and the UI too: a dirty name/model/color/category blocks the merchant
         hits += injection.typed_hits(product)
         for it in claims.items:
@@ -114,7 +156,7 @@ class PolicyGateway:
             promo_terms=promo,
             injection_hits=hits,
             active_payment_exists=has_active_payment,
-            price_history=rules.price_history(merchant_id, item.product_id),
+            price_history=rules.price_history(merchant_id, pid),
             today=today_tbilisi(),
             payments_enabled=enabled,
             spent_last_hour=spent_last_hour,
@@ -126,7 +168,7 @@ class PolicyGateway:
             intent_keywords=intent_keywords or None,
             # typed fields only (name, model, color, tags, category); the checkout line covers a failed lookup
             item_keywords=rules.item_keywords(product if product.get("ok") is not False else {})
-            | rules.item_keywords({"name": item.name, "category": item.category}),
+            | rules.item_keywords({"name": item.name, "category": item.category} if item else {}),
             cheapest_matching_price=cheapest_matching_price,
             intent_price_tolerance_pct=float(
                 getattr(self.settings, "INTENT_PRICE_TOLERANCE_PCT", rules.INTENT_PRICE_TOLERANCE_PCT)
@@ -160,6 +202,20 @@ class PolicyGateway:
         )
         return decision, claims
 
+    def parse_checkout(self, checkout_jwt: str, order_id: str) -> CheckoutClaims:
+        """Decode (unverified) and type the checkout; P4 checks the signature. Garbage -> MalformedCheckout."""
+        try:
+            unverified = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
+            return CheckoutClaims.model_validate(unverified)
+        except (mandates.jwt.PyJWTError, pydantic.ValidationError) as exc:
+            self.audit.append(
+                order_id,
+                "policy",
+                "checkout_malformed",
+                {"error": type(exc).__name__, "checkout_hash": mandates.checkout_hash(checkout_jwt)},
+            )
+            raise MalformedCheckout(type(exc).__name__) from exc
+
     # --- hold --------------------------------------------------------------------
 
     async def create_hold(self, order: Order, mandate: OpenMandate, *, payments_enabled: bool | None = None) -> Payment:
@@ -172,6 +228,9 @@ class PolicyGateway:
                 order.order_id, "policy", "kill_switch", {"payments_enabled": False, "where": "create_hold"}
             )
             raise PaymentsDisabled(rules.KILL_SWITCH_REASON_KA)
+        if order.pay_id:  # one order, one TBC payment: a second hold would authorize the money twice
+            self.audit.append(order.order_id, "policy", "hold_refused", {"reason": "order already has a payment"})
+            raise PaymentsDisabled("order already has a payment")
         human_present = order.decision is not None and order.decision.outcome == "NEEDS_APPROVAL"
         mode = "human_present" if human_present else "human_not_present"
         order.checkout_mandate_jwt = mandates.sign_checkout_mandate(order.checkout_jwt, mandate.jwt or "")

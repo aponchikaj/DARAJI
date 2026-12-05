@@ -6,7 +6,6 @@ Every money action goes through PolicyGateway; here we only handle states, timer
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -27,7 +26,7 @@ from daraji_backend.orchestrator.merchant_client import MerchantClient
 from daraji_backend.orchestrator.photos import PhotoStore, make_photo_store
 from daraji_backend.payments.tbc import Payment, TbcError
 from daraji_backend.policy import injection, rules, settlement
-from daraji_backend.policy.gateway import PolicyGateway
+from daraji_backend.policy.gateway import MalformedCheckout, PolicyGateway, open_mandate_problem
 
 
 def active_schema_file(s: Settings) -> Path:
@@ -196,19 +195,22 @@ class Daraji:
             spent_hour, spent_day = self._recent_spend()
             intent = rules.intent_keywords(mandate.terms.description_ka)
             cheapest = await self._cheapest_matching_price(mandate, intent, checkout_jwt, order_id)
-            decision, claims = await self.gateway.evaluate(
-                mandate,
-                checkout_jwt,
-                has_active_payment,
-                order_id,
-                payments_enabled=self.s.PAYMENTS_ENABLED,
-                spent_last_hour=spent_hour,
-                spent_last_day=spent_day,
-                max_spend_per_hour=self.s.MAX_SPEND_PER_HOUR,
-                max_spend_per_day=self.s.MAX_SPEND_PER_DAY,
-                intent_keywords=intent or None,
-                cheapest_matching_price=cheapest,
-            )
+            try:
+                decision, claims = await self.gateway.evaluate(
+                    mandate,
+                    checkout_jwt,
+                    has_active_payment,
+                    order_id,
+                    payments_enabled=self.s.PAYMENTS_ENABLED,
+                    spent_last_hour=spent_hour,
+                    spent_last_day=spent_day,
+                    max_spend_per_hour=self.s.MAX_SPEND_PER_HOUR,
+                    max_spend_per_day=self.s.MAX_SPEND_PER_DAY,
+                    intent_keywords=intent or None,
+                    cheapest_matching_price=cheapest,
+                )
+            except MalformedCheckout as exc:  # audited by the gateway; no order exists without readable claims
+                raise ServiceError("checkout ტოკენი არავალიდურია: შეკვეთა ვერ შეიქმნება") from exc
             now = self.clock()
             order = Order(
                 order_id=order_id,
@@ -251,6 +253,7 @@ class Daraji:
             claims = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
             total = float(claims.get("total") or 0)
             found = await self.compare_products("", mandate.terms.max_amount)
+            candidates = []
             for it in found["items"]:  # sorted by price
                 if total and it["price"] >= total:
                     break
@@ -258,8 +261,16 @@ class Daraji:
                     continue
                 if it.get("in_stock_claimed") is False or it.get("discount_honest") is False:
                     continue
-                product = await self.merchant_call(it["merchant_id"], "get_product", {"product_id": it["product_id"]})
-                if product.get("ok") is False:
+                candidates.append(it)
+            # one concurrent round of reads instead of one MCP round trip per cheaper item (held under the lock)
+            products = await asyncio.gather(
+                *(
+                    self.merchant_call(it["merchant_id"], "get_product", {"product_id": it["product_id"]})
+                    for it in candidates
+                )
+            )
+            for it, product in zip(candidates, products, strict=True):  # still cheapest first
+                if not isinstance(product, dict) or product.get("ok") is False:
                     continue
                 if want <= rules.item_keywords(product):
                     return float(it["price"])
@@ -302,11 +313,61 @@ class Daraji:
             res = await self.merchant_call(
                 order.merchant_id, "reservation_status", {"reservation_id": order.checkout.reservation_id}
             )
-            if not res.get("active"):
+            item = order.checkout.items[0] if order.checkout.items else None
+            if (
+                not isinstance(res, dict)
+                or res.get("active") is not True
+                or res.get("product_id") != getattr(item, "product_id", None)
+            ):
                 self._move(order, S.DENIED, "policy", "reservation expired while waiting for approval")
                 raise ServiceError("დაჯავშნის ვადა გავიდა დადასტურების ლოდინში. აგენტი ხელახლა დაჯავშნის.")
+            # A human may waive NEEDS_APPROVAL rules only. DENY rules that can change while the order waited are
+            # checked again: the mandate (closed, expired, terms changed), the checkout (expired) and V1 (other
+            # mandates may have spent in the meantime). K1 is re-checked in create_hold.
+            if failed := self._approval_recheck(order, mandate):
+                for code, detail in failed:
+                    self.audit.append(
+                        order_id,
+                        "policy",
+                        "rule_failed",
+                        {"rule": code, "on_fail": "DENY", "at": "approve", "detail": detail},
+                    )
+                self._move(order, S.DENIED, "policy", ", ".join(c for c, _ in failed) + " at approval")
+                await self._release_reservation(order)
+                raise ServiceError(
+                    "დადასტურების დროს პოლიტიკის წესი დაირღვა ("
+                    + ", ".join(c for c, _ in failed)
+                    + "): შეკვეთა უარყოფილია"
+                )
             await self._create_hold(order, mandate)
             return order
+
+    def _approval_recheck(self, order: Order, mandate: OpenMandate | None) -> list[tuple[str, str]]:
+        """[(rule, detail)] of DENY rules that no longer hold for an order waiting in APPROVAL_PENDING."""
+        failed: list[tuple[str, str]] = []
+        if mandate is None or mandate.status != "active":
+            failed.append(("P4", "mandate missing or not active"))
+        elif problem := open_mandate_problem(mandate):
+            failed.append(("P4", problem))
+        try:
+            mandates.verify_checkout(order.checkout_jwt)
+        except (mandates.SignatureError, FileNotFoundError, ValueError) as exc:
+            failed.append(("P4", f"checkout: {exc}"))
+        hour, day = self._recent_spend()
+        ok, _ = rules._velocity_ok(
+            order.total,
+            rules.Evidence(
+                signature_ok=True,
+                today=self.clock().date(),
+                spent_last_hour=hour,
+                spent_last_day=day,
+                max_spend_per_hour=self.s.MAX_SPEND_PER_HOUR,
+                max_spend_per_day=self.s.MAX_SPEND_PER_DAY,
+            ),
+        )
+        if not ok:
+            failed.append(("V1", f"spent hour={hour} day={day} + {order.total}"))
+        return failed
 
     async def human_deny(self, order_id: str) -> Order:
         async with self._lock:
@@ -431,13 +492,20 @@ class Daraji:
             stored = []  # files first: the store may be a network call, which must not sit inside a transaction
             hashes, exif_notes = [], []  # AI-59 perceptual hashes, AI-61 EXIF soft notes (audit only)
             earlier = self.db.other_phashes(order_id)
-            catalog = photo_checks.catalog_phashes()
+            catalog = await asyncio.to_thread(photo_checks.catalog_phashes)
+            checked = []  # photos with their real media type: what the Inspector receives
             for data, media_type in photos:
-                digest = hashlib.sha256(data).hexdigest()
+                # hashing/decoding an 8 MB image and the store (Cloudinary = blocking HTTP) run in a worker
+                # thread: on the event loop they would stall every request, callback and SSE stream meanwhile
+                digest, sniffed, ph, note = await asyncio.to_thread(
+                    photo_checks.analyze, data, order.delivered_at, self.clock()
+                )
+                media_type = sniffed or media_type  # the bytes decide, not the client's Content-Type
+                checked.append((data, media_type))
                 others = [o for o in self.db.photo_orders(digest) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
-                if ph := photo_checks.dhash(data):  # None for undecodable bytes (demo marker files): no signal
+                if ph:  # None for undecodable bytes (demo marker files): no signal
                     hashes.append((digest, ph))
                     near = [o for o, h in earlier if photo_checks.hamming(ph, h) <= photo_checks.PHASH_MAX_DISTANCE]
                     if near and near[0] not in others:
@@ -447,10 +515,10 @@ class Daraji:
                     ]
                     if reused:
                         signals.append(f"catalog_photo_reuse:{reused[0]}")
-                if note := photo_checks.exif_note(data, order.delivered_at, self.clock()):
+                if note:
                     exif_notes.append({"sha256": digest} | note)
                 ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
-                stored.append((digest, self.photo_store.save(order_id, digest, ext, data)))
+                stored.append((digest, await asyncio.to_thread(self.photo_store.save, order_id, digest, ext, data)))
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
             order.inspection_attempts += 1
             with self.db.transaction():  # photo rows + state change + audit entry: one commit, one round trip
@@ -475,7 +543,7 @@ class Daraji:
                 for note in exif_notes:  # soft hint for the human reviewer: never a fraud signal
                     self.audit.append(order_id, "orchestrator", "photo_exif_note", note)
 
-            verdict = await self._inspect(order, photos)
+            verdict = await self._inspect(order, checked)
             if verdict is None:
                 action = SettlementAction(
                     kind="human_review", reasons_ka=["Inspector-მა ორჯერ არავალიდური პასუხი დააბრუნა"]
@@ -503,10 +571,9 @@ class Daraji:
             try:
                 with usage.llm_context(order_id=order.order_id, purpose="inspector"):  # AI-49 llm_calls rows
                     verdict = await self.inspector.inspect(order, photos)
-            except InvalidVerdict as exc:
-                self.audit.append(
-                    order.order_id, "inspector", "verdict_invalid", {"attempt": attempt, "error": str(exc)}
-                )
+            except Exception as exc:  # noqa: BLE001 - any Inspector failure: retry once, then a human (never stuck)
+                error = str(exc) if isinstance(exc, InvalidVerdict) else f"{type(exc).__name__}: {exc}"[:300]
+                self.audit.append(order.order_id, "inspector", "verdict_invalid", {"attempt": attempt, "error": error})
                 continue
             order.verdict = verdict
             flags = getattr(self.inspector, "last_meta", {}).get("flags") or []  # AI-60: e.g. photo_text_instruction
@@ -529,7 +596,7 @@ class Daraji:
     async def answer_offer(self, order_id: str, accept: bool) -> Order:
         async with self._lock:
             order = self._order(order_id)
-            if order.pending_offer is None:
+            if order.pending_offer is None or order.state != S.INSPECTING:
                 raise ServiceError("ფასდაკლების შეთავაზება არ არის")
             amount = order.pending_offer
             self.audit.append(order_id, "human", "offer_answer", {"accept": accept, "amount": amount})
@@ -549,6 +616,8 @@ class Daraji:
             kinds = {"capture_full": "capture_full", "capture_partial": "capture_partial", "release": "release"}
             if action not in kinds:
                 raise ServiceError("action: capture_full | capture_partial | release")
+            if action == "capture_partial" and amount is not None:
+                amount = round(amount, 2)  # TBC amounts are in tetri; never send (or record) a third decimal
             if action == "capture_partial" and (amount is None or not 0 < amount < order.total):
                 raise ServiceError(f"ნაწილობრივი თანხა უნდა იყოს 0-სა და {order.total:.2f}-ს შორის")
             self.audit.append(order_id, "human", "human_decision", {"action": action, "amount": amount})
@@ -579,6 +648,15 @@ class Daraji:
                 order.pending_offer = None
                 self._move(order, S.CAPTURED, actor, "; ".join(action.reasons_ka))
             elif action.kind == "capture_partial":
+                if captured_already and not self._charged_up_front(order):
+                    # Succeeded without a preAuth-less hold: a completion whose answer (and amount) was lost.
+                    # A refund now would take the discount twice; a human checks TBC instead.
+                    order.warning = (
+                        "TBC: Succeeded, მაგრამ დაჭერა preAuth იყო; დასრულებული თანხა უცნობია. "
+                        "ხელახალი ჩამოჭრა/დაბრუნება შეჩერდა, შეამოწმე TBC-ში"
+                    )
+                    self.db.save_order(order)
+                    raise ServiceError(order.warning, 409)
                 if captured_already:
                     # an earlier refund whose answer was lost may already be done: look before refunding again
                     payment = await self.gateway.sync_payment(order, "pre_refund")
@@ -599,6 +677,7 @@ class Daraji:
                 self._move(order, S.PARTIAL_CAPTURED, actor, f"captured {action.amount:.2f}")
             elif action.kind == "release":
                 await self.gateway.release(order, actor)
+                order.pending_offer = None  # an offer cannot outlive the hold it was about
                 self._move(order, S.RELEASED, actor, "; ".join(action.reasons_ka))
             elif action.kind == "human_review":
                 self._move(order, S.HUMAN_REVIEW, actor, "; ".join(action.reasons_ka))
@@ -616,6 +695,11 @@ class Daraji:
             order.warning = f"{action.kind} ჩავარდა: {exc}"
             self.db.save_order(order)
             raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502) from exc
+
+    @staticmethod
+    def _charged_up_front(order: Order) -> bool:
+        """Sandbox without preAuth: the hold itself came back Succeeded (money taken at once, refund to settle)."""
+        return any(h.get("to") == S.HELD.value and h.get("reason") == "TBC Succeeded" for h in order.history)
 
     def _refund_found(self, order: Order, payment: Payment, action: SettlementAction, actor: str) -> bool:
         """No preAuth: TBC already shows this order's discount refund -> record it and settle. True if settled."""
@@ -668,6 +752,7 @@ class Daraji:
             )
             return True
         if action.kind == "release" and payment.status in ("Returned", "Cancelled", "Canceled", "Expired"):
+            order.pending_offer = None
             self._move(order, S.RELEASED, actor, "released (reconciled after network error)")
             return True
         return False
@@ -778,19 +863,41 @@ class Daraji:
         passed to the merchants only when given (old merchants keep working). A product whose name or
         category fails the injection filter is listed with a placeholder name, never the raw text.
         """
+        import math
+
         items, blocked, errors = [], [], {}
         found: list[tuple[str, dict]] = []
+
+        async def call(mid: str, tool: str, args: dict) -> dict:
+            try:
+                res = await self.merchant_call(mid, tool, args)
+            except Exception as exc:  # one broken merchant must not sink the comparison
+                return {"ok": False, "error": f"MERCHANT_UNAVAILABLE: {type(exc).__name__}"}
+            return res if isinstance(res, dict) else {"ok": False, "error": "BAD_RESPONSE"}
+
+        def usable(p: Any) -> bool:  # typed numbers we sort and compute on; max_price enforced here too
+            price = p.get("price") if isinstance(p, dict) else None
+            if not isinstance(p, dict) or not isinstance(p.get("id"), str) or isinstance(price, bool):
+                return False
+            if not isinstance(price, int | float) or not math.isfinite(price):
+                return False
+            return max_price is None or price <= max_price
+
+        asked = []
         for mid in self.merchants:
             if mid in self.gateway.blocked_merchants:
                 blocked.append(mid)
                 continue
-            args = {"query": query} | ({"max_price": max_price} if max_price is not None else {})
-            args |= {k: v for k, v in (("category", category), ("color", color)) if v}
-            res = await self.merchant_call(mid, "search_products", args)
+            asked.append(mid)
+        args = {"query": query} | ({"max_price": max_price} if max_price is not None else {})
+        args |= {k: v for k, v in (("category", category), ("color", color)) if v}
+        results = await asyncio.gather(*(call(mid, "search_products", args) for mid in asked))  # one round trip
+        for mid, res in zip(asked, results, strict=True):
             if res.get("ok") is False:
                 errors[mid] = res.get("error")
                 continue
-            found += [(mid, p) for p in res.get("products", [])]
+            products = res.get("products")
+            found += [(mid, p) for p in products if usable(p)] if isinstance(products, list) else []
         retriever = getattr(self, "retriever", None)  # set by the app when SEARCH_MODE=hybrid (AI-34)
         if self.s.SEARCH_MODE == "hybrid" and retriever is not None:
             # Products the lexical search missed, read live from the merchant and reduced to the typed summary
@@ -803,15 +910,20 @@ class Daraji:
             except Exception as exc:  # Postgres or embedding API down
                 self.audit.append(None, "retrieval", "fallback", {"reason": type(exc).__name__})
                 fused = None
-            for mid, pid in pick_extras(fused or [], lexical):
-                if mid not in self.merchants or mid in blocked or mid in errors:
+            extras = [
+                (mid, pid)
+                for mid, pid in pick_extras(fused or [], lexical)
+                if mid in self.merchants and mid not in blocked and mid not in errors
+            ]
+            details = await asyncio.gather(*(call(mid, "get_product", {"product_id": pid}) for mid, pid in extras))
+            for (mid, pid), res in zip(extras, details, strict=True):
+                if res.get("ok") is False or res.get("id") != pid or not usable(res):
                     continue
-                res = await self.merchant_call(mid, "get_product", {"product_id": pid})
-                if res.get("ok") is False or res.get("id") != pid or not isinstance(res.get("price"), int | float):
-                    continue
-                if max_price is None or res["price"] <= max_price:
-                    found.append((mid, {k: res.get(k) for k in SUMMARY_KEYS}))
+                found.append((mid, {k: res.get(k) for k in SUMMARY_KEYS}))
         for mid, p in found:
+            old = p.get("old_price")
+            if isinstance(old, bool) or not isinstance(old, int | float) or not math.isfinite(old) or old <= 0:
+                p = p | {"old_price": None}  # a non-numeric old price claims no discount (and must not crash)
             history = rules.price_history(mid, p["id"])
             claimed, real, median = rules.real_discount(p["price"], p.get("old_price"), history)
             honest = (
