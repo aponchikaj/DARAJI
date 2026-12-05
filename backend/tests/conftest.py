@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from daraji_backend import config  # noqa: E402
+from tests.dbguard import is_local_db  # noqa: E402
 
 # Tests never read the developer's backend/.env or .env.local (real keys must not reach tests or other providers).
 config.Settings.model_config["env_file"] = None
@@ -24,6 +25,11 @@ for _field, _value in config.Settings(_env_file=None).model_dump().items():
 TEST_DATABASE_URL = (
     os.environ.get("TEST_DATABASE_URL") or config.Settings(_env_file=None).DATABASE_URL
 )  # local `supabase start`
+if not is_local_db(TEST_DATABASE_URL) and os.environ.get("ALLOW_REMOTE_TEST_DB") != "1":
+    raise pytest.UsageError(
+        "TEST_DATABASE_URL is not local. Tests create and drop schemas; "
+        "set ALLOW_REMOTE_TEST_DB=1 only for a throwaway database."
+    )
 
 
 @pytest.fixture
