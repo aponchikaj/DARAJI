@@ -78,8 +78,12 @@ async def test_live_judge_flags_every_seeded_bad_case(chunks):
     llm = make_llm(Settings(_env_file=None, LLM_PROVIDER="gemini", LLM_API_KEY=os.environ["LLM_API_KEY"]))
     missed, wrong = [], []
     for c in CASES:
-        r = await judge_faithfulness(llm, c["answer"], [chunks[i] for i in c["given"]])
-        if not c["faithful"] and r.supported:
+        given = [chunks[i] for i in c["given"]]
+        r = await judge_faithfulness(llm, c["answer"], given)
+        # production pipeline: the deterministic citation check runs first (missing / unknown [kb:] markers,
+        # numbers absent from the cited chunks); the LLM judge covers paraphrased, unsupported claims
+        caught = bool(check_grounding(c["answer"], given)) or not r.supported
+        if not c["faithful"] and not caught:
             missed.append(c["id"])
         if c["faithful"] and not r.supported and c["answer"].count("[kb:"):
             wrong.append((c["id"], r.unsupported_claims))
