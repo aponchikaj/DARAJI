@@ -6,7 +6,9 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { toast } from "sonner";
 
+import { addAgent, addUser } from "@/features/chat/transcript";
 import { useUi } from "@/store/ui";
 
 import { ApiError } from "./client";
@@ -49,6 +51,44 @@ export function isSettled(state: OrderState): boolean {
   return SETTLED.has(state);
 }
 
+/** The backend no longer knows this id (demo reset switched schema). */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** The id now names a different object than the one we stamped (demo reset restarted the sequences). */
+export function isStale(
+  stamp: string | null,
+  createdAt: string | undefined,
+): boolean {
+  return !!stamp && !!createdAt && stamp !== createdAt;
+}
+
+/**
+ * An incremental audit page (fetched with after_seq = our last seq - 1) must start with our last
+ * entry, same hash. If it does not, the backend switched schema (demo reset) and we start over.
+ */
+export function auditContinues(
+  prev: AuditPage | undefined,
+  page: AuditPage,
+): boolean {
+  const last = prev?.entries.at(-1);
+  if (!last) return true;
+  const first = page.entries[0];
+  return !!first && first.seq === last.seq && first.hash === last.hash;
+}
+
+type OrderRef = Pick<OrderView, "order_id" | "state">;
+
+/** Switch the UI to `next`, unless a denial would hide an order whose money is still in flight. */
+export function shouldFollow(
+  current: OrderRef | undefined,
+  next: OrderRef,
+): boolean {
+  if (!current || current.order_id === next.order_id) return true;
+  return !(next.state === "DENIED" && !isSettled(current.state));
+}
+
 // --- queries -----------------------------------------------------------------------
 
 export function useHealth() {
@@ -79,45 +119,64 @@ export function useOrder(orderId: string | null | undefined) {
   });
 }
 
-/** The backend no longer knows this id (demo reset switched schema): drop it from the UI store. */
-export function isNotFound(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404;
-}
-
-function useForgetOnNotFound(
-  error: unknown,
-  id: string | null,
-  forget: (id: null) => void,
-) {
-  useEffect(() => {
-    if (id && isNotFound(error)) forget(null);
-  }, [error, id, forget]);
-}
-
-/** The order selected in the UI store, polled until it settles; cleared if the backend lost it. */
-export function useCurrentOrder() {
-  const id = useUi((s) => s.currentOrderId);
-  const setOrder = useUi((s) => s.setOrder);
-  const query = useOrder(id);
-  useForgetOnNotFound(query.error, id, setOrder);
-  return query;
-}
-
-/** The mandate selected in the UI store; cleared if the backend lost it. */
-export function useCurrentMandate() {
-  const id = useUi((s) => s.currentMandateId);
-  const setMandate = useUi((s) => s.setMandate);
-  const query = useMandate(id);
-  useForgetOnNotFound(query.error, id, setMandate);
-  return query;
-}
-
 export function useMandate(mandateId: string | null | undefined) {
   return useQuery({
     queryKey: qk.mandate(mandateId ?? ""),
     queryFn: () => api.getMandate(mandateId!),
     enabled: !!mandateId,
   });
+}
+
+/** Drop the stored id when the backend lost it (404) or reused it for a new object (stamp changed). */
+function useForgetStale(
+  id: string | null,
+  error: unknown,
+  createdAt: string | undefined,
+  stamp: string | null,
+  setStamp: (createdAt: string) => void,
+  forget: (id: null) => void,
+) {
+  useEffect(() => {
+    if (!id) return;
+    if (isNotFound(error) || isStale(stamp, createdAt)) forget(null);
+    else if (createdAt && !stamp) setStamp(createdAt);
+  }, [id, error, createdAt, stamp, setStamp, forget]);
+}
+
+/** The order selected in the UI store, polled until it settles; cleared when stale. */
+export function useCurrentOrder() {
+  const id = useUi((s) => s.currentOrderId);
+  const stamp = useUi((s) => s.orderStamp);
+  const setOrder = useUi((s) => s.setOrder);
+  const stampOrder = useUi((s) => s.stampOrder);
+  const query = useOrder(id);
+  useForgetStale(
+    id,
+    query.error,
+    query.data?.created_at,
+    stamp,
+    stampOrder,
+    setOrder,
+  );
+  return query;
+}
+
+/** The mandate selected in the UI store; cleared when stale. */
+export function useCurrentMandate() {
+  const id = useUi((s) => s.currentMandateId);
+  const stamp = useUi((s) => s.mandateStamp);
+  const setMandate = useUi((s) => s.setMandate);
+  const stampMandate = useUi((s) => s.stampMandate);
+  const query = useMandate(id);
+  useForgetStale(
+    id,
+    query.error,
+    query.data?.created_at,
+    stamp,
+    stampMandate,
+    setMandate,
+  );
+  return query;
 }
 
 export function useCompare(query: string, maxPrice?: number, enabled = true) {
@@ -149,26 +208,40 @@ export function mergeAudit(
   };
 }
 
-/** Audit log, fetched incrementally (after_seq) every 2 s. */
+/** Audit log, fetched incrementally every 2 s; starts over when the backend switched schema. */
 export function useAudit(orderId?: string) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qk.audit(orderId),
     queryFn: async () => {
       const prev = qc.getQueryData<AuditPage>(qk.audit(orderId));
-      const afterSeq = prev?.entries.at(-1)?.seq ?? 0;
-      return mergeAudit(prev, await api.audit({ orderId, afterSeq }));
+      const last = prev?.entries.at(-1);
+      const page = await api.audit({
+        orderId,
+        afterSeq: last ? last.seq - 1 : 0,
+      });
+      if (!auditContinues(prev, page)) return api.audit({ orderId });
+      return mergeAudit(prev, page);
     },
     refetchInterval: POLL_ORDER_MS,
   });
 }
 
-/** Re-hash the whole chain on demand (the "verify" button). Returns the full log. */
+/**
+ * Re-hash the whole chain from the first entry (the "verify" button). The polled chain_ok only
+ * checks entries added since the last check; this re-reads everything. The result is shown on its
+ * own and does not replace the polled list (the response is capped at 500 entries).
+ */
 export function useVerifyAudit() {
-  const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api.audit({ full: true }),
-    onSuccess: (page) => qc.setQueryData(qk.audit(), page),
+    mutationFn: async () => {
+      const page = await api.audit({ full: true });
+      return {
+        chainOk: page.chain_ok,
+        brokenAt: page.broken_at,
+        at: new Date(),
+      };
+    },
   });
 }
 
@@ -207,10 +280,25 @@ export function useChatSteps(sessionId: string, active: boolean) {
 
 // --- mutations ------------------------------------------------------------------------
 
-function putOrder(qc: QueryClient, order: OrderView) {
+/** Write a mutation result into the cache; an in-flight poll started before it must not overwrite it. */
+async function putOrder(qc: QueryClient, order: OrderView) {
+  await qc.cancelQueries({ queryKey: qk.order(order.order_id) });
   qc.setQueryData(qk.order(order.order_id), order);
   void qc.invalidateQueries({ queryKey: qk.orders });
+  void qc.invalidateQueries({ queryKey: qk.bundle(order.order_id) });
   void qc.invalidateQueries({ queryKey: ["audit"] });
+}
+
+function currentOrder(qc: QueryClient): OrderView | undefined {
+  const id = useUi.getState().currentOrderId;
+  return id ? qc.getQueryData<OrderView>(qk.order(id)) : undefined;
+}
+
+/** Make `order` the current one, unless a denial would hide an order whose money is still held. */
+function follow(qc: QueryClient, order: OrderView) {
+  if (shouldFollow(currentOrder(qc), order))
+    useUi.getState().setOrder(order.order_id);
+  else toast.error(order.decision?.reasons_ka.join(" ") || order.order_id);
 }
 
 /** silent: skip the global error toast; the caller shows `error.message` inline (e.g. in a dialog). */
@@ -222,32 +310,44 @@ function useOrderMutation<V>(
   opts: MutationOpts = {},
 ) {
   const qc = useQueryClient();
-  const setOrder = useUi((s) => s.setOrder);
   return useMutation({
     mutationFn: fn,
     meta: { silent: opts.silent },
-    onSuccess: (order) => {
-      putOrder(qc, order);
-      setOrder(order.order_id);
+    onSuccess: async (order) => {
+      await putOrder(qc, order);
+      follow(qc, order);
     },
   });
 }
 
+/**
+ * Send a chat message. The transcript lives in the UI store and is appended here (not in a
+ * component callback), so a reply that arrives after navigating away is not lost.
+ */
 export function useChat() {
   const qc = useQueryClient();
   const sessionId = useUi((s) => s.sessionId);
-  const { setMandate, setOrder } = useUi.getState();
   return useMutation({
+    mutationKey: ["chat", sessionId],
+    meta: { silent: true }, // the error lands in the transcript
     mutationFn: (message: string) => api.chat(message, sessionId),
+    onMutate: (message) =>
+      useUi.getState().setTurns((t) => addUser(t, message)),
+    onError: (error) =>
+      useUi
+        .getState()
+        .setTurns((t) =>
+          addAgent(t, { reply: error.message, events: [], error: true }),
+        ),
     onSuccess: (reply) => {
+      const { setMandate, setOrder, setTurns } = useUi.getState();
+      setTurns((t) => addAgent(t, reply));
       if (reply.mandate_id) setMandate(reply.mandate_id);
       for (const e of reply.events) {
-        if (
-          e.type === "decision" &&
-          "order_id" in e &&
-          typeof e.order_id === "string"
-        )
-          setOrder(e.order_id);
+        if (e.type !== "decision" || !("order_id" in e) || !("state" in e))
+          continue;
+        const next = e as unknown as OrderRef;
+        if (shouldFollow(currentOrder(qc), next)) setOrder(next.order_id);
       }
       void qc.invalidateQueries({ queryKey: qk.steps(sessionId) });
       void qc.invalidateQueries({ queryKey: qk.orders });

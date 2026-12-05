@@ -99,3 +99,27 @@ Cut order if late: F14 motion, F06 fancy layout (keep the table), F13 scenario p
 - GSAP only through `useGSAP` with scope; reduced motion respected.
 - Before every merge into `main`: `npm run build`, `npm run lint`, `npm test` green.
 - Commits unsigned: `git -c commit.gpgsign=false commit`.
+
+## 6. Functional review and optimization (2026-12-05)
+
+Independent read-only review of `frontend/src` against the backend, then fixes. Verified in the browser against the running stack (emulator, mock LLM) and with `LIVE_API=1` contract tests.
+
+| # | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| R1 | High | Review console: the 3 s poll re-sorts the queue, so an open confirm dialog could act on a different order | Selection pinned; the dialog snapshots `{orderId, action, amount}` when opened; Confirm disabled unless that order is still `HUMAN_REVIEW` |
+| R2 | Medium | After a demo reset the backend restarts its sequences (`ORD-1001` again): stored ids silently pointed at new objects; audit polling with an old `after_seq` froze | Ids carry a `created_at` stamp and are dropped when it changes (or on 404); audit polls from `last_seq - 1` and starts over if our last entry (seq + hash) is gone; store synced across tabs (`storage` event) |
+| R3 | Medium | Buying while money was held replaced the held order on screen with a P10 denial | Buy disabled while the current order is not settled; a denial never replaces an order still in flight (toast with the reasons instead) |
+| R4 | Medium | A poll started before a mutation could overwrite its result and re-enable a button for 2 s | `cancelQueries` before writing mutation results; evidence bundle invalidated too |
+| R5 | Medium | Chat transcript lost on navigation; reply dropped if it arrived after leaving the page | Transcript in the persisted UI store, appended in the hook; "busy" from `useIsMutating` so it survives remounts |
+| R6 | Medium | "Re-check" in the flagged queue does nothing outside `PAYMENT_CREATED` | Shown only there; otherwise a link to the order's audit trail. A retry path for failed completion/cancel needs a backend endpoint (Nika) |
+| R7 | Low | Upload accepted types/counts the backend refuses (415/413 after upload) | `photo-rules.ts` mirrors `MAX_PHOTO_BYTES`, `MAX_PHOTO_FILES`, `PHOTO_TYPES`; `accept` narrowed |
+| R8 | Low | Panel state (reporting flag, approval error) leaked to the next order | Panels keyed by order id |
+| R9 | Low | "Verify chain" replaced the list with one capped page and showed a misleading count | Full-chain result shown on its own (status + time); polled list untouched |
+| R10 | Low | Partial amount could be NaN | Guarded; button disabled unless `0 < amount < total` |
+| R11 | Low | `approval_url` used as `href` unchecked | `safeHttpUrl()` (http/https only) |
+
+Performance and security:
+- Route-level code splitting (review, audit) and a lazy mandate form; vendor chunks (`react`, `data`, `ui`). App chunk 759 kB -> 50 kB (14 kB gzip); no size warning.
+- One request per 2 s for the current order no matter how many components show it; health every 10 s; steps poll only while a chat message runs; polling pauses in hidden tabs.
+- Production build injects a CSP (`script-src 'self'`, fonts from Google only, `connect-src` = self + API origin) and a referrer policy; verified the built app runs with zero CSP violations.
+- Removed unused `@supabase/supabase-js`; `shadcn` CLI moved to devDependencies. No secrets in the bundle (only `VITE_API_BASE_URL`).

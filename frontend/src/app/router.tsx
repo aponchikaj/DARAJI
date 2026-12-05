@@ -3,11 +3,7 @@ import { createBrowserRouter } from "react-router";
 import { HomePage } from "@/pages/home-page";
 import { NotFoundPage } from "@/pages/not-found-page";
 
-import { AppLayout } from "./layout";
-
-function RouteLoading() {
-  return <div className="min-h-dvh bg-background" aria-busy="true" />;
-}
+import { AppLayout, RouteLoading } from "./layout";
 
 // Review and audit load on first visit (route-level code splitting); the agent page is the entry point.
 export const router = createBrowserRouter([

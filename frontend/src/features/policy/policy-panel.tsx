@@ -10,7 +10,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 
 import { policyRows, type RowStatus } from "./policy-rows";

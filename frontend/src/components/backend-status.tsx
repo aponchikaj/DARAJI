@@ -1,7 +1,8 @@
 import { TriangleAlert } from "lucide-react";
 
 import { useHealth } from "@/api/hooks";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 
 /** Red bar under the header, only when something is wrong: server down or audit chain broken. */
 export function BackendAlert() {

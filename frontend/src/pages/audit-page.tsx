@@ -22,7 +22,8 @@ import {
   shortHash,
   type ActorKind,
 } from "@/features/audit/audit-row";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
@@ -170,8 +171,15 @@ export function AuditPage() {
               <T>{t.audit.verify}</T>
             </Button>
             {verify.data && (
-              <span className="text-xs text-muted-foreground">
-                <T>{t.audit.verified}</T> {verify.data.entries.length}
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <T>{t.audit.fullCheck}</T>
+                <ChainBadge
+                  ok={verify.data.chainOk}
+                  brokenAt={verify.data.brokenAt}
+                />
+                <span className="font-mono">
+                  {time(verify.data.at.toISOString())}
+                </span>
               </span>
             )}
           </div>

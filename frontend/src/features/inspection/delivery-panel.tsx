@@ -25,11 +25,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { formatGel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const MAX_BYTES = 8 * 1024 * 1024;
+import { checkPhotos, PHOTO_ACCEPT } from "./photo-rules";
 
 function signalLabel(signal: string, labels: Record<string, string>): string {
   const [key, ref] = signal.split(":");
@@ -168,15 +169,20 @@ function PhotoUpload({
 
   function add(list: FileList | null) {
     if (!list) return;
-    const next: File[] = [];
-    for (const f of Array.from(list)) {
-      if (f.size > MAX_BYTES) setError(`${f.name}: ${t.delivery.tooBig}`);
-      else if (f.type && !f.type.startsWith("image/"))
-        setError(`${f.name}: ${t.delivery.notImage}`);
-      else next.push(f);
-    }
-    if (next.length) setError(null);
-    setFiles((cur) => [...cur, ...next]);
+    const { accepted, rejected } = checkPhotos(files.length, Array.from(list));
+    const first = rejected[0];
+    setError(
+      first
+        ? `${first.file.name}: ${
+            first.reason === "size"
+              ? t.delivery.tooBig
+              : first.reason === "count"
+                ? t.delivery.tooMany
+                : t.delivery.notImage
+          }`
+        : null,
+    );
+    if (accepted.length) setFiles((cur) => [...cur, ...accepted]);
   }
 
   return (
@@ -222,7 +228,7 @@ function PhotoUpload({
         <input
           ref={input}
           type="file"
-          accept="image/*"
+          accept={PHOTO_ACCEPT}
           capture="environment"
           multiple
           className="sr-only"

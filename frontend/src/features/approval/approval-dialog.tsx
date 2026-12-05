@@ -14,7 +14,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PolicyPanel } from "@/features/policy/policy-panel";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { formatDay, formatGel } from "@/lib/format";
 
 /**

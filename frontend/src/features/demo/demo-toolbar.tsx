@@ -16,7 +16,8 @@ import {
   useCurrentOrder,
 } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { useUi } from "@/store/ui";
 
 import { demoActions } from "./availability";

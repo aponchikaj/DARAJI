@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { ApiError } from "@/api/client";
 import {
+  isSettled,
   useCompare,
   useCurrentMandate,
   useCurrentOrder,
@@ -35,7 +36,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { formatGel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
@@ -173,7 +175,10 @@ export function ComparisonPanel() {
   const [fakeStock, setFakeStock] = useState<Set<string>>(new Set());
   const [buyingKey, setBuyingKey] = useState<string | null>(null);
 
-  const canBuy = mandate?.status === "active";
+  const signed = mandate?.status === "active";
+  // P10: one active payment per mandate. Buying again would only produce a denial.
+  const busyOrder = !!current && !isSettled(current.state);
+  const canBuy = signed && !busyOrder;
   // a failed or denied order frees its product for another try
   const pickedKey =
     current && current.state !== "PAYMENT_FAILED" && current.state !== "DENIED"
@@ -255,7 +260,7 @@ export function ComparisonPanel() {
         ))}
         {!canBuy && (
           <T as="p" className="text-sm text-muted-foreground">
-            {t.compare.needMandate}
+            {signed ? t.compare.orderInFlight : t.compare.needMandate}
           </T>
         )}
         {purchaseError && (

@@ -8,7 +8,8 @@ import { ChatPanel } from "@/features/chat/chat-panel";
 import { ComparisonPanel } from "@/features/compare/comparison-panel";
 import { DeliveryPanel } from "@/features/inspection/delivery-panel";
 import { MandateCard } from "@/features/mandate/mandate-card";
-import { OrderStatus, useOrderFromUrl } from "@/features/order/order-status";
+import { OrderStatus } from "@/features/order/order-status";
+import { useOrderFromUrl } from "@/features/order/use-order-from-url";
 import { PolicyPanel } from "@/features/policy/policy-panel";
 import { useT } from "@/i18n";
 import { useUi } from "@/store/ui";
@@ -49,9 +50,11 @@ export function HomePage() {
           <ComparisonPanel />
         </div>
         <aside className="min-w-0 space-y-6">
-          <ApprovalDialog />
+          <ApprovalDialog key={`approval-${order?.order_id ?? "none"}`} />
           <OrderStatus />
-          {order && <DeliveryPanel order={order} />}
+          {order && (
+            <DeliveryPanel key={`delivery-${order.order_id}`} order={order} />
+          )}
           <PolicyPanel decision={order?.decision ?? null} />
         </aside>
       </div>

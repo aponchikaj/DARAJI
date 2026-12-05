@@ -1,5 +1,6 @@
 import { Loader2, ShieldCheck, ShieldX } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 
 import {
   useApprove,
@@ -35,7 +36,8 @@ import {
 } from "@/features/inspection/delivery-panel";
 import { PolicyPanel } from "@/features/policy/policy-panel";
 import { reviewQueue } from "@/features/review/queue";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { formatGel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -91,34 +93,47 @@ function OrderList({
   );
 }
 
+/** What the confirm dialog will send: fixed when the dialog opens, so a re-sorted queue cannot change it. */
+type PendingDecision = { orderId: string; action: HumanAction; amount: number };
+
 function DecisionButtons({ order }: { order: OrderView }) {
   const t = useT();
   const locale = useLocale();
   const decide = useHumanDecision({ silent: true });
-  const [pending, setPending] = useState<HumanAction | null>(null);
+  const [pending, setPending] = useState<PendingDecision | null>(null);
   const [amount, setAmount] = useState(
     () => order.pending_offer ?? Math.round(order.total * 85) / 100,
   );
+  const amountOk =
+    Number.isFinite(amount) && amount > 0 && amount < order.total;
 
   const label: Record<HumanAction, string> = {
     capture_full: t.review.captureFull,
     capture_partial: t.review.capturePartial,
     release: t.review.release,
   };
-  const value =
-    pending === "capture_partial"
-      ? amount
-      : pending === "capture_full"
-        ? order.total
-        : 0;
+  const open = (action: HumanAction) =>
+    setPending({
+      orderId: order.order_id,
+      action,
+      amount:
+        action === "capture_partial"
+          ? amount
+          : action === "capture_full"
+            ? order.total
+            : 0,
+    });
+  // the order may have left HUMAN_REVIEW (another tab, a timer) while the dialog was open
+  const stillOpen =
+    pending?.orderId === order.order_id && order.state === "HUMAN_REVIEW";
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
-        <Button onClick={() => setPending("capture_full")}>
+        <Button onClick={() => open("capture_full")}>
           <T>{t.review.captureFull}</T>
         </Button>
-        <Button variant="outline" onClick={() => setPending("release")}>
+        <Button variant="outline" onClick={() => open("release")}>
           <T>{t.review.release}</T>
         </Button>
       </div>
@@ -132,16 +147,18 @@ function DecisionButtons({ order }: { order: OrderView }) {
             type="number"
             inputMode="decimal"
             className="w-32"
-            value={amount}
+            value={Number.isFinite(amount) ? amount : ""}
             min={0.01}
             max={order.total}
             step="0.01"
+            aria-invalid={!amountOk}
             onChange={(e) => setAmount(e.target.valueAsNumber)}
           />
         </div>
         <Button
           variant="secondary"
-          onClick={() => setPending("capture_partial")}
+          disabled={!amountOk}
+          onClick={() => open("capture_partial")}
         >
           <T>{t.review.capturePartial}</T>
         </Button>
@@ -160,8 +177,8 @@ function DecisionButtons({ order }: { order: OrderView }) {
               <T>{t.review.confirmTitle}</T>
             </DialogTitle>
             <DialogDescription>
-              {pending && <T>{label[pending]}</T>}: {order.order_id} ·{" "}
-              {formatGel(value, locale)}
+              {pending && <T>{label[pending.action]}</T>}: {pending?.orderId} ·{" "}
+              {pending && formatGel(pending.amount, locale)}
             </DialogDescription>
           </DialogHeader>
           {decide.error && (
@@ -180,14 +197,17 @@ function DecisionButtons({ order }: { order: OrderView }) {
               <T>{t.review.cancel}</T>
             </Button>
             <Button
-              disabled={decide.isPending}
+              disabled={decide.isPending || !stillOpen}
               onClick={() =>
                 pending &&
                 decide.mutate(
                   {
-                    orderId: order.order_id,
-                    action: pending,
-                    amount: pending === "capture_partial" ? amount : undefined,
+                    orderId: pending.orderId,
+                    action: pending.action,
+                    amount:
+                      pending.action === "capture_partial"
+                        ? pending.amount
+                        : undefined,
                   },
                   { onSuccess: () => setPending(null) },
                 )
@@ -255,13 +275,24 @@ function Detail({ order, group }: { order: OrderView; group: Group }) {
           <Alert variant="destructive">
             <AlertDescription className="space-y-2">
               <Ka>{order.warning}</Ka>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => recheck.mutate(order.order_id)}
-              >
-                <T>{t.review.recheck}</T>
-              </Button>
+              {order.state === "PAYMENT_CREATED" ? (
+                // the backend re-reads TBC only for a payment still waiting (service.refresh_payment)
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={recheck.isPending}
+                  onClick={() => recheck.mutate(order.order_id)}
+                >
+                  <T>{t.review.recheck}</T>
+                </Button>
+              ) : (
+                <Link
+                  to={`/audit?order=${encodeURIComponent(order.order_id)}`}
+                  className="block text-sm underline underline-offset-4"
+                >
+                  <T>{t.review.openAudit}</T>
+                </Link>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -357,6 +388,8 @@ export function ReviewPage() {
   };
   const current =
     lists[group].find((o) => o.order_id === selected) ?? lists[group][0];
+  // pin the shown order: the 3 s poll re-sorts the queue and must not swap it under the operator
+  if (current && current.order_id !== selected) setSelected(current.order_id);
 
   return (
     <section aria-labelledby="review-title">

@@ -3,7 +3,8 @@ import { NavLink, Outlet } from "react-router";
 import { BackendAlert } from "@/components/backend-status";
 import { LanguageSwitch } from "@/components/language-switch";
 import { DemoToggle, DemoToolbar } from "@/features/demo/demo-toolbar";
-import { T, useHtmlLang, useT } from "@/i18n";
+import { useHtmlLang, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 
 export function AppLayout() {
@@ -57,4 +58,9 @@ export function AppLayout() {
       </main>
     </div>
   );
+}
+
+/** Shown while a lazy route chunk loads on first visit. */
+export function RouteLoading() {
+  return <div className="min-h-dvh bg-background" aria-busy="true" />;
 }

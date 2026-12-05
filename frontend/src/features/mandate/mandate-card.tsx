@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { useConfirmMandate, useCurrentMandate } from "@/api/hooks";
 import type { OpenMandate } from "@/api/schemas";
 import { Ka } from "@/components/ka";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {

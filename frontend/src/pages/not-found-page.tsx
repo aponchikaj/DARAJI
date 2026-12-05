@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 
 export function NotFoundPage() {
   const t = useT();

@@ -1,4 +1,4 @@
-import { T } from "@/i18n";
+import { T } from "@/i18n/t";
 
 /** Page title + one-line lead in the current UI language. */
 export function PageHeader({

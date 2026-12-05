@@ -12,6 +12,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
+import { useIsMutating } from "@tanstack/react-query";
+
 import { useChat, useChatSteps, useHealth } from "@/api/hooks";
 import type { AgentStep, ChatEvent, Outcome } from "@/api/schemas";
 import { Ka } from "@/components/ka";
@@ -21,11 +23,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { OutcomeBadge } from "@/features/policy/policy-panel";
-import { T, useT } from "@/i18n";
+import { useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
-import { addAgent, addUser, stepsForTurn, type Turn } from "./transcript";
+import { stepsForTurn, type Turn } from "./transcript";
 
 function StepList({ steps }: { steps: AgentStep[] }) {
   return (
@@ -153,17 +156,17 @@ export function ChatPanel() {
   const health = useHealth();
   const sessionId = useUi((s) => s.sessionId);
   const chat = useChat();
-  const steps = useChatSteps(sessionId, chat.isPending);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  // busy across remounts: a reply still running after navigating away keeps the panel locked
+  const busy = useIsMutating({ mutationKey: ["chat", sessionId] }) > 0;
+  const steps = useChatSteps(sessionId, busy);
+  const turns = useUi((s) => s.turns);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
   const agentOff =
     health.data?.llm === "mock" ||
     (chat.error instanceof ApiError && chat.error.status === 503);
-  const live = chat.isPending
-    ? stepsForTurn(steps.data, steps.data?.turn ?? -1)
-    : [];
+  const live = busy ? stepsForTurn(steps.data, steps.data?.turn ?? -1) : [];
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
@@ -171,10 +174,9 @@ export function ChatPanel() {
 
   function send() {
     const msg = text.trim();
-    if (!msg || chat.isPending) return;
-    setTurns((cur) => addUser(cur, msg));
+    if (!msg || busy) return;
     setText("");
-    chat.mutate(msg, { onSuccess: (r) => setTurns((cur) => addAgent(cur, r)) });
+    chat.mutate(msg);
   }
 
   return (
@@ -196,7 +198,7 @@ export function ChatPanel() {
         ) : (
           <>
             <div className="max-h-[28rem] min-h-24 overflow-y-auto pr-1">
-              {turns.length === 0 && !chat.isPending ? (
+              {turns.length === 0 && !busy ? (
                 <T
                   as="p"
                   className="py-6 text-center text-sm text-muted-foreground"
@@ -208,7 +210,7 @@ export function ChatPanel() {
                   {turns.map((turn) => (
                     <Message key={turn.id} turn={turn} />
                   ))}
-                  {chat.isPending && (
+                  {busy && (
                     <li className="flex gap-2">
                       <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
                         <Bot className="size-3.5" aria-hidden />
@@ -257,10 +259,10 @@ export function ChatPanel() {
               <Button
                 type="submit"
                 size="icon"
-                disabled={!text.trim() || chat.isPending}
+                disabled={!text.trim() || busy}
                 aria-label={t.chat.send}
               >
-                {chat.isPending ? (
+                {busy ? (
                   <Loader2 className="animate-spin" aria-hidden />
                 ) : (
                   <Send aria-hidden />

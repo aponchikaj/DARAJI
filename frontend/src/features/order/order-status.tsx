@@ -7,8 +7,6 @@ import {
   Lock,
   XCircle,
 } from "lucide-react";
-import { useEffect } from "react";
-import { useSearchParams } from "react-router";
 
 import { useCurrentOrder, useRefreshPayment } from "@/api/hooks";
 import type { OrderView } from "@/api/schemas";
@@ -24,25 +22,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { T, useLocale, useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
+import { T } from "@/i18n/t";
 import { formatGel } from "@/lib/format";
 import { safeHttpUrl } from "@/lib/safe-url";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
 import { moneyView, timeline, type StepStatus } from "./timeline";
-
-/** After the TBC page the backend redirects to /?order=<id>: select that order. */
-export function useOrderFromUrl() {
-  const [params, setParams] = useSearchParams();
-  const setOrder = useUi((s) => s.setOrder);
-  const id = params.get("order");
-  useEffect(() => {
-    if (!id) return;
-    setOrder(id);
-    setParams({}, { replace: true });
-  }, [id, setOrder, setParams]);
-}
 
 const STEP: Record<StepStatus, { Icon: typeof Circle; tone: string }> = {
   done: { Icon: CheckCircle2, tone: "text-success" },
