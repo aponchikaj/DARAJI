@@ -173,3 +173,17 @@ def test_data_survives_restart(pg_schema):
     assert d2.audit.verify_chain() == (True, None) and len(d2.audit.entries()) == 1
     assert d2.next_id("order") == 1001
     d2.close()
+
+
+def test_transaction_rolls_back_order_and_audit_together(db):
+    mandate(db)
+    db.save_order(order())
+    with pytest.raises(RuntimeError):
+        with db.transaction():
+            o = db.get_order("ORD-1")
+            o.state = S.CAPTURED
+            db.save_order(o)
+            db.audit.append("ORD-1", "policy", "state", {"to": "CAPTURED"})
+            raise RuntimeError("crash before commit")
+    assert db.get_order("ORD-1").state == S.HELD
+    assert db.audit.entries("ORD-1") == []

@@ -98,3 +98,23 @@ def test_bad_schema_name_rejected(pg_schema):
     url, _ = pg_schema
     with pytest.raises(ValueError):
         connect(url, 'x"; DROP TABLE audit_log; --')
+
+
+def test_insert_with_wrong_prev_hash_is_refused_by_database(log):
+    log.append("ORD-1", "policy", "x")
+    with pytest.raises(psycopg.errors.CheckViolation, match="does not link"):
+        log.conn.execute(
+            "INSERT INTO audit_log (ts, order_id, actor, action, detail, prev_hash, hash) "
+            "VALUES ('t', 'ORD-1', 'attacker', 'forged', '{}', %s, %s)",
+            ("0" * 64, "f" * 64),
+        )
+    assert len(log.entries()) == 1 and log.verify_chain() == (True, None)
+
+
+def test_first_entry_must_start_from_genesis(log):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        log.conn.execute(
+            "INSERT INTO audit_log (ts, order_id, actor, action, detail, prev_hash, hash) "
+            "VALUES ('t', NULL, 'a', 'x', '{}', %s, %s)",
+            ("1" * 64, "2" * 64),
+        )

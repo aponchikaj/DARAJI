@@ -7,6 +7,7 @@ Tables come from supabase/migrations (daraji_admin.install_schema); this module 
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 
 from psycopg.types.json import Jsonb
 
@@ -42,6 +43,12 @@ class DB:
 
     def close(self) -> None:
         self.conn.close()
+
+    @contextmanager
+    def transaction(self):
+        """One commit for several writes, e.g. a state change and its audit entry."""
+        with self.lock, self.conn.transaction():
+            yield
 
     def next_id(self, name: str) -> int:
         with self.lock:

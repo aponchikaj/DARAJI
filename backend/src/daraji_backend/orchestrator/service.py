@@ -103,8 +103,9 @@ class Daraji:
     def _move(self, order: Order, new: S, actor: str, reason: str = "") -> None:
         old = order.state
         state.transition(order, new, reason)
-        self.db.save_order(order)
-        self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
+        with self.db.transaction():
+            self.db.save_order(order)
+            self.audit.append(order.order_id, actor, "state", {"from": old.value, "to": new.value, "reason": reason})
 
     # =================================================================== mandate
 
@@ -266,8 +267,9 @@ class Daraji:
             order.merchant_order_id = res["order_id"]
             if order.warning and order.warning.startswith("merchant confirm_order"):
                 order.warning = None
-            self.db.save_order(order)
-            self.audit.append(order.order_id, order.merchant_id, "order_confirmed", res)
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, order.merchant_id, "order_confirmed", res)
             return
         warning = f"merchant confirm_order failed: {res.get('error')}"
         if order.warning != warning:  # one audit row per distinct failure, not one per tick
@@ -283,8 +285,9 @@ class Daraji:
         res = await self.merchant_call(order.merchant_id, "get_order_status", {"order_id": order.merchant_order_id})
         if res.get("status") == "delivered":
             order.delivered_at = self.clock()
-            self.db.save_order(order)
-            self.audit.append(order.order_id, order.merchant_id, "delivered", res)
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, order.merchant_id, "delivered", res)
 
     async def demo_deliver(self, order_id: str, damaged: bool = False) -> Order:
         async with self._lock:
@@ -383,8 +386,9 @@ class Daraji:
                 )
                 continue
             order.verdict = verdict
-            self.db.save_order(order)
-            self.audit.append(order.order_id, "inspector", "verdict", verdict.model_dump())
+            with self.db.transaction():
+                self.db.save_order(order)
+                self.audit.append(order.order_id, "inspector", "verdict", verdict.model_dump())
             return verdict
         return None
 
