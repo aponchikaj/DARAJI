@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,7 @@ from daraji_backend.config import Settings
 from daraji_backend.merchants import core as merchant_core
 
 CLOUDINARY_PREFIX = "cloudinary:"  # photos.path value: cloudinary:<public_id>.<format>
+log = logging.getLogger(__name__)
 
 
 class PhotoStore(Protocol):
@@ -52,21 +54,31 @@ class CloudinaryPhotoStore:
         folder: str,
         upload: Callable[..., dict[str, Any]] = cloudinary.uploader.upload,
         http_get: Callable[..., httpx.Response] = httpx.get,
+        fallback: LocalPhotoStore | None = None,
     ):
         self.creds = {"cloud_name": cloud_name, "api_key": api_key, "api_secret": api_secret}
         self.folder = folder.strip("/")
         self._upload = upload
         self._get = http_get
+        # a photo Cloudinary refuses (undecodable bytes, demo marker files) or cannot take (outage) is kept on
+        # backend disk instead: the upload never fails and the inspection still runs
+        self.fallback = fallback
 
     def save(self, order_id: str, digest: str, ext: str, data: bytes) -> str:
-        res = self._upload(
-            io.BytesIO(data),
-            public_id=f"{self.folder}/{order_id}/{digest}",
-            type="authenticated",
-            resource_type="image",
-            overwrite=True,
-            **self.creds,
-        )
+        try:
+            res = self._upload(
+                io.BytesIO(data),
+                public_id=f"{self.folder}/{order_id}/{digest}",
+                type="authenticated",
+                resource_type="image",
+                overwrite=True,
+                **self.creds,
+            )
+        except Exception as exc:  # cloudinary.exceptions.Error, network errors
+            if self.fallback is None:
+                raise
+            log.warning("cloudinary upload failed for %s (%s); photo kept on disk", order_id, type(exc).__name__)
+            return self.fallback.save(order_id, digest, ext, data)
         return f"{CLOUDINARY_PREFIX}{res['public_id']}.{res.get('format') or ext}"
 
     def signed_url(self, path: str) -> str:
@@ -83,6 +95,10 @@ class CloudinaryPhotoStore:
         return url
 
     def read(self, path: str) -> bytes:
+        if not path.startswith(CLOUDINARY_PREFIX):  # disk fallback, or saved before PHOTO_STORE=cloudinary
+            if self.fallback is None:
+                raise FileNotFoundError(path)
+            return self.fallback.read(path)
         r = self._get(self.signed_url(path), timeout=15)
         r.raise_for_status()
         return r.content
@@ -96,7 +112,11 @@ def make_photo_store(s: Settings) -> PhotoStore:
         if missing:
             raise RuntimeError(f"PHOTO_STORE=cloudinary needs {', '.join(missing)} in backend/.env.local")
         return CloudinaryPhotoStore(
-            s.CLOUDINARY_CLOUD_NAME, s.CLOUDINARY_API_KEY, s.CLOUDINARY_API_SECRET, s.CLOUDINARY_FOLDER
+            s.CLOUDINARY_CLOUD_NAME,
+            s.CLOUDINARY_API_KEY,
+            s.CLOUDINARY_API_SECRET,
+            s.CLOUDINARY_FOLDER,
+            fallback=LocalPhotoStore(s.PHOTO_DIR),
         )
     return LocalPhotoStore(s.PHOTO_DIR)
 

@@ -155,3 +155,17 @@ def test_rebuilt_function_call_turn_carries_a_thought_signature():
     parts = GeminiLLM.to_gemini_contents(msgs)[1].parts
     assert parts[0].thought_signature == FOREIGN_THOUGHT_SIGNATURE
     assert parts[1].thought_signature is None  # only the first call of a step carries it
+
+
+# --- Cloudinary refuses or is down: the photo is kept on disk, and disk paths still read back ---
+
+
+def test_cloudinary_failure_falls_back_to_disk(tmp_path):
+    from daraji_backend.orchestrator.photos import CloudinaryPhotoStore, LocalPhotoStore
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("Invalid image file")
+
+    store = CloudinaryPhotoStore("c", "k", "s", "f", upload=refuse, fallback=LocalPhotoStore(str(tmp_path)))
+    path = store.save("ORD-1", "ab" * 32, "jpg", b"\xff\xd8marker")
+    assert not path.startswith("cloudinary:") and store.read(path) == b"\xff\xd8marker"
