@@ -504,10 +504,31 @@ class Daraji:
             # refund did NOT happen (keep the state so it can be retried); PartialReturned means it did.
             return self._refund_found(order, payment, action, actor)
         if action.kind in ("capture_full", "capture_partial") and payment.status == "Succeeded":
-            full = (payment.confirmed_amount or 0) >= order.total - 0.001
+            if payment.confirmed_amount is None:
+                # TBC says Succeeded but not how much: never guess full vs partial
+                order.warning = f"{action.kind}: კავშირი გაწყდა; TBC: Succeeded, თანხა უცნობია. შეამოწმე TBC-ის სტატუსი"
+                self.db.save_order(order)
+                return False
+            kept = round(payment.confirmed_amount, 2)
+            expected = order.total if action.kind == "capture_full" else round(action.amount, 2)
+            order.confirmed_amount = kept
             order.pending_offer = None
+            if abs(kept - expected) >= 0.005:
+                # the money moved, but not as this action asked: record what TBC kept and flag it for a human
+                order.warning = f"{action.kind}: TBC-მ ჩამოჭრა {kept:.2f} ₾, მოსალოდნელი იყო {expected:.2f} ₾. შეამოწმე"
+                self.audit.append(
+                    order.order_id,
+                    "payments",
+                    "tbc_amount_mismatch",
+                    {"payId": order.pay_id, "action": action.kind, "kept": kept, "expected": expected},
+                )
+            self.gateway.record_reconciled(order, payment.status, kept, action.kind, actor)
+            full = kept >= order.total - 0.001
             self._move(
-                order, S.CAPTURED if full else S.PARTIAL_CAPTURED, actor, "settled (reconciled after network error)"
+                order,
+                S.CAPTURED if full else S.PARTIAL_CAPTURED,
+                actor,
+                f"settled {kept:.2f} (reconciled after network error)",
             )
             return True
         if action.kind == "release" and payment.status in ("Returned", "Cancelled", "Canceled", "Expired"):

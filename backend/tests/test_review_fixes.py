@@ -492,3 +492,66 @@ async def test_A_retry_with_another_amount_after_unknown_refund_does_not_refund_
     after = h.service.db.get_order(o.order_id)
     assert after.state == S.HUMAN_REVIEW and "დაბრუნებულია" in after.warning  # stopped, told the human why
     assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)  # only A
+
+
+# --- reconcile on the preAuth path: amount must be known, and a different amount is flagged
+
+
+async def _review_order(h):
+    order = await h.held()
+    o = h.service.db.get_order(order.order_id)
+    o.state = S.HUMAN_REVIEW
+    h.service.db.save_order(o)
+    return o
+
+
+def _capture_then_drop(h, amount_tbc_keeps=None):
+    real_complete = h.service.gateway._tbc.complete
+
+    async def complete(pay_id, amount):
+        await real_complete(pay_id, amount_tbc_keeps or amount)
+        raise TbcError(0, {"title": "network error"})
+
+    h.service.gateway._tbc.complete = complete
+
+
+async def test_reconcile_matching_amount_writes_receipt_and_audit(h):
+    order = await _review_order(h)
+    _capture_then_drop(h)
+    o = await h.service.human_decision(order.order_id, "capture_partial", 109.65)
+    assert o.state == S.PARTIAL_CAPTURED and o.confirmed_amount == pytest.approx(109.65) and o.warning is None
+    assert "tbc_reconciled" in actions(h, order.order_id)
+    assert verify_bundle(h.service.evidence_bundle(order.order_id))["ok"]
+
+
+async def test_reconcile_different_amount_settles_to_truth_and_flags(h):
+    order = await _review_order(h)
+    _capture_then_drop(h, amount_tbc_keeps=129.0)  # asked for 109.65, TBC kept the full amount
+    o = await h.service.human_decision(order.order_id, "capture_partial", 109.65)
+    assert o.state == S.CAPTURED and o.confirmed_amount == 129.0
+    assert "მოსალოდნელი იყო 109.65" in o.warning
+    assert "tbc_amount_mismatch" in actions(h, order.order_id)
+
+
+async def test_reconcile_full_capture_that_kept_less_is_partial_and_flagged(h):
+    order = await _review_order(h)
+    _capture_then_drop(h, amount_tbc_keeps=100.0)
+    o = await h.service.human_decision(order.order_id, "capture_full")
+    assert o.state == S.PARTIAL_CAPTURED and o.confirmed_amount == 100.0 and "მოსალოდნელი იყო 129.00" in o.warning
+
+
+async def test_reconcile_unknown_amount_keeps_state(h):
+    order = await _review_order(h)
+    _capture_then_drop(h)
+    real_get = h.service.gateway._tbc.get_payment
+
+    async def get_without_amount(pay_id):
+        p = await real_get(pay_id)
+        p.confirmed_amount = None
+        return p
+
+    h.service.gateway._tbc.get_payment = get_without_amount
+    with pytest.raises(ServiceError, match="თანხა უცნობია"):
+        await h.service.human_decision(order.order_id, "capture_full")
+    o = h.service.db.get_order(order.order_id)
+    assert o.state == S.HUMAN_REVIEW and "თანხა უცნობია" in o.warning  # pre-fix: PARTIAL_CAPTURED on a guess

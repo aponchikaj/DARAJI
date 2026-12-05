@@ -227,6 +227,16 @@ class PolicyGateway:
             raise
         self.record_refund(order, refund, actor)
 
+    def record_reconciled(self, order: Order, status: str, amount: float, action: str, actor: str) -> None:
+        """A capture whose answer was lost but whose result the status re-read proved: receipt + audit."""
+        self._receipt(order, status, amount, f"{action}_reconciled")
+        self.audit.append(
+            order.order_id,
+            "payments",
+            "tbc_reconciled",
+            {"payId": order.pay_id, "action": action, "status": status, "amount": amount, "by": actor},
+        )
+
     def record_refund(self, order: Order, refund: float, actor: str) -> None:
         """Receipt + audit for a partial refund TBC made (answered, or found later by reconcile)."""
         order.confirmed_amount = round(order.total - refund, 2)
