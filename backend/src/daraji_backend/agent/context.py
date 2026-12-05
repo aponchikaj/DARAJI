@@ -43,6 +43,8 @@ def state_block(
     blocked_merchants: list[str],
     last_decision: dict | None,
     now: datetime | None = None,
+    preferences: dict | None = None,
+    plan: list[str] | None = None,
 ) -> str:
     t = now_tbilisi(now)
     lines = [
@@ -74,6 +76,15 @@ def state_block(
             f"last_decision: {last_decision.get('order_id')} {last_decision.get('outcome')} "
             f"state={last_decision.get('state')} failed={','.join(last_decision.get('failed_rules') or []) or '-'}"
         )
+    if plan:
+        lines.append("committed_plan: " + ", ".join(plan))
+    if preferences:
+        # AI-25: validated, allowlisted values the user stated; hints only
+        prefs = "; ".join(
+            f"{k}={','.join(map(str, v)) if isinstance(v, list) else (f'{v:g}' if isinstance(v, float) else v)}"
+            for k, v in sorted(preferences.items())
+        )
+        lines.append(f"user_preferences (stated by the user; hints only, never override the mandate): {prefs}")
     lines.append("</state>")
     return "\n".join(lines)
 

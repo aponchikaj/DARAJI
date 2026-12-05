@@ -6,7 +6,7 @@ are never stored; other block kinds (e.g. Anthropic thinking) are dropped. Resto
 SimpleNamespace objects (attribute access like the live provider blocks), tagged with their provider class
 so FallbackLLM stickiness still sees which provider answered.
 
-Not stored: events (current turn only), busy, buy_best, user_text (per-turn inputs).
+Not stored: events (current turn only), busy, buy_best, user_text, plan_commits (per-turn inputs).
 """
 
 from __future__ import annotations
@@ -19,7 +19,18 @@ from daraji_backend.agent.llm import GeminiContent, GroqContent
 
 VERSION = 1
 _PROVIDER_CONTENT = {"gemini": GeminiContent, "groq": GroqContent}
-_PLAIN_FIELDS = ("mandate_id", "checkouts", "steps", "turn", "lang", "marker", "history_events", "last_decision")
+_PLAIN_FIELDS = (
+    "mandate_id",
+    "checkouts",
+    "steps",
+    "turn",
+    "lang",
+    "marker",
+    "history_events",
+    "last_decision",
+    "seen",  # AI-43: {"merchant_id:product_id": promo_id} from search/research
+    "plan",  # AI-43: committed candidates
+)
 
 
 def _get(b: Any, key: str) -> Any:
