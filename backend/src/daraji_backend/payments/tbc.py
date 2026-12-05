@@ -27,6 +27,11 @@ class TbcError(Exception):
         )
 
 
+def network_error(exc: httpx.HTTPError) -> TbcError:
+    """No HTTP status (connect error, timeout): http_status=0. The outcome of the call is unknown."""
+    return TbcError(0, {"title": "network error", "detail": f"{type(exc).__name__}: {exc}"})
+
+
 @dataclass
 class Payment:
     pay_id: str
@@ -87,17 +92,20 @@ class TbcClient:
             if self._token and time.time() < self._token_exp - 300:
                 return self._token
             # the docs table says client_id, the curl example client_Id; try the first one first
-            r = await self._http.post(
-                "/v1/tpay/access-token",
-                headers={"apikey": self.api_key},
-                data={"client_id": self.client_id, "client_secret": self.client_secret},
-            )
-            if r.status_code == 400:
+            try:
                 r = await self._http.post(
                     "/v1/tpay/access-token",
                     headers={"apikey": self.api_key},
-                    data={"client_Id": self.client_id, "client_secret": self.client_secret},
+                    data={"client_id": self.client_id, "client_secret": self.client_secret},
                 )
+                if r.status_code == 400:
+                    r = await self._http.post(
+                        "/v1/tpay/access-token",
+                        headers={"apikey": self.api_key},
+                        data={"client_Id": self.client_id, "client_secret": self.client_secret},
+                    )
+            except httpx.HTTPError as exc:
+                raise network_error(exc) from exc
             body = self._json_or_raise(r)
             self._token = body["access_token"]
             self._token_exp = time.time() + float(body.get("expires_in", 86400))
@@ -106,11 +114,14 @@ class TbcClient:
     async def _request(self, method: str, path: str, json: Any = None) -> dict:
         token = await self._access_token()
         headers = {"apikey": self.api_key, "Authorization": f"Bearer {token}"}
-        r = await self._http.request(method, path, headers=headers, json=json)
-        if r.status_code == 401:  # token expired: refresh once
-            self._token = None
-            headers["Authorization"] = f"Bearer {await self._access_token()}"
+        try:
             r = await self._http.request(method, path, headers=headers, json=json)
+            if r.status_code == 401:  # token expired: refresh once
+                self._token = None
+                headers["Authorization"] = f"Bearer {await self._access_token()}"
+                r = await self._http.request(method, path, headers=headers, json=json)
+        except httpx.HTTPError as exc:
+            raise network_error(exc) from exc
         return self._json_or_raise(r)
 
     @staticmethod

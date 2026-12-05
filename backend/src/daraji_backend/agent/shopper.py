@@ -290,6 +290,9 @@ class Shopper:
             return {"ok": False, "error": exc.message_ka}
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": f"არასწორი არგუმენტები: {exc}"}
+        except Exception as exc:  # noqa: BLE001 - every tool_use must get a tool_result, or the session breaks
+            self.service.audit.append(None, "shopper", "tool_error", {"tool": name, "error": repr(exc)[:300]})
+            return {"ok": False, "error": f"შიდა შეცდომა ({type(exc).__name__}); სცადე სხვა გზა"}
 
     async def _t_propose_mandate(
         self,

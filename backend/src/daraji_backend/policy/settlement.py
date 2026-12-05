@@ -38,6 +38,20 @@ def decide(
             )
         return SettlementAction(kind="human_review", reasons_ka=["ფოტოები მესამე მცდელობაზეც ბუნდოვანია"])
 
+    if verdict.confidence < min_confidence and verdict.product_match == "match" and verdict.damage in ("none", "minor"):
+        # the buyer complained and the model doubts its own "fine": never charge on a guess
+        if attempt <= MAX_EVIDENCE_ATTEMPTS:
+            return SettlementAction(
+                kind="ask_more_evidence",
+                reasons_ka=verdict.missing_evidence_ka or ["გადაიღეთ ნივთი რამდენიმე კუთხიდან, კარგ შუქზე"],
+            )
+        return SettlementAction(
+            kind="human_review",
+            reasons_ka=[
+                f"Inspector-ის სიზუსტე {verdict.confidence:.2f} < {min_confidence}; ავტომატური ჩამოჭრა არ ხდება"
+            ],
+        )
+
     if verdict.product_match == "mismatch" or verdict.damage == "major":
         if verdict.confidence >= min_confidence and total <= auto_refund_limit:
             return SettlementAction(kind="release", reasons_ka=verdict.findings_ka or ["ნივთი არ შეესაბამება შეკვეთას"])

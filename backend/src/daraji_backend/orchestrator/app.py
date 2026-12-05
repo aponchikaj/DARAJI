@@ -26,7 +26,7 @@ from daraji_backend.contracts import MandateTerms, Order
 from daraji_backend.merchants.core import MerchantCore
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import McpMerchantClient
-from daraji_backend.orchestrator.service import Daraji, ServiceError
+from daraji_backend.orchestrator.service import Daraji, ServiceError, load_active_schema
 from daraji_backend.payments.tbc import TbcClient
 from daraji_backend.policy.gateway import PolicyGateway
 
@@ -42,7 +42,7 @@ def build_service(
     llm: LLM | GeminiLLM | None = None,
 ) -> tuple[Daraji, Shopper | None]:
     keys.ensure_all()
-    db = DB(s.DATABASE_URL, s.DB_SCHEMA)
+    db = DB(s.DATABASE_URL, load_active_schema(s))
     merchants = merchants or {mid: McpMerchantClient(url) for mid, url in s.MERCHANT_URLS.items()}
 
     async def merchant_call(mid: str, tool: str, args: dict) -> dict:

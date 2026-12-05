@@ -10,6 +10,7 @@ def build_bundle(order: Order, mandate: OpenMandate | None, photos: list[dict], 
     return {
         "order_id": order.order_id,
         "state": order.state.value,
+        "pay_id": order.pay_id,
         "open_mandate": mandate.jwt if mandate else None,
         "checkout_jwt": order.checkout_jwt,
         "checkout_mandate": order.checkout_mandate_jwt,
@@ -26,6 +27,9 @@ def build_bundle(order: Order, mandate: OpenMandate | None, photos: list[dict], 
             "returned": None if order.confirmed_amount is None else round(order.total - order.confirmed_amount, 2),
         },
     }
+
+
+MONEY_STATES = {"PAYMENT_CREATED", "HELD", "INSPECTING", "HUMAN_REVIEW", "CAPTURED", "PARTIAL_CAPTURED", "RELEASED"}
 
 
 def verify_bundle(bundle: dict) -> dict:
@@ -48,6 +52,13 @@ def verify_bundle(bundle: dict) -> dict:
     co = check(co_jwt, unverified.get("merchant_id", ""), "checkout_jwt")
     chash = mandates.checkout_hash(co_jwt) if co_jwt else None
 
+    # once money moved (or receipts exist), both closed mandates are mandatory
+    money_moved = bool(bundle.get("receipts")) or bundle.get("state") in MONEY_STATES
+    if money_moved:
+        for key in ("checkout_mandate", "payment_mandate"):
+            if not bundle.get(key):
+                problems.append(f"{key}: missing although a payment exists")
+
     if bundle.get("checkout_mandate"):
         cm = check(bundle["checkout_mandate"], "agent", "checkout_mandate")
         if cm and cm.get("checkout_hash") != chash:
@@ -69,8 +80,12 @@ def verify_bundle(bundle: dict) -> dict:
     ref = mandates.sha256_hex(bundle["payment_mandate"]) if bundle.get("payment_mandate") else None
     for i, r in enumerate(bundle.get("receipts") or []):
         claims = check(r, "payments", f"receipt[{i}]")
-        if claims and ref and claims.get("reference") != ref:
-            problems.append(f"receipt[{i}]: reference does not match payment mandate")
+        if not claims:
+            continue
+        if ref is None or claims.get("reference") != ref:
+            problems.append(f"receipt[{i}]: not tied to this order's payment mandate")
+        if bundle.get("pay_id") and claims.get("tbc_pay_id") != bundle["pay_id"]:
+            problems.append(f"receipt[{i}]: TBC payId differs from this order's payment")
 
     prev = None
     for e in bundle.get("audit") or []:

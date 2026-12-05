@@ -16,7 +16,8 @@ Only the API: `uv run fastapi dev src/daraji_backend/main.py --port 8000`. Healt
 API docs: http://localhost:8000/docs. The frontend calls `/api` through the Vite proxy.
 
 Database: local `supabase start` (default `DATABASE_URL`) or the hosted project's connection string with
-`?sslmode=require`.
+`?sslmode=require`. Use the direct connection or the session pooler (port 5432); the transaction pooler (6543) is
+refused at startup because the per-connection `search_path` would not stick.
 
 LLM: Gemini by default (`LLM_PROVIDER=gemini`, `LLM_API_KEY` = Google AI Studio key, model `gemini-3.5-flash-lite`).
 The free tier allows only 5 requests/min on `gemini-3.5-flash`; one agent turn makes 5-8 calls, so use flash-lite
@@ -28,7 +29,7 @@ the Shopper is off (use `POST /api/purchase`) and the Inspector reads a marker f
 
 | Command | What it checks | Needs |
 | --- | --- | --- |
-| `uv run pytest` | 147 tests: T1-T12, P1-P10, settlement, audit chain, DB, settings, injection filter, frontend API | Postgres (`TEST_DATABASE_URL`) |
+| `uv run pytest` | 171 tests: T1-T12, P1-P10, settlement, audit chain, DB, settings, injection filter, frontend API | Postgres (`TEST_DATABASE_URL`) |
 | `./smoke.sh` | the whole chain on real processes, no LLM; own schema, dropped at the end | Postgres |
 | `uv run ruff check . && uv run ruff format --check .` | lint and format | - |
 | `uv run python -m scripts.check_tbc --auto` | TBC checklist against the emulator | `./run.sh` |
@@ -91,7 +92,11 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 | Inspector returns invalid JSON | one retry, then HUMAN_REVIEW | `test_invalid_verdict_twice_goes_to_human` |
 | Same photo on another order / repeat complaint | fraud signal -> HUMAN_REVIEW | T9, `test_complaints.py` |
 | No LLM key | `/api/chat` returns a clear error, the server keeps running | `test_llm_errors.py` |
-| Server restart | orders and audit stay in the database | `test_data_survives_restart` |
+| Server restart | orders and audit stay in the database; a demo reset stays in effect | `test_data_survives_restart`, `test_8_*` |
+| TBC unreachable (connect error, timeout) | `TbcError(0)`; after a capture/cancel the status is re-read, so a call that went through is not lost; the background loop keeps going | `test_5_*` |
+| Payment never reaches a final status | after `TBC_EXPIRATION_MINUTES` + 1 the order fails once, the reservation is released | `test_6_*` |
+| Complaint while the 24 h timer is due | timers re-check the state under the lock, the complaint wins | `test_1_*` |
+| Low-confidence "no damage" verdict | ask for more photos, then a human; never a full capture on a guess | `test_2_*` |
 
 ## Trade-offs and scaling
 
@@ -131,7 +136,7 @@ Policy engine (plain code in `policy/`), and only `policy/gateway.py` calls the 
 | POST | `/api/orders/{id}/human` `{action, amount?}` | human console: `capture_full`, `capture_partial`, `release` |
 | GET | `/api/orders/{id}/bundle` | evidence bundle + `verify_bundle` result |
 | GET | `/api/audit?order_id=` | audit log + `chain_ok` |
-| POST | `/api/demo/reset` | restart the demo: new schema, merchant stock restored; old orders and audit kept, the new chain records the old last hash. Off with `DEMO_RESET_ENABLED=false` |
+| POST | `/api/demo/reset` | restart the demo: active holds are released first, then a new schema (kept across restarts via `data/active_schema`) and merchant stock restored; old orders and audit kept, the new chain records the old last hash. Off with `DEMO_RESET_ENABLED=false` |
 | POST | `/api/demo/orders/{id}/deliver` `{damaged}` | demo button: delivered |
 | POST | `/api/demo/orders/{id}/fast-forward` `{timer}` | `auto_capture` (24 h) or `hold_expiry` (7 days) |
 | POST | `/payments/tbc/callback` | TBC callback; status is re-read with GET |

@@ -231,7 +231,9 @@ async def test_demo_reset_starts_clean_and_keeps_old_audit(h):
     old = connect(url, old_schema)
     assert old.execute("SELECT count(*) FROM orders").fetchone()[0] == 2
     rows = old.execute("SELECT action, hash FROM audit_log ORDER BY seq").fetchall()
-    assert len(rows) == old_count + 1 and rows[-1][0] == "demo_reset_to" and rows[-1][1] == res["previous_last_hash"]
+    assert rows[-1][0] == "demo_reset_to" and rows[-1][1] == res["previous_last_hash"]
+    assert res["released_holds"] == ["ORD-1001"]  # the active hold was released, not left behind
+    assert len(rows) > old_count
     old.close()
 
 

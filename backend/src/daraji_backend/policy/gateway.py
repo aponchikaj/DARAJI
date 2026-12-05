@@ -143,12 +143,18 @@ class PolicyGateway:
         order.result_code = payment.result_code
         if payment.confirmed_amount:
             order.confirmed_amount = payment.confirmed_amount
-        self.audit.append(
-            order.order_id,
-            "payments",
-            f"tbc_{source}",
-            {"payId": order.pay_id, "status": payment.status, "resultCode": payment.result_code, "changed": changed},
-        )
+        if changed or source != "poll":  # a poll that sees nothing new writes nothing
+            self.audit.append(
+                order.order_id,
+                "payments",
+                f"tbc_{source}",
+                {
+                    "payId": order.pay_id,
+                    "status": payment.status,
+                    "resultCode": payment.result_code,
+                    "changed": changed,
+                },
+            )
         if changed and payment.status in ("WaitingConfirm", "Failed", "Expired"):
             self._receipt(order, payment.status, payment.amount, "status", payment.result_code)
         return payment

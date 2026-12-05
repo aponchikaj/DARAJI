@@ -24,6 +24,27 @@ from daraji_backend.payments.tbc import TbcError
 from daraji_backend.policy import rules, settlement
 from daraji_backend.policy.gateway import PolicyGateway
 
+
+def active_schema_file(s: Settings) -> Path:
+    return Path(s.PHOTO_DIR).parent / "active_schema"
+
+
+def save_active_schema(s: Settings, schema: str) -> None:
+    path = active_schema_file(s)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(schema, encoding="utf-8")
+
+
+def load_active_schema(s: Settings) -> str:
+    """The schema the last demo reset switched to, so a restart (or `fastapi dev` reload) stays on it."""
+    path = active_schema_file(s)
+    if s.DEMO_RESET_ENABLED and path.exists():
+        name = path.read_text(encoding="utf-8").strip()
+        if name.startswith(f"{s.DB_SCHEMA}_r"):
+            return name
+    return s.DB_SCHEMA
+
+
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
 MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
 HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
@@ -62,6 +83,7 @@ class Daraji:
         self.s = settings
         self.clock = clock
         self._lock = asyncio.Lock()
+        self._tick_errors: set[tuple[str, str]] = set()
 
     async def merchant_call(self, merchant_id: str, tool: str, args: dict[str, Any]) -> dict:
         client = self.merchants.get(merchant_id)
@@ -160,8 +182,10 @@ class Daraji:
         try:
             await self.gateway.create_hold(order, mandate)
         except TbcError as exc:
+            # Never leave the order in CHECKOUT_READY/APPROVAL_PENDING: that would block the mandate for good.
             order.warning = f"TBC create: {exc}"
-            self.db.save_order(order)
+            self._move(order, S.DENIED, "payments", "TBC payment could not be created")
+            await self._release_reservation(order)
             raise ServiceError(f"გადახდის შექმნა ვერ მოხერხდა: {exc.problem.get('detail') or exc}", 502) from exc
         order.payment_created_at = self.clock()
         self._move(order, S.PAYMENT_CREATED, "policy", "preAuth payment created")
@@ -219,13 +243,7 @@ class Daraji:
                     order.warning = "preAuth არ მუშაობს: თანხა ჩამოიჭრა, ანგარიშსწორება refund-ით"
                 order.held_at = self.clock()
                 self._move(order, S.HELD, "payments", f"TBC {payment.status}")
-                receipt = order.receipts[-1] if order.receipts else ""
-                res = await self.merchant_call(
-                    order.merchant_id, "confirm_order", {"checkout_id": order.checkout_id, "payment_receipt": receipt}
-                )
-                order.merchant_order_id = res.get("order_id")
-                self.db.save_order(order)
-                self.audit.append(order_id, order.merchant_id, "order_confirmed", res)
+                await self._confirm_merchant_order(order)
             elif payment.status in ("Failed", "Expired"):
                 self._move(
                     order, S.PAYMENT_FAILED, "payments", f"TBC {payment.status} {payment.result_code or ''}".strip()
@@ -234,6 +252,25 @@ class Daraji:
             else:
                 self.db.save_order(order)
             return order
+
+    async def _confirm_merchant_order(self, order: Order) -> None:
+        """Create the merchant order after the hold. On failure keep a warning; tick() retries (lock held)."""
+        receipt = order.receipts[-1] if order.receipts else ""
+        res = await self.merchant_call(
+            order.merchant_id, "confirm_order", {"checkout_id": order.checkout_id, "payment_receipt": receipt}
+        )
+        if res.get("ok") and res.get("order_id"):
+            order.merchant_order_id = res["order_id"]
+            if order.warning and order.warning.startswith("merchant confirm_order"):
+                order.warning = None
+            self.db.save_order(order)
+            self.audit.append(order.order_id, order.merchant_id, "order_confirmed", res)
+            return
+        warning = f"merchant confirm_order failed: {res.get('error')}"
+        if order.warning != warning:  # one audit row per distinct failure, not one per tick
+            order.warning = warning
+            self.audit.append(order.order_id, order.merchant_id, "order_confirm_failed", res)
+        self.db.save_order(order)
 
     # =================================================================== delivery
 
@@ -382,8 +419,22 @@ class Daraji:
             await self._execute(order, SettlementAction(kind=kinds[action], amount=amount), "human")
             return order
 
+    _TARGET = {
+        "capture_full": S.CAPTURED,
+        "capture_partial": S.PARTIAL_CAPTURED,
+        "release": S.RELEASED,
+        "human_review": S.HUMAN_REVIEW,
+    }
+
     async def _execute(self, order: Order, action: SettlementAction, actor: str) -> None:
-        """Policy decision -> TBC -> state. On a TBC 4xx/5xx the state does not change."""
+        """Policy decision -> TBC -> state. Callers hold self._lock and pass a freshly read order.
+
+        The target state is checked before any money moves. On a TBC 4xx/5xx the state does not change;
+        on a network error the status is re-read so a capture/cancel that did go through is not lost.
+        """
+        target = self._TARGET.get(action.kind)
+        if target is not None and target not in state.TRANSITIONS[order.state]:
+            raise ServiceError(f"{action.kind} შეუძლებელია {order.state.value} მდგომარეობიდან", 409)
         captured_already = order.tbc_status == "Succeeded"  # sandbox without preAuth
         try:
             if action.kind == "capture_full":
@@ -409,73 +460,120 @@ class Daraji:
             elif action.kind == "ask_more_evidence":
                 self.db.save_order(order)
         except TbcError as exc:
+            if exc.http_status == 0 and action.kind in ("capture_full", "capture_partial", "release"):
+                if await self._reconcile(order, action, actor):
+                    return
+                if order.warning and "უცნობია" in order.warning:  # outcome unknown: keep that exact warning
+                    raise ServiceError(order.warning, 502) from exc
             order.warning = f"{action.kind} ჩავარდა: {exc}"
             self.db.save_order(order)
             raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502) from exc
 
+    async def _reconcile(self, order: Order, action: SettlementAction, actor: str) -> bool:
+        """After a network error: did the capture/cancel happen anyway? True if the state was settled."""
+        try:
+            payment = await self.gateway.sync_payment(order, "reconcile")
+        except TbcError:
+            order.warning = f"{action.kind}: კავშირი გაწყდა, შედეგი უცნობია. შეამოწმე TBC-ის სტატუსი"
+            self.db.save_order(order)
+            return False
+        if action.kind in ("capture_full", "capture_partial") and payment.status == "Succeeded":
+            full = (payment.confirmed_amount or 0) >= order.total - 0.001
+            order.pending_offer = None
+            self._move(
+                order, S.CAPTURED if full else S.PARTIAL_CAPTURED, actor, "settled (reconciled after network error)"
+            )
+            return True
+        if action.kind == "release" and payment.status in ("Returned", "Cancelled", "Canceled", "Expired"):
+            self._move(order, S.RELEASED, actor, "released (reconciled after network error)")
+            return True
+        return False
+
     # =================================================================== timers
 
     async def tick(self) -> None:
-        """Background loop (every TBC_POLL_INTERVAL_SECONDS): polling, delivery, the two timers."""
-        now = self.clock()
+        """Background loop (every TBC_POLL_INTERVAL_SECONDS): polling, merchant confirm, delivery, the two timers.
+
+        Every order is re-read and re-checked under self._lock, so a timer can never act on a stale state
+        (e.g. capture while a complaint is being inspected). One failing order never stops the others.
+        """
         for order in self.db.list_orders({S.PAYMENT_CREATED}):
-            if order.payment_created_at and now - order.payment_created_at > timedelta(
-                minutes=self.s.TBC_EXPIRATION_MINUTES + 1
-            ):
-                self.audit.append(order.order_id, "payments", "poll_timeout", {})
-            try:
-                await self.refresh_payment(order.order_id, "poll")
-            except (TbcError, ServiceError):
-                pass
+            await self._guarded(order.order_id, self._poll_payment)
         for order in self.db.list_orders({S.HELD}):
+            await self._guarded(order.order_id, self._tick_held)
+
+    async def _guarded(self, order_id: str, step) -> None:
+        try:
+            await step(order_id)
+        except (TbcError, ServiceError):
+            pass  # the warning is already on the order; the next tick retries
+        except Exception as exc:  # noqa: BLE001 - the loop must survive anything
+            key = (order_id, repr(exc)[:200])
+            if key not in self._tick_errors:  # log a given error once, not every 5 s
+                self._tick_errors.add(key)
+                self.audit.append(order_id, "orchestrator", "tick_error", {"error": repr(exc)[:500]})
+
+    async def _poll_payment(self, order_id: str) -> None:
+        order = self._order(order_id)
+        if order.state != S.PAYMENT_CREATED:
+            return
+        deadline = timedelta(minutes=self.s.TBC_EXPIRATION_MINUTES + 1)
+        timed_out = order.payment_created_at is not None and self.clock() - order.payment_created_at > deadline
+        try:
+            await self.refresh_payment(order_id, "poll")
+        except TbcError:
+            if not timed_out:
+                raise
+        if not timed_out:
+            return
+        async with self._lock:  # CLAUDE.md: poll at most 12 minutes, then give up once
+            order = self._order(order_id)
+            if order.state != S.PAYMENT_CREATED:
+                return
+            minutes = self.s.TBC_EXPIRATION_MINUTES
+            self.audit.append(
+                order_id, "payments", "poll_timeout", {"minutes": minutes, "tbc_status": order.tbc_status}
+            )
+            self._move(order, S.PAYMENT_FAILED, "payments", f"no final TBC status after {minutes} min")
+            await self._release_reservation(order)
+
+    async def _tick_held(self, order_id: str) -> None:
+        async with self._lock:
+            order = self._order(order_id)
+            if order.state != S.HELD:
+                return  # e.g. a complaint moved it to INSPECTING while we waited for the lock
+            if not order.merchant_order_id:
+                await self._confirm_merchant_order(order)
             await self.sync_delivery(order)
-            order = self._order(order.order_id)
-            try:
-                if order.delivered_at and now - order.delivered_at >= timedelta(hours=self.s.AUTO_CAPTURE_HOURS):
-                    async with self._lock:
-                        await self._execute(
-                            order,
-                            SettlementAction(
-                                kind="capture_full",
-                                reasons_ka=[f"ჩაბარებიდან {self.s.AUTO_CAPTURE_HOURS:.0f} სთ, საჩივარი არ შემოსულა"],
-                            ),
-                            "timer",
-                        )
-                elif (
-                    not order.delivered_at
-                    and order.held_at
-                    and now - order.held_at >= timedelta(days=self.s.HOLD_MAX_DAYS)
-                ):
-                    async with self._lock:
-                        await self._execute(
-                            order,
-                            SettlementAction(
-                                kind="release",
-                                reasons_ka=[f"ბლოკიდან {self.s.HOLD_MAX_DAYS:.0f} დღე, ნივთი არ ჩაბარდა"],
-                            ),
-                            "timer",
-                        )
-            except ServiceError:
-                pass  # the warning is already on the order; the next tick retries
+            now = self.clock()
+            if order.delivered_at and now - order.delivered_at >= timedelta(hours=self.s.AUTO_CAPTURE_HOURS):
+                reason = f"ჩაბარებიდან {self.s.AUTO_CAPTURE_HOURS:.0f} სთ, საჩივარი არ შემოსულა"
+                await self._execute(order, SettlementAction(kind="capture_full", reasons_ka=[reason]), "timer")
+            elif (
+                not order.delivered_at and order.held_at and now - order.held_at >= timedelta(days=self.s.HOLD_MAX_DAYS)
+            ):
+                reason = f"ბლოკიდან {self.s.HOLD_MAX_DAYS:.0f} დღე, ნივთი არ ჩაბარდა"
+                await self._execute(order, SettlementAction(kind="release", reasons_ka=[reason]), "timer")
 
     async def fast_forward(self, order_id: str, timer: str) -> Order:
-        """Demo button: fast-forward a timer and run tick right away."""
-        order = self._order(order_id)
-        if order.state != S.HELD:
-            raise ServiceError("ტაიმერები მხოლოდ HELD მდგომარეობაში მუშაობს")
-        if timer == "auto_capture":
-            if not order.delivered_at:
-                raise ServiceError("ჯერ ჩაბარება უნდა მოხდეს")
-            order.delivered_at -= timedelta(hours=self.s.AUTO_CAPTURE_HOURS)
-        elif timer == "hold_expiry":
-            if order.delivered_at:
-                raise ServiceError("ნივთი უკვე ჩაბარებულია")
-            order.held_at -= timedelta(days=self.s.HOLD_MAX_DAYS)
-        else:
-            raise ServiceError("timer: auto_capture | hold_expiry")
-        self.db.save_order(order)
-        self.audit.append(order_id, "human", "demo_fast_forward", {"timer": timer})
-        await self.tick()
+        """Demo button: fast-forward a timer and run it right away (under the lock, like tick)."""
+        async with self._lock:
+            order = self._order(order_id)
+            if order.state != S.HELD:
+                raise ServiceError("ტაიმერები მხოლოდ HELD მდგომარეობაში მუშაობს")
+            if timer == "auto_capture":
+                if not order.delivered_at:
+                    raise ServiceError("ჯერ ჩაბარება უნდა მოხდეს")
+                order.delivered_at -= timedelta(hours=self.s.AUTO_CAPTURE_HOURS)
+            elif timer == "hold_expiry":
+                if order.delivered_at:
+                    raise ServiceError("ნივთი უკვე ჩაბარებულია")
+                order.held_at -= timedelta(days=self.s.HOLD_MAX_DAYS)
+            else:
+                raise ServiceError("timer: auto_capture | hold_expiry")
+            self.db.save_order(order)
+            self.audit.append(order_id, "human", "demo_fast_forward", {"timer": timer})
+        await self._tick_held(order_id)
         return self._order(order_id)
 
     # =================================================================== comparison (F06)
@@ -533,24 +631,34 @@ class Daraji:
             raise ServiceError("დემოს reset გამორთულია (DEMO_RESET_ENABLED=false)", 403)
         async with self._lock:
             old_schema = self.db.schema
-            count, last = self.audit.last_hash()
+            released, pending = [], []
+            for o in self.db.list_orders({S.HELD, S.INSPECTING, S.HUMAN_REVIEW}):
+                try:  # never leave money held in a schema nobody polls any more
+                    await self._execute(o, SettlementAction(kind="release", reasons_ka=["demo reset"]), "demo_reset")
+                    released.append(o.order_id)
+                except ServiceError:
+                    pending.append(o.order_id)
+            pending += [o.order_id for o in self.db.list_orders({S.PAYMENT_CREATED})]  # expire on their own (12 min)
             new_schema = f"{self.s.DB_SCHEMA}_r{self.clock().strftime('%Y%m%d%H%M%S%f')}"
-            self.audit.append(None, "human", "demo_reset_to", {"new_schema": new_schema})
-            _, last = self.audit.last_hash()
+            self.audit.append(None, "human", "demo_reset_to", {"new_schema": new_schema, "released": released})
+            count, last = self.audit.last_hash()
             merchants = {mid: await self.merchant_call(mid, "demo_reset", {}) for mid in self.merchants}
             self.gateway.blocked_merchants.clear()
             self.db.switch_schema(new_schema)
+            save_active_schema(self.s, new_schema)
             self.audit.append(
                 None,
                 "human",
                 "demo_reset",
-                {"previous_schema": old_schema, "previous_entries": count + 1, "previous_last_hash": last},
+                {"previous_schema": old_schema, "previous_entries": count, "previous_last_hash": last},
             )
             return {
                 "ok": True,
                 "schema": new_schema,
                 "previous_schema": old_schema,
                 "previous_last_hash": last,
+                "released_holds": released,
+                "not_released": pending,
                 "merchants": merchants,
             }
 
