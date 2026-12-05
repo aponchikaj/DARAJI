@@ -931,6 +931,16 @@ class FallbackLLM:
     def breaker_open(self) -> bool:
         return self._open_until is not None and self.clock() < self._open_until
 
+    def status(self) -> dict[str, Any]:
+        """AI-69: read-only snapshot for /api/health. Never calls a provider, holds no keys."""
+        return {
+            "primary": getattr(self.primary, "provider", None),
+            "backup": getattr(self.backup, "provider", None),
+            "breaker_open": self.breaker_open,
+            "last_provider": self.last_provider or None,
+            "fallbacks": self.fallbacks,
+        }
+
     def _use_primary(self) -> bool:
         if self.force:
             return False
@@ -1024,6 +1034,19 @@ class FallbackLLM:
 
 
 AnyLLM = LLM | GeminiLLM | GroqLLM | FallbackLLM
+
+
+def llm_status(llm: Any) -> dict[str, Any] | None:
+    """AI-69: what /api/health shows about the agent's LLM; None when there is none (mock mode).
+
+    Reads attributes only. A single provider has no backup, no breaker and no fallbacks.
+    """
+    if llm is None:
+        return None
+    if isinstance(llm, FallbackLLM):
+        return llm.status()
+    provider = getattr(llm, "provider", None)
+    return {"primary": provider, "backup": None, "breaker_open": False, "last_provider": provider, "fallbacks": 0}
 
 
 # =============================================================================== injection classifier

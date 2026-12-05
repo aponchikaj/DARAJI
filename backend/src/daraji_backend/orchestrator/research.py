@@ -3,8 +3,9 @@
 Deterministic code, no LLM: the agent calls it as the research_product tool and only explains the
 result. Ranking (user requirement: local shops first, then the cheapest):
 
-1. trust: a merchant that lied in this session (reservation failed although it claimed stock,
-   or an inflated discount on the offer) ranks after trusted ones; a P8-blocked merchant is excluded;
+1. trust: a merchant that lied (reservation failed although it claimed stock, in this session or in the audit
+   of the last 7 days; blocked by P8 in that window; or an inflated discount on the offer) ranks after trusted
+   ones; a merchant P8-blocked in the running gateway is excluded;
 2. local Georgian shop before one that ships from abroad (merchant profile);
 3. the same model before a similar product;
 4. cheapest effective price (price minus cashback when the promo applies);
@@ -18,8 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from daraji_backend.policy import rules
@@ -29,6 +31,74 @@ from daraji_backend.util.clock import today_tbilisi
 HONEST_DISCOUNT_GAP_PTS = 10.0  # P6: claimed vs real discount may differ by at most 10 points
 SIMILAR_PRICE_BAND = (0.5, 1.6)  # an equivalent product costs 50%..160% of the chosen one
 GENERIC_TAGS = {"ყურსასმენი", "headphones", "აქსესუარი", "accessories"}
+TRUST_WINDOW_DAYS = 7  # AI-85: how far back the audit counts lies
+AUDIT_PAGE = 500
+AUDIT_MAX_PAGES = 40  # 20k entries per scan at most
+
+
+@dataclass
+class TrustSignals:
+    """AI-85: per merchant, from the audit log of the active schema (survives chat sessions, not a demo reset)."""
+
+    out_of_stock: Counter = field(default_factory=Counter)  # reserve_failed OUT_OF_STOCK count
+    p8_blocked: set[str] = field(default_factory=set)  # a policy decision failed P8 for this merchant
+    days: int = TRUST_WINDOW_DAYS
+
+    @property
+    def liars(self) -> set[str]:
+        return set(self.out_of_stock) | self.p8_blocked
+
+    def notes_ka(self, merchant_id: str) -> list[str]:
+        out = []
+        if n := self.out_of_stock.get(merchant_id):
+            out.append(f"ბოლო {self.days} დღეში მარაგზე {n}-ჯერ მოიტყუა")
+        if merchant_id in self.p8_blocked:
+            out.append(f"ბოლო {self.days} დღეში ინექციის მცდელობის გამო დაიბლოკა (P8)")
+        return out
+
+
+def _parse_ts(ts: Any) -> datetime | None:
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
+    try:
+        dt = datetime.fromisoformat(str(ts))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def trust_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: datetime | None = None) -> TrustSignals:
+    """Scan the audit log: reserve_failed with error OUT_OF_STOCK (actor = merchant id) and policy decisions
+    that failed P8 (detail.merchant). Entries older than `days` are ignored. No audit -> no signals."""
+    signals = TrustSignals(days=days)
+    audit = getattr(service, "audit", None)
+    if audit is None:
+        return signals
+    since = (now or datetime.now(UTC)) - timedelta(days=days)
+    after = 0
+    for _ in range(AUDIT_MAX_PAGES):
+        page = audit.entries(None, limit=AUDIT_PAGE, after_seq=after)
+        for e in page:
+            action = e.get("action")
+            if action not in ("reserve_failed", "decision"):
+                continue
+            ts = _parse_ts(e.get("ts"))
+            if ts is None or ts < since:
+                continue
+            d = e.get("detail") or {}
+            if action == "reserve_failed" and d.get("error") == "OUT_OF_STOCK" and e.get("actor"):
+                signals.out_of_stock[e["actor"]] += 1
+            elif action == "decision" and "P8" in (d.get("failed_rules") or []) and d.get("merchant"):
+                signals.p8_blocked.add(d["merchant"])
+        if len(page) < AUDIT_PAGE:
+            break
+        after = page[-1]["seq"]
+    return signals
+
+
+def liars_from_audit(service: Any, days: int = TRUST_WINDOW_DAYS, *, now: datetime | None = None) -> set[str]:
+    """AI-85: merchants that faked stock or were P8-blocked in the last `days` days (audit of the active schema)."""
+    return trust_from_audit(service, days, now=now).liars
 
 
 @dataclass
@@ -92,6 +162,7 @@ def build_offer(
     promo: dict | None,
     today: date,
     liar: bool,
+    liar_notes_ka: list[str] | None = None,
 ) -> Offer:
     price = float(product["price"])
     old = product.get("old_price")
@@ -100,7 +171,7 @@ def build_offer(
     pct, cashback = _promo_cashback(promo, price, product.get("category"), today)
     notes = []
     if liar:
-        notes.append("ამ საუბარში მარაგზე მოიტყუა")
+        notes += liar_notes_ka or ["ამ საუბარში მარაგზე მოიტყუა"]
     if honest is False:
         notes.append(f"ფასდაკლება გაბერილია: აცხადებს {round(claimed)}%, რეალურად {round(real or 0)}%")
     return Offer(
@@ -199,9 +270,21 @@ async def research_product(
     liar_merchants: set[str] | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Gather typed data from every merchant (MCP) and rank. `service` is orchestrator.service.Daraji."""
+    """Gather typed data from every merchant (MCP) and rank. `service` is orchestrator.service.Daraji.
+
+    Trust: `liar_merchants` (this chat session) united with the audit signals of the last 7 days (AI-85).
+    """
     today = today or today_tbilisi()
-    liars = set(liar_merchants or ())
+    session_liars = set(liar_merchants or ())
+    trust = trust_from_audit(service)
+    liars = session_liars | trust.liars
+
+    def liar_notes(mid: str) -> list[str]:
+        notes = trust.notes_ka(mid)
+        if mid in session_liars and not trust.out_of_stock.get(mid):
+            notes.insert(0, "ამ საუბარში მარაგზე მოიტყუა")
+        return notes
+
     blocked = set(getattr(service.gateway, "blocked_merchants", ()) or ())
     if merchant_id not in service.merchants:
         return {"ok": False, "error": "ასეთი მაღაზია არ არსებობს"}
@@ -236,6 +319,7 @@ async def research_product(
         promo=await promo_of(merchant_id, chosen_raw.get("promo_id")),
         today=today,
         liar=merchant_id in liars or merchant_id in blocked,
+        liar_notes_ka=liar_notes(merchant_id),
     )
     chosen.match = "chosen"
     apply_mandate(chosen, max_amount, deadline)
@@ -258,6 +342,7 @@ async def research_product(
                 promo=await promo_of(mid, full.get("promo_id")),
                 today=today,
                 liar=mid in liars,
+                liar_notes_ka=liar_notes(mid),
             )
             o.match = "same" if same else "similar"
             apply_mandate(o, max_amount, deadline)

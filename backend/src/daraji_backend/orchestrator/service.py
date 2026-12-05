@@ -790,6 +790,38 @@ class Daraji:
 
     # =================================================================== evidence
 
+    def inspection_detail(self, order_id: str) -> dict:
+        """AI-71: the latest Inspector verdict of an order with its meta (samples, agreement, degraded, provider).
+
+        Read from the audit entry `inspector/verdict` (verdict fields | inspector.last_meta). MockInspector has no
+        meta, so its verdicts carry samples/agreement None and degraded False. Unknown order -> ServiceError 404.
+        """
+        self._order(order_id)
+        latest = None
+        after = 0
+        while True:  # entries() pages in seq order; the newest verdict is the last one seen
+            page = self.audit.entries(order_id, limit=500, after_seq=after)
+            latest = next((e for e in reversed(page) if e["action"] == "verdict"), latest)
+            if len(page) < 500:
+                break
+            after = page[-1]["seq"]
+        out: dict[str, Any] = {"order_id": order_id, "verdict": None, "samples": None, "agreement": None}
+        out |= {"degraded": False, "provider": None, "model": None, "prompt_sha": None, "at": None}
+        if latest is None:
+            return out
+        d = latest["detail"]
+        ts = latest["ts"]
+        return out | {
+            "verdict": {k: d.get(k) for k in Verdict.model_fields},
+            "samples": d.get("samples"),
+            "agreement": d.get("agreement"),
+            "degraded": bool(d.get("degraded")),
+            "provider": d.get("provider"),
+            "model": d.get("model"),
+            "prompt_sha": d.get("prompt_sha"),
+            "at": ts.isoformat() if hasattr(ts, "isoformat") else ts,
+        }
+
     def evidence_bundle(self, order_id: str) -> dict:
         order = self._order(order_id)
         return build_bundle(

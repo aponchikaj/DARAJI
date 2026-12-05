@@ -11,14 +11,14 @@ import json
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Path, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from daraji_backend.agent import usage
 from daraji_backend.agent.inspector import LLMInspector, MockInspector
-from daraji_backend.agent.llm import AnyLLM, classify_instruction, make_llm
+from daraji_backend.agent.llm import AnyLLM, classify_instruction, llm_status, make_llm
 from daraji_backend.agent.shopper import Shopper
 from daraji_backend.ap2 import keys
 from daraji_backend.ap2.bundle import verify_bundle
@@ -36,6 +36,8 @@ from daraji_backend.policy.gateway import PolicyGateway
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_PHOTO_FILES = 6
 PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}  # anything else is refused before it is stored
+MAX_CHAT_CHARS = 2000  # AI-63: after strip
+SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"  # the UI sends "web-<8 hex>"; "demo" is the default
 
 
 def build_service(
@@ -87,9 +89,19 @@ def build_service(
 
 
 class ChatIn(BaseModel):
-    session_id: str = "demo"
-    message: str
+    session_id: str = Field("demo", pattern=SESSION_ID_PATTERN)
+    message: str = Field(max_length=MAX_CHAT_CHARS * 2)  # hard cap before strip; the exact rule is below
     lang: Literal["ka", "en"] = "ka"  # UI language; the agent answers in the message's language, this is the fallback
+
+    @field_validator("message")
+    @classmethod
+    def _message_size(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("შეტყობინება ცარიელია")
+        if len(v) > MAX_CHAT_CHARS:
+            raise ValueError(f"შეტყობინება ძალიან გრძელია (მაქსიმუმ {MAX_CHAT_CHARS} სიმბოლო)")
+        return v
 
 
 class ConfirmMandateIn(BaseModel):
@@ -175,7 +187,7 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         target = service.s.FRONTEND_URL or ""
         return RedirectResponse(f"{target}/?{urlencode({'order': order})}", status_code=303)
 
-    @app.get("/api/health")
+    @app.get("/api/health", tags=["llm"])
     async def health():
         ok, broken = service.audit.verify_chain()
         return {
@@ -188,17 +200,18 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
             "payments_enabled": service.s.PAYMENTS_ENABLED,
             "audit_chain_ok": ok,
             "audit_broken_at": broken,
+            "llm_status": llm_status(shopper.llm) if shopper else None,  # AI-69: null in mock mode
         }
 
     # --- agent and mandate ---
-    @app.post("/api/chat")
+    @app.post("/api/chat", tags=["agent"])
     async def chat(body: ChatIn):
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
         return await shopper.chat(body.session_id, body.message, body.lang)
 
-    @app.get("/api/chat/{session_id}/steps")
-    async def chat_steps(session_id: str, since: int = 0):
+    @app.get("/api/chat/{session_id}/steps", tags=["agent"])
+    async def chat_steps(session_id: str = Path(pattern=SESSION_ID_PATTERN), since: int = 0):
         """Live agent steps: the frontend polls once a second while POST /api/chat runs."""
         if not shopper:
             raise HTTPException(503, "Shopper გამორთულია (LLM_PROVIDER=mock)")
@@ -209,9 +222,11 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         """Both merchants in one list: claimed vs real discount. No LLM needed."""
         return await service.compare_products(query, max_price)
 
-    @app.get("/api/products/research")
+    @app.get("/api/products/research", tags=["agent"])
     async def product_research(merchant_id: str, product_id: str, mandate_id: str | None = None):
-        """The chosen product vs the same or an equivalent one at other shops (local first, then cheapest)."""
+        """The chosen product vs the same or an equivalent one at other shops (local first, then cheapest).
+
+        No chat session here: trust comes from the audit of the last 7 days (research.liars_from_audit, AI-85)."""
         mandate = service.db.get_mandate(mandate_id) if mandate_id else None
         res = await research_product(
             service,
@@ -310,6 +325,11 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
         """AI-54: LLM calls tagged with this order (llm_calls); cost_usd is an estimate from agent/usage.PRICES."""
         service._order(order_id)  # 404 for an unknown order
         return {"order_id": order_id, **service.db.llm_cost(order_id)}
+
+    @app.get("/api/orders/{order_id}/inspection", tags=["orders"])
+    async def inspection(order_id: str):
+        """AI-71: latest Inspector verdict with its meta (samples, agreement, degraded, provider, model)."""
+        return service.inspection_detail(order_id)
 
     @app.get("/api/orders/{order_id}/bundle")
     async def bundle(order_id: str):
