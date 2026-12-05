@@ -21,7 +21,9 @@ config.Settings.model_config["env_file"] = None
 for _field, _value in config.Settings(_env_file=None).model_dump().items():
     setattr(config.settings, _field, _value)
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/daraji")
+TEST_DATABASE_URL = (
+    os.environ.get("TEST_DATABASE_URL") or config.Settings(_env_file=None).DATABASE_URL
+)  # local `supabase start`
 
 
 @pytest.fixture
