@@ -8,7 +8,7 @@ from psycopg import sql
 
 from daraji_backend.orchestrator.db import DB
 
-APP_TABLES = ["mandates", "orders", "photos", "audit_log"]
+APP_TABLES = ["mandates", "orders", "photos", "audit_log", "llm_calls"]
 
 
 @pytest.fixture

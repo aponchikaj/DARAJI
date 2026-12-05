@@ -10,7 +10,7 @@ from daraji_backend.contracts import OrderState
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.pg import connect, install_schema
 
-TABLES = {"mandates", "orders", "photos", "audit_log"}
+TABLES = {"mandates", "orders", "photos", "audit_log", "llm_calls"}
 
 
 def tables(conn: psycopg.Connection, schema: str) -> set[str]:

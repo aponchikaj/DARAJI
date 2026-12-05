@@ -6,6 +6,7 @@ Tables come from supabase/migrations (daraji_admin.install_schema); this module 
 
 from __future__ import annotations
 
+import logging
 import threading
 from contextlib import contextmanager
 
@@ -18,6 +19,7 @@ from daraji_backend.contracts import OpenMandate, Order, OrderState
 from daraji_backend.orchestrator.pg import connect, install_schema, use_schema
 
 _SEQUENCES = {"mandate": "mandate_seq", "order": "order_seq"}
+log = logging.getLogger("daraji.db")
 
 
 class DB:
@@ -56,6 +58,7 @@ class DB:
             self._ensure_tables()
 
     def close(self) -> None:
+        self._closed = True  # insert_llm_call must not reopen a closed DB (it would recreate a dropped schema)
         self._conn.close()
 
     @contextmanager
@@ -168,6 +171,60 @@ class DB:
                 "SELECT sha256, path, created_at FROM photos WHERE order_id=%s ORDER BY photo_id", (order_id,)
             ).fetchall()
         return [{"sha256": r[0], "path": r[1], "created_at": r[2].isoformat()} for r in rows]
+
+    # --- llm_calls (AI-49): the usage sink. Counts and ids only, never prompt text.
+    def insert_llm_call(self, row: dict) -> None:
+        """agent.usage sink. Never raises: a lost usage row must not break the LLM call that produced it."""
+        if getattr(self, "_closed", False):
+            return
+        values = [row.get(c) for c in LLM_CALL_COLUMNS]
+        try:
+            with self.lock:
+                self.conn.execute(_INSERT_LLM_CALL, values)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("llm_calls insert failed: %s", type(exc).__name__)
+
+    def llm_cost(self, order_id: str) -> dict:
+        with self.lock:
+            r = self.conn.execute(
+                "SELECT count(*), coalesce(sum(tokens_in),0), coalesce(sum(tokens_out),0), coalesce(sum(cost_usd),0) "
+                "FROM llm_calls WHERE order_id=%s",
+                (order_id,),
+            ).fetchone()
+        return {"calls": r[0], "tokens_in": int(r[1]), "tokens_out": int(r[2]), "cost_usd": float(r[3])}
+
+    def session_cost(self, session_id: str) -> float:
+        """Summed estimated USD of the session's LLM calls stored in this schema."""
+        with self.lock:
+            r = self.conn.execute(
+                "SELECT coalesce(sum(cost_usd),0) FROM llm_calls WHERE session_id=%s", (session_id,)
+            ).fetchone()
+        return float(r[0])
+
+
+LLM_CALL_COLUMNS = (
+    "provider",
+    "model",
+    "kind",
+    "purpose",
+    "session_id",
+    "order_id",
+    "tokens_in",
+    "tokens_out",
+    "tokens_cached",
+    "tokens_thought",
+    "latency_ms",
+    "finish_reason",
+    "ok",
+    "error_kind",
+    "fallback",
+    "prompt_sha",
+    "cost_usd",
+)
+_INSERT_LLM_CALL = sql.SQL("INSERT INTO llm_calls ({}) VALUES ({})").format(
+    sql.SQL(", ").join(map(sql.Identifier, LLM_CALL_COLUMNS)),
+    sql.SQL(", ").join(sql.Placeholder() * len(LLM_CALL_COLUMNS)),
+)
 
 
 def _rollback(conn: psycopg.Connection) -> None:

@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from daraji_backend import config
+from daraji_backend.agent import usage
 from daraji_backend.ap2 import mandates
 from daraji_backend.audit.log import AuditLog
 from daraji_backend.contracts import CheckoutClaims, Decision, OpenMandate, Order
@@ -93,8 +94,9 @@ class PolicyGateway:
             promo = promo_res if promo_res.get("ok") else None
         texts = [product.get("description"), (promo or {}).get("text")]
         hits: list[str] = []
-        for t in texts:
-            hits += (await injection.scan_with_classifier(t, self.classifier)).hits
+        with usage.llm_context(order_id=order_id, purpose="classifier"):  # cost per order (llm_calls)
+            for t in texts:
+                hits += (await injection.scan_with_classifier(t, self.classifier)).hits
         # typed fields reach the agent and the UI too: a dirty name/model/color/category blocks the merchant
         hits += injection.typed_hits(product)
         for it in claims.items:

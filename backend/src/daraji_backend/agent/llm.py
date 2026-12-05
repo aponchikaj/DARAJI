@@ -31,6 +31,7 @@ from typing import Any, Literal
 
 import anthropic
 
+from daraji_backend.agent import usage
 from daraji_backend.config import Settings, settings
 
 NO_KEY_KA = "LLM-ის გასაღები არ არის: .env.local-ში ჩაწერე LLM_API_KEY"
@@ -113,6 +114,73 @@ def last_call() -> tuple[str, str]:
 def _answered(llm: Any, model: str) -> None:
     llm.last_model = model
     _LAST_CALL.set((llm.provider, model))
+
+
+# =============================================================================== usage (AI-49)
+# Each provider reads its own SDK's usage object; usage.meter() adds context, cost and the sink.
+# Convention: tokens_in = whole prompt (cached included), tokens_out = all billed output (thinking included),
+# tokens_thought = the thinking part of tokens_out. None = the provider did not say.
+
+
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _anthropic_usage(resp: Any) -> dict:
+    """anthropic.types.Usage: input_tokens excludes cache reads/writes; output_tokens includes thinking."""
+    u = getattr(resp, "usage", None)
+    out: dict[str, Any] = {"finish_reason": getattr(resp, "stop_reason", None)}
+    if u is None:
+        return out
+    base = _int(getattr(u, "input_tokens", None))
+    read = _int(getattr(u, "cache_read_input_tokens", None))
+    write = _int(getattr(u, "cache_creation_input_tokens", None))
+    details = getattr(u, "output_tokens_details", None)
+    out.update(
+        tokens_in=None if base is None else base + (read or 0) + (write or 0),
+        tokens_out=_int(u.output_tokens),
+        tokens_cached=read,
+        tokens_cache_write=write,
+        tokens_thought=_int(getattr(details, "thinking_tokens", None)),
+    )
+    return out
+
+
+def _gemini_usage(resp: Any, cand: Any = None) -> dict:
+    """google.genai UsageMetadata: prompt_token_count includes cached; candidates_token_count excludes thoughts."""
+    u = getattr(resp, "usage_metadata", None)
+    out: dict[str, Any] = {}
+    if cand is None and getattr(resp, "candidates", None):
+        cand = resp.candidates[0]
+    if cand is not None:
+        out["finish_reason"] = str(getattr(cand.finish_reason, "name", cand.finish_reason) or "") or None
+    if u is None:
+        return out
+    prompt, tool_prompt = _int(u.prompt_token_count), _int(getattr(u, "tool_use_prompt_token_count", None))
+    cands, thoughts = _int(u.candidates_token_count), _int(getattr(u, "thoughts_token_count", None))
+    out.update(
+        tokens_in=None if prompt is None else prompt + (tool_prompt or 0),
+        tokens_out=None if cands is None and thoughts is None else (cands or 0) + (thoughts or 0),
+        tokens_cached=_int(getattr(u, "cached_content_token_count", None)),
+        tokens_thought=thoughts,
+    )
+    return out
+
+
+def _groq_usage(resp: Any) -> dict:
+    """groq CompletionUsage (OpenAI shape): completion_tokens includes reasoning_tokens."""
+    u = getattr(resp, "usage", None)
+    choices = getattr(resp, "choices", None) or []
+    out: dict[str, Any] = {"finish_reason": choices[0].finish_reason if choices else None}
+    if u is None:
+        return out
+    out.update(
+        tokens_in=_int(getattr(u, "prompt_tokens", None)),
+        tokens_out=_int(getattr(u, "completion_tokens", None)),
+        tokens_cached=_int(getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", None)),
+        tokens_thought=_int(getattr(getattr(u, "completion_tokens_details", None), "reasoning_tokens", None)),
+    )
+    return out
 
 
 # =============================================================================== factory
@@ -217,15 +285,17 @@ class LLM:
 
     async def chat(self, *, system: str, messages: list[dict], tools: list[dict], max_tokens: int = 16000) -> Any:
         """One step of the tool loop. Returns the SDK Message (content goes back into history unchanged)."""
-        response = await self._create(
-            max_tokens=max_tokens,
-            system=system,
-            tools=tools,
-            messages=messages,
-            output_config={"effort": "medium"},
-        )
-        if response.stop_reason == "refusal":
-            raise LLMRefused(REFUSED_KA)
+        with usage.meter(self.provider, self.model, "chat") as m:
+            response = await self._create(
+                max_tokens=max_tokens,
+                system=system,
+                tools=tools,
+                messages=messages,
+                output_config={"effort": "medium"},
+            )
+            m.record(**_anthropic_usage(response))
+            if response.stop_reason == "refusal":
+                raise LLMRefused(REFUSED_KA)
         _answered(self, self.model)
         return response
 
@@ -248,18 +318,20 @@ class LLM:
             for data, mt in images
         ]
         content.append({"type": "text", "text": prompt})
-        response = await self._create(
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": content}],
-            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-        )
-        if response.stop_reason == "refusal":
-            raise LLMRefused(f"stop_reason={response.stop_reason}")
-        if response.stop_reason == "max_tokens":
-            raise LLMTruncated(f"stop_reason={response.stop_reason}")
-        text = next((b.text for b in response.content if b.type == "text"), "")
-        out = _parse_json(text)
+        with usage.meter(self.provider, self.model, "json", images=len(images)) as m:
+            response = await self._create(
+                max_tokens=max_tokens,
+                system=system,
+                messages=[{"role": "user", "content": content}],
+                output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+            )
+            m.record(**_anthropic_usage(response))
+            if response.stop_reason == "refusal":
+                raise LLMRefused(f"stop_reason={response.stop_reason}")
+            if response.stop_reason == "max_tokens":
+                raise LLMTruncated(f"stop_reason={response.stop_reason}")
+            text = next((b.text for b in response.content if b.type == "text"), "")
+            out = _parse_json(text)
         _answered(self, self.model)
         return out
 
@@ -501,8 +573,10 @@ class GeminiLLM:
             max_output_tokens=max_tokens,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        response = await self._generate(self.to_gemini_contents(messages), config)
-        out = self.from_gemini(self._candidate(response))
+        with usage.meter(self.provider, self.model, "chat") as m:
+            response = await self._generate(self.to_gemini_contents(messages), config)
+            m.record(**_gemini_usage(response))
+            out = self.from_gemini(self._candidate(response))
         _answered(self, self.model)
         return out
 
@@ -529,13 +603,15 @@ class GeminiLLM:
             thinking_config=types.ThinkingConfig(thinking_level="LOW" if effort == "low" else "MEDIUM"),
             temperature=self.temperature,
         )
-        response = await self._generate([types.Content(role="user", parts=parts)], config)
-        cand = self._candidate(response)
-        finish = str(getattr(cand.finish_reason, "name", cand.finish_reason) or "")
-        if finish == "MAX_TOKENS":
-            raise LLMTruncated("stop_reason=max_tokens")
-        text = "".join(p.text for p in (cand.content.parts or []) if p.text and not getattr(p, "thought", False))
-        out = _parse_json(text)
+        with usage.meter(self.provider, self.model, "json", images=len(images)) as m:
+            response = await self._generate([types.Content(role="user", parts=parts)], config)
+            m.record(**_gemini_usage(response))
+            cand = self._candidate(response)
+            finish = str(getattr(cand.finish_reason, "name", cand.finish_reason) or "")
+            if finish == "MAX_TOKENS":
+                raise LLMTruncated("stop_reason=max_tokens")
+            text = "".join(p.text for p in (cand.content.parts or []) if p.text and not getattr(p, "thought", False))
+            out = _parse_json(text)
         _answered(self, self.model)
         return out
 
@@ -751,7 +827,10 @@ class GroqLLM:
         }
         if tools:
             kw["tools"] = self.to_openai_tools(tools)  # gpt-oss: no parallel calls; several calls are still handled
-        out = self.from_openai(await self._create(**kw))
+        with usage.meter(self.provider, self.model, "chat") as m:
+            resp = await self._create(**kw)
+            m.record(**_groq_usage(resp))
+            out = self.from_openai(resp)
         _answered(self, self.model)
         return out
 
@@ -785,15 +864,17 @@ class GroqLLM:
         }
         if self.temperature is not None:
             kw["temperature"] = self.temperature
-        resp = await self._create(**kw)
-        if not resp.choices:
-            raise LLMInvalid("LLM-მა ცარიელი პასუხი დააბრუნა")
-        choice = resp.choices[0]
-        if choice.finish_reason == "content_filter":
-            raise LLMRefused(REFUSED_KA)
-        if choice.finish_reason == "length":
-            raise LLMTruncated("stop_reason=max_tokens")
-        out = _parse_json(choice.message.content or "")
+        with usage.meter(self.provider, model, "json", images=min(len(images), GROQ_MAX_IMAGES)) as m:
+            resp = await self._create(**kw)
+            m.record(**_groq_usage(resp))
+            if not resp.choices:
+                raise LLMInvalid("LLM-მა ცარიელი პასუხი დააბრუნა")
+            choice = resp.choices[0]
+            if choice.finish_reason == "content_filter":
+                raise LLMRefused(REFUSED_KA)
+            if choice.finish_reason == "length":
+                raise LLMTruncated("stop_reason=max_tokens")
+            out = _parse_json(choice.message.content or "")
         _answered(self, model)
         return out
 
@@ -887,6 +968,14 @@ class FallbackLLM:
             try:
                 if self.fault in FAULT_ERRORS:
                     msg, tag = FAULT_ERRORS[self.fault]
+                    usage.emit_failure(
+                        getattr(self.primary, "provider", "unknown"),
+                        getattr(self.primary, "model", ""),
+                        "chat" if name == "chat" else "json",
+                        "unavailable",
+                        images=len(kw.get("images") or []),
+                        finish_reason=f"fault_inject_{tag}",
+                    )
                     raise LLMUnavailable(f"{msg} [fault-inject {tag}]")
                 out = await getattr(self.primary, name)(**kw)
             except LLMError as exc:
@@ -900,7 +989,8 @@ class FallbackLLM:
                 self._done(self.primary)
                 return out
         try:
-            out = await getattr(self.backup, name)(**kw)
+            with usage.as_backup():  # the backup's own usage row gets fallback=true
+                out = await getattr(self.backup, name)(**kw)
         except LLMError as exc:
             if exc.kind in ("unavailable", "auth"):
                 raise LLMUnavailable(BOTH_DOWN_KA) from (primary_exc or exc)

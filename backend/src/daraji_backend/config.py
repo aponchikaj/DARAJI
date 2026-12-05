@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     LLM_VISION_MODEL: str = ""  # empty = the chat model
     LLM_TEMPERATURE: float | None = None  # Gemini: Inspector + classifier only. Claude: not sent (rejected)
     AGENT_MAX_STEPS: int = Field(12, gt=0)
+    SESSION_BUDGET_USD: float = Field(0, ge=0)  # estimated LLM spend per chat session; 0 = no limit (AI-54)
     INJECTION_CLASSIFIER: bool = False  # injection filter layer 3 (extra LLM call, only tightens)
     LLM_CALL_TIMEOUT_S: float = Field(20, gt=0)  # outer limit per LLM call, retries included; timeout = unavailable
 

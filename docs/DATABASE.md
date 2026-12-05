@@ -36,6 +36,7 @@ with `select daraji_admin.upgrade_all();`.
 | 40 | `lockdown` | `20261205165436_lockdown.sql` |
 | 50 | `audit_append_fn` | `20261205170820_audit_append_function.sql` |
 | 60 | `pin_function_search_path` | `20261205171116_pin_function_search_path.sql` |
+| 70 | `llm_calls` | `20261205190000_llm_calls.sql` |
 
 `supabase/seed.sql` is intentionally empty: app tables appear when the backend starts.
 
@@ -46,6 +47,7 @@ erDiagram
     mandates ||--o{ orders : "has"
     orders ||--o{ photos : "has"
     orders ||--o{ audit_log : "logged in (order_id, no FK)"
+    orders ||--o{ llm_calls : "costed in (order_id, no FK)"
     mandates {
         text mandate_id PK "MND-1001..."
         text status "draft | active | closed"
@@ -78,6 +80,27 @@ erDiagram
         text detail "canonical JSON, hashed as text"
         text prev_hash "64 hex"
         text hash UK "64 hex"
+    }
+    llm_calls {
+        bigint call_id PK "identity"
+        timestamptz created_at
+        text provider "gemini, groq, anthropic"
+        text model
+        text kind "chat or json"
+        text purpose "shopper, inspector, classifier"
+        text session_id "nullable"
+        text order_id "nullable, no FK"
+        int tokens_in "incl. cached"
+        int tokens_out "incl. thinking"
+        int tokens_cached
+        int tokens_thought
+        int latency_ms
+        text finish_reason
+        boolean ok
+        text error_kind "nullable"
+        boolean fallback "answered by the backup"
+        text prompt_sha "nullable"
+        numeric cost_usd "estimate, nullable"
     }
 ```
 
