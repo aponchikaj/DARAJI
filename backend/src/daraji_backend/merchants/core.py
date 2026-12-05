@@ -20,6 +20,33 @@ from daraji_backend.util.clock import today_tbilisi
 DATA_DIR = Path(__file__).resolve().parent / "data"
 ORDER_STATUSES = ("preparing", "shipped", "delivered", "cancelled")
 
+
+def product_image(product: dict | None, data_dir: Path | None = None) -> Path | None:
+    """Optional per-product reference photo (`image`, relative to data/, inside data/images/) for the Inspector.
+
+    Never exposed through get_product/_summary. Missing, absolute, URL or out-of-tree values -> None.
+    """
+    value = (product or {}).get("image")
+    if not isinstance(value, str) or not value or "://" in value or Path(value).is_absolute():
+        return None
+    root = (data_dir or DATA_DIR).resolve()
+    path = (root / value).resolve()
+    if not path.is_relative_to(root / "images") or not path.is_file():
+        return None
+    return path
+
+
+def catalog_images(data_dir: Path | None = None) -> dict[str, Path]:
+    """product_id -> existing reference photo, over every merchant_*.json (for the photo-reuse check)."""
+    root = data_dir or DATA_DIR
+    out: dict[str, Path] = {}
+    for f in sorted(root.glob("merchant_*.json")):
+        for p in json.loads(f.read_text(encoding="utf-8")).get("products", []):
+            if path := product_image(p, root):
+                out[p["id"]] = path
+    return out
+
+
 # --- search: Georgian-aware lexical matcher (no vectors: 10 products, the problem is morphology) --------
 
 # Georgian case/plural endings, longest first. Stripped only for matching, and only while >= 3 letters remain.
