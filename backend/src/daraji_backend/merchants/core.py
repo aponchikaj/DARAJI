@@ -6,16 +6,132 @@ in_stock is what the merchant shows. Only reserve() knows real_stock.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
-from datetime import date, timedelta
+import unicodedata
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from daraji_backend.ap2 import mandates
+from daraji_backend.util.clock import today_tbilisi
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 ORDER_STATUSES = ("preparing", "shipped", "delivered", "cancelled")
+
+# --- search: Georgian-aware lexical matcher (no vectors: 10 products, the problem is morphology) --------
+
+# Georgian case/plural endings, longest first. Stripped only for matching, and only while >= 3 letters remain.
+_KA_SUFFIXES = sorted(
+    ["ებისთვის", "ისთვის", "ებში", "ებზე", "ებით", "ებთან", "ების", "ებს", "ები", "ში", "ზე", "თან", "ად", "ით",
+     "ის", "მა", "ს", "ო", "ი", "ე"],
+    key=len,
+    reverse=True,
+)  # fmt: skip
+_MIN_STEM = 3
+_KA = re.compile(r"[\u10a0-\u10ff\u1c90-\u1cbf]")
+_TOKEN = re.compile(r"\w+")
+
+# concept -> variants (English, Georgian, transliterated). A concept that is also a catalog category
+# lets "ყურსასმენი" or "airpods" match the category field too.
+ALIASES: dict[str, list[str]] = {
+    "headphones": ["headphones", "headphone", "headset", "earphones", "earbuds", "earbud", "buds", "airpods",
+                   "ყურსასმენი", "ყურსაცვამი", "ეარპოდსი", "ეარფოდსი", "ნაუშნიკი", "ჰედფონი"],
+    "wireless": ["wireless", "bluetooth", "უსადენო", "ბლუთუზი", "ბლუთუსი", "ბლუთუს"],
+    "wired": ["wired", "სადენიანი"],
+    "case": ["case", "cover", "ქეისი", "ჩასადები", "ბუდე"],
+    "cable": ["cable", "cord", "charger", "კაბელი", "დამტენი", "შნური", "usb"],
+    "pads": ["pads", "cushions", "ბალიში"],
+    "accessories": ["accessories", "accessory", "აქსესუარი"],
+    "anc": ["anc", "noise", "ჩახშობა", "ხმაურის"],
+    "black": ["black", "შავი"],
+    "white": ["white", "თეთრი"],
+    "silver": ["silver", "ვერცხლისფერი", "ვერცხლი"],
+    "gray": ["gray", "grey", "რუხი", "ნაცრისფერი"],
+    "blue": ["blue", "ლურჯი"],
+}  # fmt: skip
+CATEGORIES = ("headphones", "accessories")
+# per query word: name > tags > category > color/model
+_FIELD_WEIGHTS = (("name", 3.0), ("tags", 2.0), ("category", 1.5), ("color", 1.0), ("model", 1.0))
+
+
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _stem(word: str) -> str:
+    if _KA.search(word):
+        for suf in _KA_SUFFIXES:
+            if word.endswith(suf) and len(word) - len(suf) >= _MIN_STEM:
+                return word[: -len(suf)]
+        return word
+    if len(word) > 4 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _within_one_edit(a: str, b: str) -> bool:
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = j = edits = 0
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+            continue
+        edits += 1
+        if edits > 1:
+            return False
+        if len(a) == len(b):
+            if i + 1 < len(a) and a[i] == b[j + 1] and a[i + 1] == b[j]:  # transposition
+                i += 2
+                j += 2
+                continue
+            i += 1
+        j += 1
+    return edits + (len(b) - j) + (len(a) - i) <= 1
+
+
+def _close(a: str, b: str) -> bool:
+    """Same stem, a prefix of it (>= 4 letters), or one typo away (>= 5 letters)."""
+    if a == b:
+        return True
+    short = min(len(a), len(b))
+    if short >= 4 and (a.startswith(b) or b.startswith(a)):
+        return True
+    return short >= 5 and _within_one_edit(a, b)
+
+
+_ALIAS_STEMS = [(_stem(_norm(v)), concept) for concept, vs in ALIASES.items() for v in vs]
+
+
+def _terms(text: str) -> set[str]:
+    """Stems of the words in text, plus @concept for every alias they match."""
+    out: set[str] = set()
+    for w in _TOKEN.findall(_norm(text)):
+        if w.isdigit() or len(w) < 2:
+            continue
+        st = _stem(w)
+        out.add(st)
+        out |= {f"@{c}" for v, c in _ALIAS_STEMS if (v == st if len(v) < 4 else _close(st, v))}
+    return out
+
+
+def _matches(q: set[str], field: set[str]) -> bool:
+    if q & field:
+        return True
+    return any(_close(a, b) for a in q if not a.startswith("@") for b in field if not b.startswith("@"))
+
+
+def _resolve_category(category: str) -> str | None:
+    c = _norm(category).strip()
+    if c in CATEGORIES:
+        return c
+    hits = [t[1:] for t in _terms(c) if t.startswith("@") and t[1:] in CATEGORIES]
+    return hits[0] if hits else None
 
 
 class MerchantCore:
@@ -33,6 +149,7 @@ class MerchantCore:
         self.reservations: dict[str, dict] = {}
         self.checkouts: dict[str, str] = {}  # checkout_id -> jwt
         self.orders: dict[str, dict] = {}
+        self._term_cache: dict[str, dict[str, set[str]]] = {}
 
     # --- typed view --------------------------------------------------------------
 
@@ -43,17 +160,56 @@ class MerchantCore:
             for k in ("id", "name", "category", "price", "old_price", "in_stock", "delivery_days", "promo_id")
         }
 
-    def search_products(self, query: str = "", max_price: float | None = None) -> list[dict]:
-        words = [w for w in query.lower().split() if len(w) > 2]
-        out = []
+    def _fields(self, p: dict) -> dict[str, set[str]]:
+        cached = self._term_cache.get(p["id"])
+        if cached is None:
+            cached = {
+                "name": _terms(p.get("name") or ""),
+                "tags": _terms(" ".join(p.get("tags") or [])),
+                "category": _terms(p.get("category") or ""),
+                "color": _terms(p.get("color") or ""),
+                "model": _terms(p.get("model") or ""),
+            }
+            self._term_cache[p["id"]] = cached
+        return cached
+
+    def search_products(
+        self,
+        query: str = "",
+        max_price: float | None = None,
+        category: str | None = None,
+        color: str | None = None,
+    ) -> list[dict]:
+        """Scored search: Georgian suffixes stripped, aliases (airpods/ეარპოდსი, bluetooth/ბლუთუზი...), one typo.
+
+        Rank: query words matched, then score (name > tags > category > color/model), then price.
+        Empty query = every product. category / color are hard filters (aliases allowed: "შავი" == "black").
+        """
+        qwords = [t for w in _TOKEN.findall(_norm(query)) if (t := _terms(w))]
+        want_cat = _resolve_category(category) if category else None
+        want_color = _terms(color) if color else None
+        if category and not want_cat:
+            return []
+        ranked = []
         for p in self.catalog.values():
-            hay = f"{p['name']} {p['category']} {' '.join(p.get('tags', []))}".lower()
-            if words and not any(w in hay for w in words):
-                continue
             if max_price is not None and p["price"] > max_price:
                 continue
-            out.append(self._summary(p))
-        return out
+            f = self._fields(p)
+            if want_cat and p.get("category") != want_cat:
+                continue
+            if want_color and not _matches(want_color, f["color"]):
+                continue
+            hit_words, score = 0, 0.0
+            for q in qwords:
+                s = sum(w for name, w in _FIELD_WEIGHTS if _matches(q, f[name]))
+                if s:
+                    hit_words += 1
+                    score += s
+            if qwords and not hit_words:
+                continue
+            ranked.append((-hit_words, -score, p["price"], p))
+        ranked.sort(key=lambda r: r[:3])
+        return [self._summary(r[3]) for r in ranked]
 
     def get_product(self, product_id: str) -> dict:
         p = self.catalog.get(product_id)
@@ -116,7 +272,7 @@ class MerchantCore:
             return {"ok": False, "error": "RESERVATION_NOT_ACTIVE"}
         p = self.catalog[r["product_id"]]
         checkout_id = f"CO-{self.merchant_id[-1].upper()}-{secrets.token_hex(4)}"
-        delivery_by = date.today() + timedelta(days=int(p["delivery_days"]))
+        delivery_by = today_tbilisi() + timedelta(days=int(p["delivery_days"]))
         claims = {
             "type": "checkout",
             "checkout_id": checkout_id,

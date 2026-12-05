@@ -35,13 +35,17 @@ MONEY_STATES = {"PAYMENT_CREATED", "HELD", "INSPECTING", "HUMAN_REVIEW", "CAPTUR
 def verify_bundle(bundle: dict) -> dict:
     """Re-verify every signature and check that the hashes link up."""
     problems: list[str] = []
+    warnings: list[str] = []
 
     def check(token: str | None, signer: str, label: str) -> dict | None:
         if not token:
             problems.append(f"{label}: missing")
             return None
         try:
-            return mandates.verify(token, signer, verify_exp=False)
+            claims = mandates.verify(token, signer, verify_exp=False)
+            if not claims.get("jti"):
+                warnings.append(f"{label}: no jti (legacy token, replay protection not applicable)")
+            return claims
         except mandates.SignatureError as exc:
             problems.append(f"{label}: {exc}")
             return None
@@ -93,4 +97,7 @@ def verify_bundle(bundle: dict) -> dict:
         if prev and e["seq"] <= prev:
             problems.append("audit: entries out of order")
         prev = e["seq"]
-    return {"ok": not problems, "problems": problems}
+    result: dict = {"ok": not problems, "problems": problems}
+    if warnings:  # key only present when something is flagged, keeps the existing response shape
+        result["warnings"] = warnings
+    return result

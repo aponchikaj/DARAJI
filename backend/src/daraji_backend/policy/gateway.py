@@ -7,15 +7,24 @@ the gateway returns a result and the orchestrator turns it into a state.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date
+from typing import Any
 
+from daraji_backend import config
 from daraji_backend.ap2 import mandates
 from daraji_backend.audit.log import AuditLog
 from daraji_backend.contracts import CheckoutClaims, Decision, OpenMandate, Order
 from daraji_backend.payments.tbc import Payment, TbcClient, TbcError
 from daraji_backend.policy import injection, rules
+from daraji_backend.util.clock import today_tbilisi
 
 MerchantCall = Callable[[str, str, dict], Awaitable[dict]]  # (merchant_id, tool, args) -> dict
+
+
+class PaymentsDisabled(TbcError):
+    """Kill switch on (or a refused payment mandate): no TBC call was made. A TbcError so callers deny the order."""
+
+    def __init__(self, detail: str):
+        super().__init__(403, {"title": "payments disabled", "detail": detail})
 
 
 class PolicyGateway:
@@ -27,7 +36,9 @@ class PolicyGateway:
         public_base_url: str,
         classifier: injection.Classifier | None = None,
         expiration_minutes: int = 12,
+        settings: Any | None = None,
     ):
+        self.settings = settings if settings is not None else config.settings
         self._tbc = tbc
         self.audit = audit
         self.merchant_call = merchant_call
@@ -38,10 +49,29 @@ class PolicyGateway:
 
     # --- before purchase ---------------------------------------------------------
 
+    def payments_enabled(self, override: bool | None = None) -> bool:
+        return override if override is not None else bool(self.settings.PAYMENTS_ENABLED)
+
     async def evaluate(
-        self, mandate: OpenMandate, checkout_jwt: str, has_active_payment: bool, order_id: str
+        self,
+        mandate: OpenMandate,
+        checkout_jwt: str,
+        has_active_payment: bool,
+        order_id: str,
+        *,
+        payments_enabled: bool | None = None,
+        spent_last_hour: float = 0.0,
+        spent_last_day: float = 0.0,
+        max_spend_per_hour: float | None = None,
+        max_spend_per_day: float | None = None,
     ) -> tuple[Decision, CheckoutClaims | None]:
-        """P1-P10. The checkout payload is not trusted before its signature is checked."""
+        """K1, P1-P10, V1. The checkout payload is not trusted before its signature is checked.
+
+        Spend sums come from the orchestrator (it owns the orders); caps default to the settings.
+        """
+        enabled = self.payments_enabled(payments_enabled)
+        if not enabled:
+            self.audit.append(order_id, "policy", "kill_switch", {"payments_enabled": False, "where": "evaluate"})
         unverified = mandates.jwt.decode(checkout_jwt, options={"verify_signature": False})
         merchant_id = unverified.get("merchant_id", "")
         sig_ok, sig_err = True, ""
@@ -65,6 +95,10 @@ class PolicyGateway:
         hits: list[str] = []
         for t in texts:
             hits += (await injection.scan_with_classifier(t, self.classifier)).hits
+        # typed fields reach the agent and the UI too: a dirty name/model/color/category blocks the merchant
+        hits += injection.typed_hits(product)
+        for it in claims.items:
+            hits += [f"checkout_{h}" for h in injection.typed_hits({"name": it.name, "category": it.category})]
         if merchant_id in self.blocked_merchants:
             hits.append("merchant_blocked_in_session")
 
@@ -76,7 +110,14 @@ class PolicyGateway:
             injection_hits=hits,
             active_payment_exists=has_active_payment,
             price_history=rules.price_history(merchant_id, item.product_id),
-            today=date.today(),
+            today=today_tbilisi(),
+            payments_enabled=enabled,
+            spent_last_hour=spent_last_hour,
+            spent_last_day=spent_last_day,
+            max_spend_per_hour=max_spend_per_hour
+            if max_spend_per_hour is not None
+            else self.settings.MAX_SPEND_PER_HOUR,
+            max_spend_per_day=max_spend_per_day if max_spend_per_day is not None else self.settings.MAX_SPEND_PER_DAY,
         )
         decision = rules.evaluate_purchase(mandate.terms, claims, ev)
         if "P8" in decision.failed_rules:
@@ -96,18 +137,41 @@ class PolicyGateway:
                 "total": claims.total,
                 "merchant": merchant_id,
                 "injection_hits": hits,
+                "signature_error": sig_err,
+                "payments_enabled": enabled,
+                "spent_last_hour": spent_last_hour,
+                "spent_last_day": spent_last_day,
             },
         )
         return decision, claims
 
     # --- hold --------------------------------------------------------------------
 
-    async def create_hold(self, order: Order, mandate: OpenMandate) -> Payment:
-        """ALLOW (or human approval) -> closed AP2 mandates -> TBC preAuth."""
+    async def create_hold(self, order: Order, mandate: OpenMandate, *, payments_enabled: bool | None = None) -> Payment:
+        """ALLOW (or human approval) -> closed AP2 mandates -> TBC preAuth.
+
+        Defence in depth: the kill switch is checked again here, before any mandate or TBC call.
+        """
+        if not self.payments_enabled(payments_enabled):
+            self.audit.append(
+                order.order_id, "policy", "kill_switch", {"payments_enabled": False, "where": "create_hold"}
+            )
+            raise PaymentsDisabled(rules.KILL_SWITCH_REASON_KA)
+        human_present = order.decision is not None and order.decision.outcome == "NEEDS_APPROVAL"
+        mode = "human_present" if human_present else "human_not_present"
         order.checkout_mandate_jwt = mandates.sign_checkout_mandate(order.checkout_jwt, mandate.jwt or "")
         order.payment_mandate_jwt = mandates.sign_payment_mandate(
-            order.checkout_jwt, order.total, order.checkout.currency, order.merchant_id
+            order.checkout_jwt,
+            order.total,
+            order.checkout.currency,
+            order.merchant_id,
+            human_present=human_present,
         )
+        try:  # a payment mandate is spent once (jti); a replay never reaches TBC
+            mandates.consume_payment_mandate(order.payment_mandate_jwt)
+        except mandates.SignatureError as exc:
+            self.audit.append(order.order_id, "policy", "payment_mandate_refused", {"error": str(exc), "mode": mode})
+            raise PaymentsDisabled(f"payment mandate refused: {exc}") from exc
         try:
             payment = await self._tbc.create_payment(
                 order_id=order.order_id,
@@ -131,7 +195,13 @@ class PolicyGateway:
             order.order_id,
             "payments",
             "tbc_create",
-            {"payId": payment.pay_id, "status": payment.status, "amount": order.total, "preAuth": True},
+            {
+                "payId": payment.pay_id,
+                "status": payment.status,
+                "amount": order.total,
+                "preAuth": True,
+                "mandate_mode": mode,
+            },
         )
         return payment
 

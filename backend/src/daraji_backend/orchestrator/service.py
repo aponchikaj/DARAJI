@@ -22,7 +22,7 @@ from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
 from daraji_backend.orchestrator.photos import PhotoStore, make_photo_store
 from daraji_backend.payments.tbc import Payment, TbcError
-from daraji_backend.policy import rules, settlement
+from daraji_backend.policy import injection, rules, settlement
 from daraji_backend.policy.gateway import PolicyGateway
 
 
@@ -47,6 +47,8 @@ def load_active_schema(s: Settings) -> str:
 
 
 ACTIVE_PAYMENT_STATES = {S.PAYMENT_CREATED, S.HELD, S.INSPECTING, S.HUMAN_REVIEW}
+# V1 velocity: money a payment was created for and not released (held or captured), across all mandates
+SPEND_STATES = ACTIVE_PAYMENT_STATES | {S.CAPTURED, S.PARTIAL_CAPTURED}
 MERCHANT_NAMES = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
 HONEST_DISCOUNT_GAP_PTS = rules.DISCOUNT_TOLERANCE_PTS
 
@@ -156,7 +158,18 @@ class Daraji:
                 "request_purchase",
                 {"mandate_id": mandate_id, "checkout_hash": mandates.checkout_hash(checkout_jwt)},
             )
-            decision, claims = await self.gateway.evaluate(mandate, checkout_jwt, has_active_payment, order_id)
+            spent_hour, spent_day = self._recent_spend()
+            decision, claims = await self.gateway.evaluate(
+                mandate,
+                checkout_jwt,
+                has_active_payment,
+                order_id,
+                payments_enabled=self.s.PAYMENTS_ENABLED,
+                spent_last_hour=spent_hour,
+                spent_last_day=spent_day,
+                max_spend_per_hour=self.s.MAX_SPEND_PER_HOUR,
+                max_spend_per_day=self.s.MAX_SPEND_PER_DAY,
+            )
             now = self.clock()
             order = Order(
                 order_id=order_id,
@@ -182,9 +195,22 @@ class Daraji:
                 await self._create_hold(order, mandate)
             return order
 
+    def _recent_spend(self) -> tuple[float, float]:
+        """V1 input: order totals with a payment created in the last hour and the last 24 hours, all mandates."""
+        now = self.clock()
+        hour = day = 0.0
+        for o in self.db.list_orders(states=SPEND_STATES):
+            created = o.payment_created_at or o.created_at
+            age = now - created
+            if age <= timedelta(days=1):
+                day += o.total
+                if age <= timedelta(hours=1):
+                    hour += o.total
+        return round(hour, 2), round(day, 2)
+
     async def _create_hold(self, order: Order, mandate: OpenMandate) -> None:
         try:
-            await self.gateway.create_hold(order, mandate)
+            await self.gateway.create_hold(order, mandate, payments_enabled=self.s.PAYMENTS_ENABLED)
         except TbcError as exc:
             # Never leave the order in CHECKOUT_READY/APPROVAL_PENDING: that would block the mandate for good.
             order.warning = f"TBC create: {exc}"
@@ -391,7 +417,12 @@ class Daraji:
             order.verdict = verdict
             with self.db.transaction():
                 self.db.save_order(order)
-                self.audit.append(order.order_id, "inspector", "verdict", verdict.model_dump())
+                self.audit.append(
+                    order.order_id,
+                    "inspector",
+                    "verdict",
+                    verdict.model_dump() | getattr(self.inspector, "last_meta", {}),
+                )
             return verdict
         return None
 
@@ -633,10 +664,18 @@ class Daraji:
 
     # =================================================================== comparison (F06)
 
-    async def compare_products(self, query: str = "", max_price: float | None = None) -> dict:
+    async def compare_products(
+        self,
+        query: str = "",
+        max_price: float | None = None,
+        category: str | None = None,
+        color: str | None = None,
+    ) -> dict:
         """Both merchants' products in one list: claimed vs real discount (30-day median).
 
-        Stock here is the merchant's claim; the truth only shows on reserve.
+        Stock here is the merchant's claim; the truth only shows on reserve. category/color filters are
+        passed to the merchants only when given (old merchants keep working). A product whose name or
+        category fails the injection filter is listed with a placeholder name, never the raw text.
         """
         items, blocked, errors = [], [], {}
         for mid in self.merchants:
@@ -644,6 +683,7 @@ class Daraji:
                 blocked.append(mid)
                 continue
             args = {"query": query} | ({"max_price": max_price} if max_price is not None else {})
+            args |= {k: v for k, v in (("category", category), ("color", color)) if v}
             res = await self.merchant_call(mid, "search_products", args)
             if res.get("ok") is False:
                 errors[mid] = res.get("error")
@@ -654,13 +694,14 @@ class Daraji:
                 honest = (
                     None if not p.get("old_price") else (real is not None and claimed - real <= HONEST_DISCOUNT_GAP_PTS)
                 )
+                dirty = bool(injection.typed_hits({"name": p.get("name"), "category": p.get("category")}))
                 items.append(
                     {
                         "merchant_id": mid,
                         "merchant_name": MERCHANT_NAMES.get(mid, mid),
                         "product_id": p["id"],
-                        "name": p["name"],
-                        "category": p.get("category"),
+                        "name": injection.QUARANTINED_NAME if dirty else p["name"],
+                        "category": None if dirty else p.get("category"),
                         "price": p["price"],
                         "old_price": p.get("old_price"),
                         "claimed_discount_pct": round(claimed) if p.get("old_price") else 0,

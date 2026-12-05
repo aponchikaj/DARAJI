@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
+import threading
 import time
 from typing import Any
 
@@ -17,6 +19,33 @@ class SignatureError(Exception):
     pass
 
 
+class ReplayError(SignatureError):
+    """A single-use token (jti) was presented twice, or carries no jti."""
+
+
+class JtiRegistry:
+    """In-memory single-use registry (imitation: lost on restart, per process)."""
+
+    def __init__(self) -> None:
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+
+    def consume(self, jti: str) -> bool:
+        """True the first time, False on reuse."""
+        with self._lock:
+            if jti in self._seen:
+                return False
+            self._seen.add(jti)
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._seen.clear()
+
+
+registry = JtiRegistry()
+
+
 def sha256_hex(data: str | bytes) -> str:
     if isinstance(data, str):
         data = data.encode()
@@ -29,7 +58,7 @@ def checkout_hash(checkout_jwt: str) -> str:
 
 def sign(signer: str, claims: dict[str, Any], ttl_seconds: int | None = None) -> str:
     now = int(time.time())
-    payload = {"iss": signer, "iat": now, **claims}
+    payload = {"iss": signer, "iat": now, **claims, "jti": secrets.token_urlsafe(16)}
     if ttl_seconds is not None:
         payload["exp"] = now + ttl_seconds
     return jwt.encode(payload, keys.private_key(signer), algorithm=ALG, headers={"kid": signer})
@@ -85,7 +114,9 @@ def sign_checkout_mandate(checkout_jwt: str, open_mandate_jwt: str) -> str:
     )
 
 
-def sign_payment_mandate(checkout_jwt: str, amount: float, currency: str, payee: str) -> str:
+def sign_payment_mandate(
+    checkout_jwt: str, amount: float, currency: str, payee: str, *, human_present: bool = False
+) -> str:
     return sign(
         "agent",
         {
@@ -94,9 +125,25 @@ def sign_payment_mandate(checkout_jwt: str, amount: float, currency: str, payee:
             "amount": round(amount, 2),
             "currency": currency,
             "payee": payee,
-            "mode": "human_not_present",
+            "mode": "human_present" if human_present else "human_not_present",
         },
     )
+
+
+def consume_payment_mandate(token: str) -> dict[str, Any]:
+    """Verify a payment mandate and mark its jti used. A second call with the same token raises ReplayError.
+
+    Read-only checks (verify_bundle) must not call this; only the act of spending a mandate does.
+    """
+    claims = verify(token, "agent", verify_exp=False)
+    if claims.get("type") != "payment_mandate":
+        raise SignatureError("not a payment mandate")
+    jti = claims.get("jti")
+    if not jti:
+        raise ReplayError("payment mandate has no jti (legacy token), cannot be consumed")
+    if not registry.consume(jti):
+        raise ReplayError(f"payment mandate jti {jti} already consumed")
+    return claims
 
 
 def sign_receipt(
