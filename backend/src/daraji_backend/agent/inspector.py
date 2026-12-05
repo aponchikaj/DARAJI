@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from daraji_backend.agent.llm import LLM, LLMError, last_call, make_llm
+from daraji_backend.agent.llm import GROQ_MAX_IMAGES, LLM, LLMError, last_call, make_llm
 from daraji_backend.agent.prompt_version import llm_meta, prompt_sha
 from daraji_backend.config import settings
 from daraji_backend.contracts import Order, Verdict
@@ -82,6 +82,9 @@ REFERENCE_NOTE = (
 )
 SECOND_OPINION_MISSING = "მეორე შემოწმებამ შედეგი არ დაადასტურა: გადაიღეთ ნივთი რამდენიმე კუთხიდან, კარგ შუქზე"
 _MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+# providers that silently keep only the first N images of a request (agent/llm.py)
+IMAGE_CAP = {"groq": GROQ_MAX_IMAGES}
+UNSEEN_MISSING = "ყველა ფოტო ვერ შემოწმდა: ატვირთეთ მაქსიმუმ {n} ფოტო, ყველაზე მნიშვნელოვანი კადრებით"
 
 
 def _reference(info: dict | None, root: Path | None = None) -> tuple[bytes, str] | None:
@@ -128,6 +131,8 @@ def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
       (and after the last attempt sends the case to a human).
     Returns (verdict, agreement label for the audit).
     """
+    if not samples:
+        raise ValueError("aggregate needs at least one verdict")
     if len(samples) == 1:
         return samples[0], "single"
     n = len(samples)
@@ -165,6 +170,28 @@ def aggregate(samples: list[Verdict]) -> tuple[Verdict, str]:
     return unclear, "disagree"
 
 
+def _capturable(v: Verdict) -> bool:
+    """A verdict that leads to a (full or partial) capture: fine or minor damage, clear, product matches."""
+    return v.evidence_quality == "clear" and v.product_match == "match" and v.damage in ("none", "minor")
+
+
+def not_all_seen(verdict: Verdict, cap: int) -> Verdict:
+    """The provider dropped images past its cap: what it did not see can hide a defect, so never capture on it.
+
+    A defect it did see stays (it is real evidence); fine/minor become unclear with a "send fewer photos" ask.
+    """
+    if not _capturable(verdict):
+        return verdict
+    return Verdict(
+        product_match="cannot_tell",
+        damage="cannot_tell",
+        evidence_quality="unclear",
+        confidence=0.0,
+        findings_ka=verdict.findings_ka,
+        missing_evidence_ka=[UNSEEN_MISSING.format(n=cap)],
+    )
+
+
 def fail_closed(verdict: Verdict) -> Verdict:
     """A verdict from the backup model never leads to a capture (AI-13).
 
@@ -172,7 +199,7 @@ def fail_closed(verdict: Verdict) -> Verdict:
     its finding with confidence 0, so settlement sends it to a human instead of auto-releasing.
     """
     note = "შემოწმება სარეზერვო მოდელმა გააკეთა: ფულის ავტომატური გადაწყვეტილება არ ხდება"
-    if verdict.evidence_quality == "clear" and verdict.product_match == "match" and verdict.damage in ("none", "minor"):
+    if _capturable(verdict):
         return Verdict(
             product_match="cannot_tell",
             damage="cannot_tell",
@@ -227,6 +254,8 @@ class LLMInspector:
             images=images,
             schema=VERDICT_SCHEMA,
         )
+        if not isinstance(data, dict):
+            raise ValueError(f"verdict is not a JSON object: {type(data).__name__}")
         texts = _visible_text(data.pop("visible_text", None))
         data["confidence"] = min(max(float(data.get("confidence", 0)), 0.0), 1.0)
         provider, _ = last_call()  # set in this sample's own task by the provider that answered
@@ -240,15 +269,17 @@ class LLMInspector:
 
     async def _second_opinion(self, order, images, extra) -> tuple[bool, dict, list[str]]:
         """(agrees, audit meta, transcribed text). Any error counts as "does not agree" (fail closed)."""
-        llm = self._second_llm()
-        meta = {"provider": getattr(llm, "provider", None), "model": getattr(llm, "model", None)}
-        try:
+        meta: dict = {"provider": None, "model": self.second_model or None}
+        try:  # building the model (no key) or any transport error: fail closed, never crash the inspection
+            llm = self._second_llm()
+            meta = {"provider": getattr(llm, "provider", None), "model": getattr(llm, "model", None)}
             v, _, texts = await self._one(order, images, extra, llm=llm)
-        except (LLMError, ValidationError, ValueError, TypeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - "does not agree" is the safe answer to any failure
             return False, meta | {"verdict": "error", "error": type(exc).__name__}, []
         return is_fine(v), meta | {"verdict": "fine" if is_fine(v) else "not_fine"}, texts
 
     async def inspect(self, order: Order, photos: list[tuple[bytes, str]]) -> Verdict:
+        self.last_meta = {}  # never let a previous order's meta (flags) leak into this one
         extra, ref = "", None
         if self.catalog_lookup:
             info = self.catalog_lookup(order.merchant_id, order.checkout.items[0].product_id) or {}
@@ -276,9 +307,14 @@ class LLMInspector:
             raise InvalidVerdict("vision fallback disabled (LLM_VISION_FALLBACK=false): backup answered")
         if degraded:
             verdict = fail_closed(verdict)
-        texts = [t for _, _, ts in answered for t in ts]
         meta: dict = {}
-        if is_fine(verdict) and self.limit_of and self._second_llm() and order.total > self.limit_of(order):
+        caps = [IMAGE_CAP[p] for _, p, _ in answered if p in IMAGE_CAP and len(images) > IMAGE_CAP[p]]
+        if caps:  # e.g. Groq keeps the first 3 images: the rest of the delivery photos were never seen
+            meta["unseen_images"] = len(images) - min(caps)
+            verdict = not_all_seen(verdict, min(caps) - (1 if ref else 0))
+        texts = [t for _, _, ts in answered for t in ts]
+        second_on = self.limit_of is not None and (self.second is not None or bool(self.second_model))
+        if is_fine(verdict) and second_on and order.total > self.limit_of(order):
             agrees, meta["second"], more = await self._second_opinion(order, images, extra)
             texts += more
             if not agrees:

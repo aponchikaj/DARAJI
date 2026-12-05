@@ -6,6 +6,7 @@ backend builds with the API secret. The secret never leaves the backend.
 
 from __future__ import annotations
 
+import hashlib
 import io
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -114,6 +115,10 @@ def dhash(data: bytes) -> str | None:
     try:
         with Image.open(io.BytesIO(data)) as im:
             im.draft("L", (64, 64))  # JPEG: decode at a reduced size, much faster
+            if im.width * im.height > Image.MAX_IMAGE_PIXELS:
+                # Pillow only raises above 2x the cap (between 1x and 2x it warns and decodes everything):
+                # a huge PNG/WebP would block for seconds. No hash, like any undecodable upload.
+                return None
             px = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS).tobytes()
     except Exception:  # noqa: BLE001 - any decode problem means "no hash", never a failed upload
         return None
@@ -155,13 +160,44 @@ _EXIF_IFD, _DATETIME_ORIGINAL, _DATETIME = 0x8769, 0x9003, 0x0132
 
 
 def exif_time(data: bytes) -> datetime | None:
+    """Capture time from the EXIF block read at open (JPEG APP1, WebP/PNG chunk before the pixels).
+
+    Never im.getexif(): for a PNG it decodes every pixel to look for a trailing eXIf chunk (seconds per photo).
+    """
     try:
         with Image.open(io.BytesIO(data)) as im:
-            exif = im.getexif()
-            raw = exif.get_ifd(_EXIF_IFD).get(_DATETIME_ORIGINAL) or exif.get(_DATETIME)
+            block = im.info.get("exif")
+        if not block:
+            return None
+        exif = Image.Exif()
+        exif.load(block)
+        raw = exif.get_ifd(_EXIF_IFD).get(_DATETIME_ORIGINAL) or exif.get(_DATETIME)
         return datetime.strptime(str(raw).strip("\x00 "), "%Y:%m:%d %H:%M:%S") if raw else None
     except Exception:  # noqa: BLE001 - unreadable or malformed EXIF is "no EXIF"
         return None
+
+
+_FORMAT_MIME = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+
+
+def sniff_mime(data: bytes) -> str | None:
+    """The real type of an upload from its header (no pixel decode); None when it is not a JPEG/PNG/WebP image.
+
+    The browser's Content-Type follows the file name: a PNG named .jpg arrives as image/jpeg, and the vision
+    APIs reject an image whose bytes do not match its declared type.
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            return _FORMAT_MIME.get(im.format or "")
+    except Exception:  # noqa: BLE001 - not an image (demo marker files): keep the declared type
+        return None
+
+
+def analyze(
+    data: bytes, delivered_at: datetime | None, now: datetime
+) -> tuple[str, str | None, str | None, dict | None]:
+    """(sha256, real mime or None, dHash or None, EXIF note or None): the CPU part of an upload, run off the loop."""
+    return hashlib.sha256(data).hexdigest(), sniff_mime(data), dhash(data), exif_note(data, delivered_at, now)
 
 
 def _naive(t: datetime) -> datetime:
