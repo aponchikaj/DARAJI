@@ -353,3 +353,83 @@ async def test_10_foreign_receipts_fail(h):
     bundle["receipts"] = h.service.evidence_bundle(b.order_id)["receipts"]
     problems = verify_bundle(bundle)["problems"]
     assert any("not tied" in p for p in problems) and any("payId differs" in p for p in problems)
+
+
+# --- 1 (race). tick saw HELD, then a complaint landed while it waited for the lock
+
+
+async def test_1_timer_race_complaint_lands_while_tick_waits(h):
+    order = await h.held()
+    await h.service.demo_deliver(order.order_id)
+    o = h.service.db.get_order(order.order_id)
+    o.delivered_at -= timedelta(hours=25)  # auto-capture is due
+    h.service.db.save_order(o)
+
+    await h.service._lock.acquire()  # submit_photos holds the lock
+    tick = asyncio.create_task(h.service.tick())  # lists the order as HELD, then waits
+    await asyncio.sleep(0.3)
+    o = h.service.db.get_order(order.order_id)
+    o.state = S.INSPECTING  # the complaint lands meanwhile
+    h.service.db.save_order(o)
+    h.service._lock.release()
+    await tick
+
+    assert "tbc_completion" not in actions(h, order.order_id)
+    assert h.service.db.get_order(order.order_id).state == S.INSPECTING
+
+
+# --- re-review A. no preAuth: a partial capture is a refund; a lost answer must not become a full capture
+
+
+async def no_preauth_discount_offer(h):
+    order = await h.buy("A-101")
+    h.emulator.state.payments[order.pay_id]["preAuth"] = False  # sandbox without preAuth: charged at once
+    order = await h.pay(order)
+    assert order.state == S.HELD and order.tbc_status == "Succeeded"
+    await h.service.demo_deliver(order.order_id)
+    await upload(h, order.order_id, "minor")
+    o = h.service.db.get_order(order.order_id)
+    assert o.pending_offer is not None
+    return o
+
+
+async def test_A_refund_that_went_through_is_reconciled_once(h):
+    o = await no_preauth_discount_offer(h)
+    real_cancel = h.service.gateway._tbc.cancel
+    calls = []
+
+    async def cancel_then_drop(pay_id, amount=None):
+        calls.append(amount)
+        await real_cancel(pay_id, amount)  # TBC refunded...
+        raise TbcError(0, {"title": "network error"})  # ...but the answer never arrived
+
+    h.service.gateway._tbc.cancel = cancel_then_drop
+    final = await h.service.answer_offer(o.order_id, True)
+    assert final.state == S.PARTIAL_CAPTURED
+    assert final.confirmed_amount == pytest.approx(o.pending_offer)
+    p = await h.tbc_status(o.pay_id)
+    assert p["status"] == "PartialReturned"
+    assert p["returnedAmount"] == pytest.approx(o.total - o.pending_offer)
+    assert len(calls) == 1  # refunded exactly once
+    assert "tbc_refund" in actions(h, o.order_id)  # same audit trail as a refund that answered
+
+
+async def test_A_refund_that_never_happened_is_not_a_full_capture(h):
+    o = await no_preauth_discount_offer(h)
+    real_cancel = h.service.gateway._tbc.cancel
+
+    async def drop(pay_id, amount=None):
+        raise TbcError(0, {"title": "network error"})
+
+    h.service.gateway._tbc.cancel = drop
+    with pytest.raises(ServiceError):
+        await h.service.answer_offer(o.order_id, True)
+    after = h.service.db.get_order(o.order_id)
+    assert after.state == o.state  # not CAPTURED: the buyer keeps the discount they accepted
+    assert after.pending_offer == o.pending_offer  # the offer can be accepted again
+    assert (await h.tbc_status(o.pay_id))["returnedAmount"] == 0
+
+    h.service.gateway._tbc.cancel = real_cancel  # TBC is back: the retry refunds once
+    final = await h.service.answer_offer(o.order_id, True)
+    assert final.state == S.PARTIAL_CAPTURED
+    assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)

@@ -461,7 +461,7 @@ class Daraji:
                 self.db.save_order(order)
         except TbcError as exc:
             if exc.http_status == 0 and action.kind in ("capture_full", "capture_partial", "release"):
-                if await self._reconcile(order, action, actor):
+                if await self._reconcile(order, action, actor, captured_already):
                     return
                 if order.warning and "უცნობია" in order.warning:  # outcome unknown: keep that exact warning
                     raise ServiceError(order.warning, 502) from exc
@@ -469,13 +469,23 @@ class Daraji:
             self.db.save_order(order)
             raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502) from exc
 
-    async def _reconcile(self, order: Order, action: SettlementAction, actor: str) -> bool:
+    async def _reconcile(self, order: Order, action: SettlementAction, actor: str, captured_already: bool) -> bool:
         """After a network error: did the capture/cancel happen anyway? True if the state was settled."""
         try:
             payment = await self.gateway.sync_payment(order, "reconcile")
         except TbcError:
             order.warning = f"{action.kind}: კავშირი გაწყდა, შედეგი უცნობია. შეამოწმე TBC-ის სტატუსი"
             self.db.save_order(order)
+            return False
+        if action.kind == "capture_partial" and captured_already:
+            # no preAuth: the money was taken up front and the discount is a refund. "Succeeded" means the
+            # refund did NOT happen (keep the state so it can be retried); PartialReturned means it did.
+            refund = round(order.total - action.amount, 2)
+            if payment.status == "PartialReturned" and abs((payment.returned_amount or 0) - refund) < 0.005:
+                self.gateway.record_refund(order, refund, actor)
+                order.pending_offer = None
+                self._move(order, S.PARTIAL_CAPTURED, actor, f"captured {action.amount:.2f} (reconciled)")
+                return True
             return False
         if action.kind in ("capture_full", "capture_partial") and payment.status == "Succeeded":
             full = (payment.confirmed_amount or 0) >= order.total - 0.001

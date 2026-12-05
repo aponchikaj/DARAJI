@@ -225,6 +225,10 @@ class PolicyGateway:
                 {"http": exc.http_status, "problem": exc.problem, "by": actor},
             )
             raise
+        self.record_refund(order, refund, actor)
+
+    def record_refund(self, order: Order, refund: float, actor: str) -> None:
+        """Receipt + audit for a partial refund TBC made (answered, or found later by reconcile)."""
         order.confirmed_amount = round(order.total - refund, 2)
         self._receipt(order, "PartialReturned", refund, "refund")
         self.audit.append(
