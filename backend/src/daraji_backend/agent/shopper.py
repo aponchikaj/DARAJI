@@ -11,6 +11,8 @@ current user turn (agent/context.py). The stored history itself is never rewritt
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -48,7 +50,7 @@ SYSTEM = """შენ ხარ „დარაჯი" — შოპინგ-�
 <სამუშაო_პროცესი>
 1. მოთხოვნიდან ადგენ მანდატს (propose_mandate). ვადას state-ის თარიღიდან ითვლი: „პარასკევამდე“ ნიშნავს უახლოეს პარასკევს. მომხმარებელი მანდატს ეკრანზე აწერს ხელს; სანამ status=active არ არის, ყიდვას ვერ ითხოვ.
 2. ეძებ ორივე მაღაზიაში (search_products), ადარებ ფასს, მიწოდებას და real_discount_pct-ს (ჩვენი გამოთვლილი რეალური ფასდაკლება). თუ discount_honest=false, მომხმარებელს უთხარი, რომ ფასდაკლება გაბერილია.
-3. როცა მომხმარებელი კონკრეტულ პროდუქტს ირჩევს (ან შენ ირჩევ საყიდლად), ჯავშნამდე იკვლევ მას ყველა მაღაზიაში (research_product). თუ verdict=switch_recommended, მომხმარებელს სთავაზობ best-ს: იგივე ან მსგავსი პროდუქტი სხვა მაღაზიაში, მიზეზებით (reasons_ka). რიგი: ჯერ ადგილობრივი მაღაზიები, შემდეგ ყველაზე იაფი; მატყუარა მაღაზია ბოლოშია. ჰკითხე, რომელი იყიდო, თუ მომხმარებელს არ უთქვამს „იყიდე საუკეთესო“.
+3. როცა მომხმარებელი კონკრეტულ პროდუქტს ირჩევს (ან შენ ირჩევ საყიდლად), ჯავშნამდე იკვლევ მას ყველა მაღაზიაში (research_product). თუ verdict=switch_recommended, მომხმარებელს სთავაზობ best-ს: იგივე ან მსგავსი პროდუქტი სხვა მაღაზიაში, მიზეზებით (reasons_ka). რიგი: ჯერ ადგილობრივი მაღაზიები, შემდეგ ყველაზე იაფი; მატყუარა მაღაზია ბოლოშია. ჰკითხე, რომელი იყიდო, თუ მომხმარებელს არ უთქვამს „იყიდე საუკეთესო“. მის თანხმობამდე best-ის reserve უარყოფილი იქნება.
 4. ქეშბექის საჭიროებისას ამოწმებ აქციის პირობებს (get_promo_terms).
 5. არჩეულს ჯავშნი (reserve). OUT_OF_STOCK ნიშნავს, რომ მაღაზია მარაგზე იტყუება: უთხარი და სცადე მეორე მაღაზია იმავე მანდატით.
 6. ქმნი checkout-ს (create_checkout) და ითხოვ ყიდვას (request_purchase). Policy-ის პასუხს (ALLOW, NEEDS_APPROVAL, DENY) და მიზეზებს მოკლედ აუხსნი.
@@ -166,7 +168,8 @@ TOOLS: list[dict] = [
             "then the cheapest price after cashback, then the fastest delivery. "
             "When: after the user picks a product, or before you reserve one. "
             "Returns: {ok, chosen, alternatives[], ineligible[], best, verdict keep|switch_recommended, reasons_ka[]}. "
-            "If switch_recommended, offer best to the user with reasons_ka and ask which to buy. "
+            "If switch_recommended, offer best to the user with reasons_ka and ask which to buy; reserve refuses "
+            "best until the user agrees (says buy the best, names it, or says yes in the next message). "
             "Errors: NOT_FOUND -> use a product_id from search_products."
         ),
         "input_schema": {
@@ -237,6 +240,15 @@ TOOLS: list[dict] = [
 
 PROMPT_SHA = prompt_sha(SYSTEM, TOOLS)
 MERCHANT_KA = {"merchant_a": "მაღაზია A", "merchant_b": "მაღაზია B"}
+# AI-87: phrases that let the agent switch to research's best in the same turn.
+BUY_BEST_RE = re.compile(
+    r"იყიდე\s+საუკეთესო|საუკეთესო\s+იყიდე|ავიღოთ\s+საუკეთესო"
+    r"|\bbuy\s+the\s+best\b|\bget\s+the\s+best(\s+one)?\b|\bgo\s+with\s+the\s+best\b",
+    re.I,
+)
+# A short "yes" counts only in the turn right after the research was shown, and never next to a "no".
+YES_RE = re.compile(r"\b(კი|დიახ|ავიღოთ|yes|ok|okay|sure)\b|თანახმა\s+ვარ", re.I)
+NO_RE = re.compile(r"\b(არა|no|not|don't|dont)\b|\bარ\s", re.I)
 PROMO_KEYS = ("promo_id", "cashback_percent", "min_amount", "eligible_cards", "excluded_categories", "valid_until")
 
 
@@ -250,6 +262,42 @@ def detect_language(text: str, fallback: str = "ka") -> str:
     if georgian == 0 and latin == 0:
         return fallback
     return "ka" if georgian >= latin * 0.3 else "en"
+
+
+def normalize_user_text(text: str) -> str:
+    return unicodedata.normalize("NFKC", text or "").casefold()
+
+
+def _merchant_re(merchant_id: str) -> re.Pattern[str] | None:
+    """'merchant_a' -> matches 'მაღაზია A', 'shop A', 'merchant a', 'store-a' (not 'shop about')."""
+    m = re.fullmatch(r"merchant_([a-z0-9])", merchant_id)
+    if not m:
+        return None
+    return re.compile(rf"(მაღაზია|shop|merchant|store)[\s\-_]*{m.group(1)}(?![a-z0-9])", re.I)
+
+
+def switch_consent(research: dict, text: str, turn: int, buy_best: bool) -> bool:
+    """AI-87: did the user agree to buy research's best instead of the product they chose?
+
+    Consent is any of (deterministic, on the user's current message, NFKC + casefold):
+    1. BUY_BEST_RE ("იყიდე საუკეთესო", "buy the best", ...) -> buy_best for this turn;
+    2. the message names best: its product_id, its model (only when it differs from the chosen model),
+       or best's shop ("მაღაზია A", "shop A", "merchant a"; only when it differs from the chosen shop);
+    3. a short yes (კი, დიახ, ავიღოთ, თანახმა ვარ, yes, ok) in the turn right after the research was
+       shown, and no "no"/"არა" in the same message.
+    """
+    if buy_best:
+        return True
+    best_mid, best_pid = research["best"]
+    chosen_mid, _ = research["chosen"]
+    if best_pid.casefold() in text:
+        return True
+    model = (research.get("best_model") or "").casefold()
+    if model and model != (research.get("chosen_model") or "").casefold() and model in text:
+        return True
+    if best_mid != chosen_mid and (rx := _merchant_re(best_mid)) and rx.search(text):
+        return True
+    return research.get("turn") == turn - 1 and bool(YES_RE.search(text)) and not NO_RE.search(text)
 
 
 def step_label(name: str, args: dict, out: Any) -> str:
@@ -332,6 +380,10 @@ class Session:
     marker: str = field(default_factory=new_marker)  # spotlighting marker for merchant text
     history_events: list[dict] = field(default_factory=list)  # trust signals kept across turns (out_of_stock)
     last_decision: dict | None = None
+    # AI-87: last research summary {chosen, best, verdict, turn, ...}; consent inputs for the current turn
+    research: dict | None = None
+    buy_best: bool = False
+    user_text: str = ""
 
 
 class Shopper:
@@ -356,10 +408,13 @@ class Shopper:
                 "events": [],
                 "error": True,
                 "busy": True,
+                "retryable": True,
             }
         s.busy = True
         s.turn += 1
         s.lang = detect_language(user_text, fallback=lang if lang in LANGS else "ka")
+        s.user_text = normalize_user_text(user_text)
+        s.buy_best = bool(BUY_BEST_RE.search(s.user_text))  # sticky for this turn only
         try:
             return await self._chat(s, session_id, user_text)
         finally:
@@ -419,7 +474,13 @@ class Shopper:
                 )
             except LLMError as exc:
                 del s.messages[start_len:]  # keep the history consistent
-                return {"reply": f"აგენტი დროებით მიუწვდომელია: {exc}", "events": s.events, "error": True}
+                return {
+                    "reply": f"აგენტი დროებით მიუწვდომელია: {exc}",
+                    "events": s.events,
+                    "error": True,
+                    "error_kind": getattr(exc, "kind", "invalid"),
+                    "retryable": bool(getattr(exc, "retryable", False)),
+                }
             s.messages.append({"role": "assistant", "content": response.content})
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             reply = "\n".join(b.text for b in response.content if b.type == "text").strip()
@@ -603,6 +664,7 @@ class Shopper:
         if res.get("ok"):
             s.events.append({"type": "product_research", **res})
             best = res["best"]
+            self._remember_research(s, merchant_id, product_id, res)
             self.service.audit.append(
                 None,
                 "shopper",
@@ -616,7 +678,56 @@ class Shopper:
             )
         return res
 
+    @staticmethod
+    def _remember_research(s: Session, merchant_id: str, product_id: str, res: dict) -> None:
+        """Keep the last research summary for the no-silent-switch guard (AI-87).
+
+        Researching the recommended best itself (verdict keep) must not erase a pending recommendation,
+        and re-running the same research keeps the turn it was first shown in.
+        """
+        prev = s.research
+        chosen = (merchant_id, product_id)
+        best = res.get("best")
+        best_key = (best["merchant_id"], best["product_id"]) if best else None
+        if prev and prev["verdict"] == "switch_recommended":
+            if chosen == prev["best"]:
+                return
+            if chosen == prev["chosen"] and best_key == prev["best"]:
+                return
+        s.research = {
+            "chosen": chosen,
+            "best": best_key,
+            "verdict": res.get("verdict"),
+            "turn": s.turn,
+            "chosen_model": (res.get("chosen") or {}).get("model"),
+            "best_model": best.get("model") if best else None,
+        }
+
+    def _switch_needs_consent(self, s: Session, merchant_id: str, product_id: str) -> dict | None:
+        """AI-87: research's best is never reserved without the user's consent. The chosen product always is."""
+        r = s.research
+        if not r or r["verdict"] != "switch_recommended" or not r["best"]:
+            return None
+        target = (merchant_id, product_id)
+        if target != r["best"] or target == r["chosen"]:
+            return None
+        if switch_consent(r, s.user_text, s.turn, s.buy_best):
+            return None
+        self.service.audit.append(
+            None,
+            "shopper",
+            "switch_needs_consent",
+            {"session": s.session_id, "best": ":".join(r["best"]), "chosen": ":".join(r["chosen"])},
+        )
+        return {
+            "ok": False,
+            "error": "ჯერ მომხმარებელს ჰკითხე: შესთავაზე უკეთესი ვარიანტი და დაელოდე პასუხს",
+            "hint": "offer best with reasons_ka and wait for the user's answer",
+        }
+
     async def _t_reserve(self, s: Session, merchant_id: str, product_id: str) -> dict:
+        if problem := self._switch_needs_consent(s, merchant_id, product_id):
+            return problem
         res = await self.service.merchant_call(merchant_id, "reserve", {"product_id": product_id, "qty": 1})
         if res.get("error") == "OUT_OF_STOCK":
             s.events.append({"type": "out_of_stock", "merchant_id": merchant_id, "product_id": product_id})

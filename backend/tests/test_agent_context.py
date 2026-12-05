@@ -269,3 +269,36 @@ async def test_session_budget_stops_the_loop_before_calling_the_llm(h, monkeypat
     out = await shopper.chat("s-broke", "ყურსასმენი მინდა")
     assert llm.calls == [] and "ბიუჯეტი" in out["reply"]
     assert any(e["type"] == "budget_exceeded" for e in out["events"])
+
+
+# --- AI-64: chat error contract ------------------------------------------------------------
+
+
+class RaisingLLM:
+    provider, model = "fake", "fake-1"
+
+    def __init__(self, exc):
+        self.exc = exc
+
+    async def chat(self, *, system, messages, tools):
+        raise self.exc
+
+
+async def test_llm_failure_reply_carries_error_kind_and_retryable(h):
+    from daraji_backend.agent.llm import LLMRefused, LLMUnavailable
+
+    for exc, kind, retryable in ((LLMUnavailable("busy"), "unavailable", True), (LLMRefused("no"), "refused", False)):
+        shopper = Shopper(h.service, RaisingLLM(exc))
+        out = await shopper.chat(f"err-{kind}", "ყურსასმენი")
+        assert out["error"] is True and out["error_kind"] == kind and out["retryable"] is retryable
+        assert out["reply"].startswith("აგენტი დროებით მიუწვდომელია")
+        assert shopper.session(f"err-{kind}").messages == []  # history rolled back
+
+
+async def test_busy_reply_is_retryable_without_error_kind(h):
+    from daraji_backend.agent.llm import LLMUnavailable
+
+    shopper = Shopper(h.service, RaisingLLM(LLMUnavailable("x")))
+    shopper.session("busy").busy = True
+    out = await shopper.chat("busy", "hi")
+    assert out["busy"] is True and out["error"] is True and out["retryable"] is True and "error_kind" not in out
