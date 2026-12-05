@@ -125,9 +125,15 @@ averages under 1 ms locally). Measured through a 20 ms RTT proxy (`backend/scrip
 
 | Operation | Before | After | How |
 | --- | --- | --- | --- |
-| Audit entry | 6.1 round trips | 1.1 | one SQL call `audit_append()` |
-| State change + audit entry | 9.5 | 2.4 | `DB.transaction()` uses pipeline mode with plain BEGIN/COMMIT |
-| Audit poll (verify + entries) | 3.7 | 2.3 | incremental verify, cached schema name, `after_seq` |
+| Audit entry | 6.1 round trips | 1.2 | one SQL call `audit_append()` |
+| State change + audit entry | 9.5 | 1.2 | `DB.transaction()` pipelines plain BEGIN/COMMIT; appends inside it do not wait |
+| Audit poll (`GET /api/audit`) | 3.7 | 1.2 | `AuditLog.poll()`: incremental verify + entries in one pipeline |
+| Whole T1 purchase at 50 ms RTT | 2.79 s (56 RT) | 2.25 s (45 RT) | the above + photo rows, state change and audit in one transaction |
+
+The remaining round trips in a purchase are separate, durable audit writes around external calls (TBC, merchants,
+LLM). They stay separate on purpose: wrapping a whole operation in one transaction would hold the audit lock
+during HTTP calls and roll back audit evidence when TBC fails. Benchmark: `BENCH=1 uv run pytest
+tests/test_bench_flow.py -s` and `uv run python -m scripts.db_bench --rtt-ms 50`.
 
 Regression tests: `backend/tests/test_db_roundtrips.py`; index usage with teeth: `test_db_query_plans.py`.
 All database test cases: [docs/plans/database/TEST-CASES.md](plans/database/TEST-CASES.md).

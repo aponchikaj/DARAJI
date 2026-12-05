@@ -49,35 +49,81 @@ class AuditLog:
     def append(self, order_id: str | None, actor: str, action: str, detail: dict[str, Any] | None = None) -> dict:
         """One network round trip: SQL audit_append() takes the chain lock, links to the newest hash, inserts.
 
+        Inside DB.transaction() (pipeline mode) the call is queued without waiting for its reply, so a state
+        change plus its audit entry costs one round trip; any error still surfaces at commit and rolls the
+        whole block back. Then seq/ts/prev_hash/hash in the returned dict are None (nothing reads them).
+
         The database builds the same text _entry_hash() hashes; verify_chain() re-checks every row in Python,
         so any difference between the two would show up as a broken chain (tests/test_audit_encoding.py).
         """
         detail_json = json.dumps(detail or {}, ensure_ascii=False, sort_keys=True, default=str)
+        entry = {"order_id": order_id, "actor": actor, "action": action, "detail": detail or {}}
+        query = "SELECT seq, ts, prev_hash, hash FROM audit_append(%s, %s, %s, %s)"
+        args = (order_id, actor, action, detail_json)
         with self.lock:
-            seq, ts, prev, h = self.conn.execute(
-                "SELECT seq, ts, prev_hash, hash FROM audit_append(%s, %s, %s, %s)",
-                (order_id, actor, action, detail_json),
-            ).fetchone()
-        return {
-            "seq": seq,
-            "ts": ts,
-            "order_id": order_id,
-            "actor": actor,
-            "action": action,
-            "detail": detail or {},
-            "prev_hash": prev,
-            "hash": h,
-        }
+            if self.conn.pgconn.pipeline_status != psycopg.pq.PipelineStatus.OFF:
+                self.conn.execute(query, args)
+                return {"seq": None, "ts": None, "prev_hash": None, "hash": None, **entry}
+            seq, ts, prev, h = self.conn.execute(query, args).fetchone()
+        return {"seq": seq, "ts": ts, "prev_hash": prev, "hash": h, **entry}
+
+    _COLS = "seq, ts, order_id, actor, action, detail, prev_hash, hash"
 
     def entries(self, order_id: str | None = None, limit: int = 500, after_seq: int = 0) -> list[dict]:
-        query = "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log WHERE seq > %s"
+        query, args = self._entries_query(order_id, limit, after_seq)
+        with self.lock:
+            rows = self.conn.execute(query, args).fetchall()
+        return self._to_entries(rows)
+
+    def verify_chain(self, full: bool = False) -> tuple[bool, int | None]:
+        """(True, None) if the chain is intact, else (False, first broken seq).
+
+        Default: checks only rows added since the last good check in this schema (cheap for 2 s polling;
+        rows cannot change afterwards because of the append-only triggers). full=True re-hashes everything.
+        """
+        start_seq, prev, query, args = self._verify_query(full)
+        with self.lock:
+            rows = self.conn.execute(query, args).fetchall()
+        return self._check(start_seq, prev, rows)
+
+    def poll(
+        self, order_id: str | None = None, after_seq: int = 0, full: bool = False, limit: int = 500
+    ) -> tuple[bool, int | None, list[dict]]:
+        """verify_chain() + entries() in one network round trip (both queries go out in one pipeline)."""
+        start_seq, prev, vq, va = self._verify_query(full)
+        eq, ea = self._entries_query(order_id, limit, after_seq)
+        with self.lock:
+            with self.conn.pipeline():
+                vcur = self.conn.execute(vq, va)
+                ecur = self.conn.execute(eq, ea)
+            vrows, erows = vcur.fetchall(), ecur.fetchall()  # results arrived with the pipeline's single sync
+        ok, broken = self._check(start_seq, prev, vrows)
+        return ok, broken, self._to_entries(erows)
+
+    def _entries_query(self, order_id: str | None, limit: int, after_seq: int) -> tuple[str, tuple]:
+        query = f"SELECT {self._COLS} FROM audit_log WHERE seq > %s"
         args: tuple = (after_seq,)
         if order_id:
             query += " AND order_id = %s"
             args += (order_id,)
-        query += " ORDER BY seq LIMIT %s"
-        with self.lock:
-            rows = self.conn.execute(query, args + (limit,)).fetchall()
+        return query + " ORDER BY seq LIMIT %s", args + (limit,)
+
+    def _verify_query(self, full: bool) -> tuple[int, str, str, tuple]:
+        start_seq, prev = (0, GENESIS) if full else self._verified.get(self.schema, (0, GENESIS))
+        return start_seq, prev, f"SELECT {self._COLS} FROM audit_log WHERE seq > %s ORDER BY seq", (start_seq,)
+
+    def _check(self, start_seq: int, prev: str, rows: list) -> tuple[bool, int | None]:
+        last_seq = start_seq
+        for seq, ts, order_id, actor, action, detail, prev_hash, h in rows:
+            if prev_hash != prev or _entry_hash(prev, ts, order_id, actor, action, detail) != h:
+                self._verified.pop(self.schema, None)
+                return False, seq
+            prev, last_seq = h, seq
+        self._verified[self.schema] = (last_seq, prev)
+        return True, None
+
+    @staticmethod
+    def _to_entries(rows: list) -> list[dict]:
         return [
             {
                 "seq": r[0],
@@ -91,26 +137,3 @@ class AuditLog:
             }
             for r in rows
         ]
-
-    def verify_chain(self, full: bool = False) -> tuple[bool, int | None]:
-        """(True, None) if the chain is intact, else (False, first broken seq).
-
-        Default: checks only rows added since the last good check in this schema (cheap for 2 s polling;
-        rows cannot change afterwards because of the append-only triggers). full=True re-hashes everything.
-        """
-        schema = self.schema
-        with self.lock:
-            start_seq, prev = (0, GENESIS) if full else self._verified.get(schema, (0, GENESIS))
-            rows = self.conn.execute(
-                "SELECT seq, ts, order_id, actor, action, detail, prev_hash, hash FROM audit_log "
-                "WHERE seq > %s ORDER BY seq",
-                (start_seq,),
-            ).fetchall()
-        last_seq = start_seq
-        for seq, ts, order_id, actor, action, detail, prev_hash, h in rows:
-            if prev_hash != prev or _entry_hash(prev, ts, order_id, actor, action, detail) != h:
-                self._verified.pop(schema, None)
-                return False, seq
-            prev, last_seq = h, seq
-        self._verified[schema] = (last_seq, prev)
-        return True, None

@@ -330,30 +330,33 @@ class Daraji:
                 order.complaint_count += 1
                 if order.complaint_count > 1:
                     signals.append("repeat_complaint")
+            stored = []  # files first: the store may be a network call, which must not sit inside a transaction
             for data, media_type in photos:
                 digest = hashlib.sha256(data).hexdigest()
                 others = [o for o in self.db.photo_orders(digest) if o != order_id]
                 if others:
                     signals.append(f"duplicate_photo:{others[0]}")
                 ext = {"image/png": "png", "image/webp": "webp"}.get(media_type, "jpg")
-                path = self.photo_store.save(order_id, digest, ext, data)
-                self.db.add_photo(order_id, digest, path, self.clock().isoformat())
+                stored.append((digest, self.photo_store.save(order_id, digest, ext, data)))
             order.fraud_signals = sorted(set(order.fraud_signals + signals))
             order.inspection_attempts += 1
-            if order.state == S.HELD:
-                self._move(order, S.INSPECTING, "human", complaint or "photo uploaded")
-            self.audit.append(
-                order_id,
-                "human",
-                "photos_uploaded",
-                {
-                    "count": len(photos),
-                    "attempt": order.inspection_attempts,
-                    "complaint": complaint,
-                    "fraud_signals": signals,
-                    "sha256": [hashlib.sha256(d).hexdigest() for d, _ in photos],
-                },
-            )
+            with self.db.transaction():  # photo rows + state change + audit entry: one commit, one round trip
+                for digest, path in stored:
+                    self.db.add_photo(order_id, digest, path, self.clock().isoformat())
+                if order.state == S.HELD:
+                    self._move(order, S.INSPECTING, "human", complaint or "photo uploaded")
+                self.audit.append(
+                    order_id,
+                    "human",
+                    "photos_uploaded",
+                    {
+                        "count": len(photos),
+                        "attempt": order.inspection_attempts,
+                        "complaint": complaint,
+                        "fraud_signals": signals,
+                        "sha256": [digest for digest, _ in stored],
+                    },
+                )
 
             verdict = await self._inspect(order, photos)
             if verdict is None:

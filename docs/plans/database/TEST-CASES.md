@@ -1,7 +1,7 @@
 # DARAJI database test cases
 
 Run: 2026-12-05, branch `lazare`, local Supabase (PostgreSQL 17.11) after `supabase db reset`.
-Result of the whole backend suite: **275 passed, 0 failed** (3 consecutive runs), `smoke.sh` 16/16, ruff clean.
+Result of the whole backend suite: **276 passed, 2 skipped (opt-in benchmark), 0 failed** (3 consecutive runs), `smoke.sh` 16/16, ruff clean.
 133 of the 275 tests are database tests (files below). Every case is automated; "Test" names the pytest node.
 
 How to run: `supabase db reset` (repo root), then `cd backend && uv run pytest -q`.
@@ -12,8 +12,8 @@ One group: `uv run pytest tests/test_db_roundtrips.py -v` (etc.).
 | ID | Goal | Steps | Expected | Test | Result |
 | --- | --- | --- | --- | --- | --- |
 | TC-DB-01 | An audit entry costs one network round trip | Proxy adds 40 ms RTT; append 6 times, take best | < 2.6 RTT (was 6.1 before optimization, now ~1.1) | `test_db_roundtrips.py::test_audit_append_takes_at_most_two_round_trips` | PASS |
-| TC-DB-02 | A state change + its audit entry cost two round trips | Same proxy; `DB.transaction()` with `save_order` + `append` | < 2.6 RTT (was 9.5, now ~2.4) | `test_db_roundtrips.py::test_state_change_with_audit_takes_at_most_two_round_trips` | PASS |
-| TC-DB-03 | Audit polling stays cheap | `verify_chain()` (incremental) + `entries(after_seq=)` | < 2.6 RTT (was 3.7) | `test_db_roundtrips.py::test_audit_poll_takes_at_most_two_round_trips` | PASS |
+| TC-DB-02 | A state change + its audit entry cost two round trips | Same proxy; `DB.transaction()` with `save_order` + `append` | < 1.6 RTT (was 9.5, now ~1.2) | `test_db_roundtrips.py::test_state_change_with_audit_takes_one_round_trip` | PASS |
+| TC-DB-03 | Audit polling costs one round trip and returns the same data | `AuditLog.poll()` vs `verify_chain()` + `entries()` | < 1.6 RTT (was 3.7); identical results | `test_db_roundtrips.py::test_audit_poll_takes_one_round_trip`, `::test_poll_returns_the_same_as_verify_plus_entries` | PASS |
 | TC-DB-04 | Hot lookups use their index at volume, and the check has teeth | Seed 3000 orders, 3000 photos, 6000 audit rows; EXPLAIN; drop the index; EXPLAIN again | Index scan before, Seq Scan after the drop (pay_id, audit by order, photo sha256, orders by mandate) | `test_db_query_plans.py::test_hot_query_uses_its_index_and_the_check_has_teeth[*]` (4) | PASS |
 | TC-DB-05 | Ticker query and full chain check are fast at volume | Same seed; time `state = ANY(...)` and `verify_chain(full=True)` over 6000 rows | < 50 ms and < 1000 ms | `test_db_query_plans.py::test_ticker_state_filter_is_fast_at_volume`, `::test_full_chain_verify_is_fast_at_volume` | PASS |
 | TC-DB-06 | Every foreign key column is indexed | Query `pg_constraint` x `pg_index` for the schema | No unindexed FK | `test_schema_install.py::test_every_foreign_key_column_is_indexed` | PASS |
@@ -54,6 +54,7 @@ One group: `uv run pytest tests/test_db_roundtrips.py -v` (etc.).
 | TC-DB-26 | Installer is idempotent, recovers dropped schemas, fails clearly without migrations | Install twice; drop + reinstall; fake missing function | 0 steps second time; tables back; RuntimeError "supabase db reset" | `test_schema_install.py` (installer tests) | PASS |
 | TC-DB-27 | Demo reset gives a complete, locked-down schema and keeps history | Reset after a held order | New schema has every step + RLS; old chain intact and linked; same scenario reproduces | `test_demo_reset_db.py` (3) | PASS |
 | TC-DB-28 | End-to-end on real processes | `./smoke.sh` | 16/16 | `backend/smoke.sh` | PASS |
+| TC-DB-29 | Whole T1 purchase, per step, with hosted-like latency | `BENCH=1 uv run pytest tests/test_bench_flow.py -s` (0 and 50 ms RTT) | Flow completes (CAPTURED); 50 ms: 2.25 s / ~45 RT (was 2.79 s / ~56 RT) | `test_bench_flow.py::test_t1_flow_benchmark[*]` (opt-in) | PASS |
 
 ## Proving the tests can fail
 

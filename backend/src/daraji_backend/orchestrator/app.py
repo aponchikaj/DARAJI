@@ -284,8 +284,8 @@ def create_app(service: Daraji, shopper: Shopper | None, *, run_background: bool
     @app.get("/api/audit")
     async def audit(order_id: str | None = None, after_seq: int = 0, full: bool = False):
         """Polling: pass after_seq=<last seq seen>. full=true re-hashes the whole chain (the UI verify button)."""
-        ok, broken = service.audit.verify_chain(full=full)
-        return {"chain_ok": ok, "broken_at": broken, "entries": service.audit.entries(order_id, after_seq=after_seq)}
+        ok, broken, entries = service.audit.poll(order_id, after_seq=after_seq, full=full)  # one DB round trip
+        return {"chain_ok": ok, "broken_at": broken, "entries": entries}
 
     # --- demo buttons ---
     @app.post("/api/demo/reset")

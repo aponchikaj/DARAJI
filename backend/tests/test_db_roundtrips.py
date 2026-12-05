@@ -78,7 +78,7 @@ def test_audit_append_takes_at_most_two_round_trips(slow_db):
     assert round_trips(lambda: slow_db.audit.append("ORD-1", "policy", "x", {"k": "v"})) < 2.6
 
 
-def test_state_change_with_audit_takes_at_most_two_round_trips(slow_db):
+def test_state_change_with_audit_takes_one_round_trip(slow_db):
     o = _order()
     slow_db.save_order(o)
 
@@ -87,12 +87,20 @@ def test_state_change_with_audit_takes_at_most_two_round_trips(slow_db):
             slow_db.save_order(o)
             slow_db.audit.append("ORD-1", "policy", "state", {"to": "HELD"})
 
-    assert round_trips(move) < 2.6
+    assert round_trips(move) < 1.6  # was 9.5 before optimization
 
 
-def test_audit_poll_takes_at_most_two_round_trips(slow_db):
+def test_audit_poll_takes_one_round_trip(slow_db):
     slow_db.audit.append(None, "system", "x")
-    assert round_trips(lambda: (slow_db.audit.verify_chain(), slow_db.audit.entries(after_seq=1))) < 2.6
+    assert round_trips(lambda: slow_db.audit.poll(after_seq=1)) < 1.6  # was 3.7 before optimization
+
+
+def test_poll_returns_the_same_as_verify_plus_entries(slow_db):
+    for i in range(3):
+        slow_db.audit.append("ORD-1", "policy", "x", {"i": i})
+    ok, broken, entries = slow_db.audit.poll("ORD-1", after_seq=1)
+    assert (ok, broken) == slow_db.audit.verify_chain(full=True)
+    assert entries == slow_db.audit.entries("ORD-1", after_seq=1)
 
 
 def test_chain_stays_valid_after_pipelined_writes(slow_db):
