@@ -140,7 +140,8 @@ class GeminiContent(list):
     raw: Any = None
 
 
-RETRY_CODES = {429, 500, 503}
+RETRY_CODES = {429, 500, 503, 504}
+REQUEST_TIMEOUT_MS = 30_000  # one call never blocks a chat turn for longer than this
 REFUSAL_FINISH = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}
 
 
@@ -168,8 +169,11 @@ class GeminiLLM:
             if not self._api_key:
                 raise LLMError(NO_KEY_KA)
             from google import genai
+            from google.genai import types
 
-            self._client = genai.Client(api_key=self._api_key)
+            self._client = genai.Client(
+                api_key=self._api_key, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+            )
         return self._client
 
     @staticmethod

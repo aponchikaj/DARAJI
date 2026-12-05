@@ -189,3 +189,10 @@ def test_make_llm_picks_provider(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "anthropic")
     m = make_llm(Settings(_env_file=None))
     assert isinstance(m, LLM) and m.model == "claude-opus-5"
+
+
+async def test_retries_on_504_deadline():
+    ok = NS(candidates=[candidate([types.Part(text="ok")])])
+    llm, models = gemini([api_error(504), ok])
+    r = await llm.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert r.content[0].text == "ok" and len(models.calls) == 2
