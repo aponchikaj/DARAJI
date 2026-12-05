@@ -1,18 +1,18 @@
 import { Link } from "react-router";
 
-import { Ka } from "@/components/ka";
 import { Button } from "@/components/ui/button";
-import { S } from "@/lib/strings";
+import { T, useT } from "@/i18n";
 
 export function NotFoundPage() {
+  const t = useT();
   return (
     <section className="space-y-4 py-16 text-center">
-      <Ka as="h1" className="text-2xl font-semibold">
-        {S.pages.notFound}
-      </Ka>
+      <T as="h1" className="text-2xl font-semibold">
+        {t.pages.notFound}
+      </T>
       <Button asChild variant="outline">
         <Link to="/">
-          <Ka>{S.pages.home}</Ka>
+          <T>{t.pages.home}</T>
         </Link>
       </Button>
     </section>

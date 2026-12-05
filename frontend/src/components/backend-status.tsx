@@ -1,72 +1,26 @@
-import { useHealth } from "@/api/hooks";
-import { Ka } from "@/components/ka";
-import { Badge } from "@/components/ui/badge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { S } from "@/lib/strings";
-import { cn } from "@/lib/utils";
+import { TriangleAlert } from "lucide-react";
 
-/** Header badge: payment backend and LLM provider, red when the API is unreachable. */
-export function BackendStatus({ className }: { className?: string }) {
+import { useHealth } from "@/api/hooks";
+import { T, useT } from "@/i18n";
+
+/** Red bar under the header, only when something is wrong: server down or audit chain broken. */
+export function BackendAlert() {
+  const t = useT();
   const health = useHealth();
 
-  if (health.isPending) {
-    return (
-      <Badge variant="outline" className={cn("gap-1.5", className)}>
-        <span
-          aria-hidden
-          className="size-1.5 rounded-full bg-muted-foreground"
-        />
-        <Ka>{S.backend.checking}</Ka>
-      </Badge>
-    );
-  }
+  const problem = health.isError
+    ? t.backend.down
+    : health.data && !health.data.audit_chain_ok
+      ? `${t.backend.chainBroken} #${health.data.audit_broken_at}`
+      : null;
+  if (!problem) return null;
 
-  if (health.isError) {
-    return (
-      <Badge
-        variant="destructive"
-        className={cn("gap-1.5", className)}
-        role="status"
-      >
-        <span aria-hidden className="size-1.5 rounded-full bg-current" />
-        <Ka>{S.backend.down}</Ka>
-      </Badge>
-    );
-  }
-
-  const h = health.data;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge
-          variant="outline"
-          className={cn("gap-1.5 font-mono", className)}
-          role="status"
-          tabIndex={0}
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 rounded-full",
-              h.audit_chain_ok ? "bg-primary" : "bg-destructive",
-            )}
-          />
-          {h.payment_mode} · {h.llm}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent>
-        TBC: {h.tbc_base_url}
-        {!h.audit_chain_ok && (
-          <>
-            {" · "}
-            <Ka>{S.backend.chainBroken}</Ka> #{h.audit_broken_at}
-          </>
-        )}
-      </TooltipContent>
-    </Tooltip>
+    <div role="alert" className="border-b bg-destructive/10 text-destructive">
+      <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2 text-sm">
+        <TriangleAlert className="size-4 shrink-0" aria-hidden />
+        <T>{problem}</T>
+      </div>
+    </div>
   );
 }

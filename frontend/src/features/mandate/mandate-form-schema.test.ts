@@ -5,9 +5,11 @@ import {
   makeMandateFormSchema,
   toTerms,
 } from "./mandate-form-schema";
+import { en } from "@/i18n/en";
+import { ka } from "@/i18n/ka";
 
 const today = new Date("2026-12-05T10:00:00Z");
-const schema = makeMandateFormSchema(today);
+const schema = makeMandateFormSchema(today, ka.validation);
 
 describe("mandate form", () => {
   it("defaults to 300 GEL, headphones, a week ahead", () => {
@@ -29,6 +31,16 @@ describe("mandate form", () => {
     });
     expect(r.success).toBe(false);
     expect(r.error?.issues[0].path).toEqual(["auto_approve_limit"]);
+  });
+
+  it("uses the messages it is given", () => {
+    const r = makeMandateFormSchema(today, en.validation).safeParse({
+      ...defaultMandateForm(today),
+      auto_approve_limit: 400,
+    });
+    expect(r.error?.issues[0].message).toBe(
+      en.validation.autoApproveOverBudget,
+    );
   });
 
   it("rejects a past deadline", () => {

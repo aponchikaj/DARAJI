@@ -1,5 +1,7 @@
 # F02 Georgian text Implementation Plan (DONE)
 
+> **Update 2026-12-05:** the UI is now bilingual (ka default + en). `src/lib/strings.ts` became `src/i18n/ka.ts` + `en.ts`; `useT()`, `<T>`, `useHtmlLang()` and the header `LanguageSwitch` live in `src/i18n/index.tsx` / `src/components/language-switch.tsx`. `<Ka>` stays for backend Georgian text. The header no longer shows the Georgian name or the `payment_mode · llm` badge; `BackendAlert` shows a red bar only when the server is down or the audit chain is broken.
+
 > **For agentic workers:** this task is implemented. The file records what was built and how it was verified.
 
 **Goal:** Every Georgian string renders as Mkhedruli in Google Sans, comes from one dictionary, and carries `lang="ka"`.

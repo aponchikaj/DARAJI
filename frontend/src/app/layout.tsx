@@ -1,24 +1,25 @@
 import { NavLink, Outlet } from "react-router";
 
-import { BackendStatus } from "@/components/backend-status";
-import { Ka } from "@/components/ka";
-import { S } from "@/lib/strings";
+import { BackendAlert } from "@/components/backend-status";
+import { LanguageSwitch } from "@/components/language-switch";
+import { T, useHtmlLang, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-const links = [
-  { to: "/", label: S.nav.agent },
-  { to: "/review", label: S.nav.review },
-  { to: "/audit", label: S.nav.audit },
-];
-
 export function AppLayout() {
+  useHtmlLang();
+  const t = useT();
+  const links = [
+    { to: "/", label: t.nav.agent },
+    { to: "/review", label: t.nav.review },
+    { to: "/audit", label: t.nav.audit },
+  ];
+
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <header className="sticky top-0 z-10 border-b bg-background/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-          <NavLink to="/" className="flex items-baseline gap-2">
-            <span className="font-semibold tracking-tight">DARAJI</span>
-            <Ka className="text-sm text-muted-foreground">{S.app.name}</Ka>
+          <NavLink to="/" className="font-semibold tracking-tight" lang="en">
+            DARAJI
           </NavLink>
           <nav
             aria-label="main"
@@ -38,12 +39,13 @@ export function AppLayout() {
                   )
                 }
               >
-                <Ka>{l.label}</Ka>
+                <T>{l.label}</T>
               </NavLink>
             ))}
           </nav>
-          <BackendStatus className="ml-auto" />
+          <LanguageSwitch className="ml-auto" />
         </div>
+        <BackendAlert />
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
         <Outlet />

@@ -1,6 +1,6 @@
-import { Ka } from "@/components/ka";
+import { T } from "@/i18n";
 
-/** Page title + one-line lead, both Georgian. */
+/** Page title + one-line lead in the current UI language. */
 export function PageHeader({
   id,
   title,
@@ -12,12 +12,12 @@ export function PageHeader({
 }) {
   return (
     <div className="mb-6 space-y-1">
-      <Ka as="h1" id={id} className="text-2xl font-semibold tracking-tight">
+      <T as="h1" id={id} className="text-2xl font-semibold tracking-tight">
         {title}
-      </Ka>
-      <Ka as="p" className="text-muted-foreground">
+      </T>
+      <T as="p" className="text-muted-foreground">
         {lead}
-      </Ka>
+      </T>
     </div>
   );
 }

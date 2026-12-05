@@ -1,10 +1,13 @@
-// Every UI string in Mkhedruli; render with <Ka> (lang="ka" -> Google Sans). Final copy comes from DS10.
+// Georgian UI strings (Mkhedruli). en.ts has the same keys. Final copy comes from DS10.
 import type { OrderState } from "@/api/schemas";
 
-export const S = {
+export const ka = {
   app: {
-    name: "დარაჯი",
     tagline: "აგენტი ყიდულობს, თანხას კი მხოლოდ ბლოკავს",
+  },
+  lang: {
+    switchTo: "English",
+    switchLabel: "Switch to English",
   },
   nav: {
     agent: "აგენტი",
@@ -52,6 +55,17 @@ export const S = {
     yes: "კი",
     no: "არა",
   },
+  validation: {
+    amountRequired: "მიუთითე თანხა",
+    amountPositive: "თანხა დადებითი უნდა იყოს",
+    amountMax: "მაქსიმუმი 5000 ₾",
+    categoryRequired: "აირჩიე ერთი კატეგორია მაინც",
+    dateRequired: "მიუთითე თარიღი",
+    descriptionMax: "მაქსიმუმ 200 სიმბოლო",
+    autoApproveOverBudget:
+      "ავტომატური დადასტურების ლიმიტი ბიუჯეტს ვერ გადააჭარბებს",
+    deadlinePast: "ვადა წარსულშია",
+  },
   category: {
     headphones: "ყურსასმენები",
     accessories: "აქსესუარები",
@@ -82,4 +96,6 @@ export const S = {
     P9: "ავტომატური დადასტურების ლიმიტი",
     P10: "ერთი აქტიური გადახდა",
   },
-} as const;
+};
+
+export type Dict = typeof ka;

@@ -4,7 +4,6 @@ import { useMemo } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import { useCreateMandate } from "@/api/hooks";
-import { Ka } from "@/components/ka";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -17,7 +16,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { S } from "@/lib/strings";
+import { T, useT } from "@/i18n";
 
 import {
   CATEGORIES,
@@ -30,15 +29,20 @@ import {
 function FieldError({ message }: { message?: string }) {
   if (!message) return null;
   return (
-    <Ka as="p" className="text-sm text-destructive" role="alert">
+    <T as="p" className="text-sm text-destructive" role="alert">
       {message}
-    </Ka>
+    </T>
   );
 }
 
 /** Fallback without the agent: the user sets the limits directly. */
 export function MandateForm() {
+  const t = useT();
   const today = useMemo(() => new Date(), []);
+  const schema = useMemo(
+    () => makeMandateFormSchema(today, t.validation),
+    [today, t],
+  );
   const create = useCreateMandate();
   const {
     register,
@@ -46,7 +50,7 @@ export function MandateForm() {
     handleSubmit,
     formState: { errors },
   } = useForm<MandateFormValues>({
-    resolver: zodResolver(makeMandateFormSchema(today)),
+    resolver: zodResolver(schema),
     defaultValues: defaultMandateForm(today),
   });
 
@@ -56,10 +60,10 @@ export function MandateForm() {
     <Card>
       <CardHeader>
         <CardTitle>
-          <Ka as="h2">{S.mandate.formTitle}</Ka>
+          <T as="h2">{t.mandate.formTitle}</T>
         </CardTitle>
         <CardDescription>
-          <Ka>{S.mandate.formLead}</Ka>
+          <T>{t.mandate.formLead}</T>
         </CardDescription>
       </CardHeader>
       <form
@@ -69,7 +73,7 @@ export function MandateForm() {
         <CardContent className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="max_amount">
-              <Ka>{S.mandate.maxAmount}</Ka>
+              <T>{t.mandate.maxAmount}</T>
             </Label>
             <Input
               id="max_amount"
@@ -84,7 +88,7 @@ export function MandateForm() {
 
           <div className="space-y-1.5">
             <Label htmlFor="deadline">
-              <Ka>{S.mandate.deadline}</Ka>
+              <T>{t.mandate.deadline}</T>
             </Label>
             <Input
               id="deadline"
@@ -97,7 +101,7 @@ export function MandateForm() {
 
           <fieldset className="space-y-2 sm:col-span-2">
             <legend className="mb-1.5 text-sm font-medium">
-              <Ka>{S.mandate.categories}</Ka>
+              <T>{t.mandate.categories}</T>
             </legend>
             <Controller
               control={control}
@@ -119,7 +123,7 @@ export function MandateForm() {
                           )
                         }
                       />
-                      <Ka>{S.category[c] ?? c}</Ka>
+                      <T>{t.category[c] ?? c}</T>
                     </Label>
                   ))}
                 </div>
@@ -130,7 +134,7 @@ export function MandateForm() {
 
           <div className="space-y-1.5">
             <Label htmlFor="auto_approve_limit">
-              <Ka>{S.mandate.autoApprove}</Ka>
+              <T>{t.mandate.autoApprove}</T>
             </Label>
             <Input
               id="auto_approve_limit"
@@ -140,19 +144,19 @@ export function MandateForm() {
               aria-describedby="auto_approve_hint"
               {...register("auto_approve_limit", num)}
             />
-            <Ka
+            <T
               as="p"
               id="auto_approve_hint"
               className="text-xs text-muted-foreground"
             >
-              {S.mandate.autoApproveHint}
-            </Ka>
+              {t.mandate.autoApproveHint}
+            </T>
             <FieldError message={errors.auto_approve_limit?.message} />
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="auto_refund_limit">
-              <Ka>{S.mandate.autoRefund}</Ka>
+              <T>{t.mandate.autoRefund}</T>
             </Label>
             <Input
               id="auto_refund_limit"
@@ -162,19 +166,19 @@ export function MandateForm() {
               aria-describedby="auto_refund_hint"
               {...register("auto_refund_limit", num)}
             />
-            <Ka
+            <T
               as="p"
               id="auto_refund_hint"
               className="text-xs text-muted-foreground"
             >
-              {S.mandate.autoRefundHint}
-            </Ka>
+              {t.mandate.autoRefundHint}
+            </T>
             <FieldError message={errors.auto_refund_limit?.message} />
           </div>
 
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="description_ka">
-              <Ka>{S.mandate.description}</Ka>
+              <T>{t.mandate.description}</T>
             </Label>
             <Input
               id="description_ka"
@@ -193,7 +197,7 @@ export function MandateForm() {
                   checked={field.value}
                   onCheckedChange={(on) => field.onChange(on === true)}
                 />
-                <Ka>{S.mandate.cashback}</Ka>
+                <T>{t.mandate.cashback}</T>
               </Label>
             )}
           />
@@ -203,7 +207,7 @@ export function MandateForm() {
             {create.isPending && (
               <Loader2 className="animate-spin" aria-hidden />
             )}
-            <Ka>{S.mandate.create}</Ka>
+            <T>{t.mandate.create}</T>
           </Button>
         </CardFooter>
       </form>

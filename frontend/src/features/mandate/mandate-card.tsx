@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useConfirmMandate, useMandate } from "@/api/hooks";
 import type { OpenMandate } from "@/api/schemas";
 import { Ka } from "@/components/ka";
+import { T, useLocale, useT } from "@/i18n";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,20 +22,20 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { formatDay, formatGel, shortSig } from "@/lib/format";
-import { S } from "@/lib/strings";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b py-2 last:border-0">
-      <Ka as="div" className="text-sm text-muted-foreground">
+      <T as="div" className="text-sm text-muted-foreground">
         {label}
-      </Ka>
+      </T>
       <div className="text-right text-sm font-medium">{children}</div>
     </div>
   );
 }
 
 function StatusBadge({ status }: { status: OpenMandate["status"] }) {
+  const t = useT();
   const variant =
     status === "active"
       ? "default"
@@ -43,7 +44,7 @@ function StatusBadge({ status }: { status: OpenMandate["status"] }) {
         : "outline";
   return (
     <Badge variant={variant}>
-      <Ka>{S.mandate[status]}</Ka>
+      <T>{t.mandate[status]}</T>
     </Badge>
   );
 }
@@ -56,6 +57,8 @@ export function MandateCard({
   mandateId: string;
   onNew?: () => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
   const mandate = useMandate(mandateId);
   const confirm = useConfirmMandate();
 
@@ -73,13 +76,13 @@ export function MandateCard({
   }
 
   const m = mandate.data;
-  const t = m.terms;
+  const terms = m.terms;
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <FileSignature className="size-4" aria-hidden />
-          <Ka as="h2">{S.mandate.cardTitle}</Ka>
+          <T as="h2">{t.mandate.cardTitle}</T>
           <span className="font-mono text-xs text-muted-foreground">
             {m.mandate_id}
           </span>
@@ -89,27 +92,31 @@ export function MandateCard({
         </CardAction>
       </CardHeader>
       <CardContent>
-        {t.description_ka && (
+        {terms.description_ka && (
           <Ka as="p" className="mb-2 text-sm">
-            {t.description_ka}
+            {terms.description_ka}
           </Ka>
         )}
-        <Row label={S.mandate.maxAmount}>{formatGel(t.max_amount)}</Row>
-        <Row label={S.mandate.categories}>
-          <Ka>{t.categories.map((c) => S.category[c] ?? c).join(", ")}</Ka>
+        <Row label={t.mandate.maxAmount}>
+          {formatGel(terms.max_amount, locale)}
         </Row>
-        <Row label={S.mandate.deadline}>
-          <Ka>{formatDay(t.deadline)}</Ka>
+        <Row label={t.mandate.categories}>
+          <T>{terms.categories.map((c) => t.category[c] ?? c).join(", ")}</T>
         </Row>
-        <Row label={S.mandate.autoApprove}>
-          {formatGel(t.auto_approve_limit)}
+        <Row label={t.mandate.deadline}>
+          <T>{formatDay(terms.deadline, locale)}</T>
         </Row>
-        <Row label={S.mandate.autoRefund}>{formatGel(t.auto_refund_limit)}</Row>
-        <Row label={S.mandate.cashback}>
-          <Ka>{t.require_cashback ? S.mandate.yes : S.mandate.no}</Ka>
+        <Row label={t.mandate.autoApprove}>
+          {formatGel(terms.auto_approve_limit, locale)}
+        </Row>
+        <Row label={t.mandate.autoRefund}>
+          {formatGel(terms.auto_refund_limit, locale)}
+        </Row>
+        <Row label={t.mandate.cashback}>
+          <T>{terms.require_cashback ? t.mandate.yes : t.mandate.no}</T>
         </Row>
         {m.jwt && (
-          <Row label={S.mandate.signed}>
+          <Row label={t.mandate.signed}>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Badge
@@ -122,7 +129,7 @@ export function MandateCard({
                 </Badge>
               </TooltipTrigger>
               <TooltipContent>
-                <Ka>{S.mandate.signedHint}</Ka>
+                <T>{t.mandate.signedHint}</T>
               </TooltipContent>
             </Tooltip>
           </Row>
@@ -138,12 +145,12 @@ export function MandateCard({
               {confirm.isPending && (
                 <Loader2 className="animate-spin" aria-hidden />
               )}
-              <Ka>{S.mandate.sign}</Ka>
+              <T>{t.mandate.sign}</T>
             </Button>
           )}
           {onNew && (
             <Button variant="outline" onClick={onNew}>
-              <Ka>{S.mandate.newMandate}</Ka>
+              <T>{t.mandate.newMandate}</T>
             </Button>
           )}
         </CardFooter>

@@ -106,7 +106,7 @@ Env vars: `backend/.env.example` (app, `DATABASE_URL`, `SUPABASE_*`, `LLM_*` (ne
 - Must show: LLM tool calling, MCP, AP2 imitation, TBC sandbox/emulator payment, human oversight + audit log.
 - Demo must include at least one failure scenario (fake stock, injection, declined card, suspicious photo). Scenarios T1-T12 are in the doc; each passes only if final state, TBC status and audit entry all match.
 - README must separate real vs mocked: real = LLM tool calling, MCP, policy engine, audit log, vision inspection; mock = merchants/catalogs/delivery, price history, cashback terms, AP2 (imitation), no user auth; TBC = sandbox or emulator (state which step ran on which).
-- Language: the product speaks Georgian to users; code, docs and commits in English.
+- Language: the product speaks Georgian (default) and English to users; code, docs and commits in English.
 
 ## Coding rules: backend
 - All cross-component types are typed pydantic v2 models in one `contracts.py`. It is frozen once agreed; changes need both Nika and Jaba (frontend types follow).
@@ -130,10 +130,10 @@ Env vars: `backend/.env.example` (app, `DATABASE_URL`, `SUPABASE_*`, `LLM_*` (ne
 - UI must cover: chat, mandate confirm, approval, photo upload, policy panel (P1-P10 red/green), human console, audit log view.
 - Must pass `npm run build` and `npm run lint` before handing off.
 
-## Georgian UI text
-- Georgian is stored and rendered as normal Mkhedruli (ა-ჰ). No Mtavruli conversion (team decision 2026-12-05).
-- Font: Google Sans (Google Fonts CSS API; its `georgian` subset covers U+10A0-10FF). English text keeps the project font (Geist).
-- Mark Georgian content `lang="ka"` (use `<Ka>` in the frontend); the `:lang(ka)` CSS rule applies Google Sans. Check it renders without fallback boxes.
+## UI language (Georgian + English)
+- The UI is bilingual: Georgian (default) and English, switched in the header and remembered per browser. Strings live in `frontend/src/i18n/ka.ts` and `en.ts` (same keys, a test enforces it); components read them with `useT()` and render them with `<T>` (sets `lang`).
+- Georgian is Mkhedruli (ა-ჰ), no Mtavruli conversion (team decision 2026-12-05). Font: Google Sans (Google Fonts, `georgian` subset); the `:lang(ka)` CSS rule applies it. English keeps Geist.
+- Backend text (`reasons_ka`, `findings_ka`, error messages) is Georgian only: render it with `<Ka>` in both modes.
 
 ## Working style
 - Read before writing; verify APIs, flags and versions from code or docs, not memory.
