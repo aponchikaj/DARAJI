@@ -31,7 +31,7 @@ Contracts fixed first, then three parallel slices with disjoint files.
 
 ## Wave 2: robustness and operator controls (after Checkpoint 1)
 
-Done 2026-12-06: AI-65, AI-66, AI-67, AI-74, AI-42 (P12), AI-84, AI-86 (shop C), AI-19, AI-22. Left: AI-20 persist sessions, AI-68 chat history API, AI-44 verify-evidence button.
+Done 2026-12-06: AI-65, AI-66, AI-67, AI-74, AI-42 (P12), AI-84, AI-86 (shop C), AI-19, AI-22. AI-20 persist sessions, AI-68 chat history API, AI-44 verify-evidence button also done. Checkpoint 2: backend 693 passed, frontend 165 passed, smoke.sh 17/17 on real processes.
 
 AI-65 admin token, AI-66 chat rate limit, AI-67 session TTL, AI-20 persist sessions, then AI-68 chat history API, AI-74 API docs, AI-44 verify-evidence button, AI-42 intent-match rule (contract-free variant), AI-84 research eval cases, AI-86 third local merchant, AI-19 thinking level, AI-22 compaction.
 

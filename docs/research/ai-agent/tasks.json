@@ -718,7 +718,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#4"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-21",
@@ -1482,7 +1482,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#5"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-45",
@@ -2239,7 +2239,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-69",

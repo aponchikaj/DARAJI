@@ -93,7 +93,7 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-13 | done | P1 | E1 | Vision verdicts from a non-primary model fail closed | S | backend | AI-04 | [plan](../../plans/ai/tasks/AI-13-degraded-verdict-fails-closed.md) |
 | AI-18 | done | P1 | E2 | Observation masking of old tool results | S | backend | AI-14 | - |
 | AI-19 | done | P1 | E2 | Thinking level for the tool loop | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-19-thinking-level-tool-loop.md) |
-| AI-20 | todo | P1 | E2 | Persist chat sessions in Postgres | M | backend+db | - | [plan](../../plans/ai/tasks/AI-20-persist-chat-sessions.md) |
+| AI-20 | done | P1 | E2 | Persist chat sessions in Postgres | M | backend+db | - | [plan](../../plans/ai/tasks/AI-20-persist-chat-sessions.md) |
 | AI-21 | todo | P1 | E2 | prepare_checkout: one tool for reserve + checkout | M | backend | AI-15 | [plan](../../plans/ai/tasks/AI-21-prepare-checkout-tool.md) |
 | AI-22 | done | P1 | E2 | Summarization compaction for long chats | M | backend | AI-18 | [plan](../../plans/ai/tasks/AI-22-summarization-compaction.md) |
 | AI-23 | todo | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | M | backend | AI-46 | [plan](../../plans/ai/tasks/AI-23-georgian-quality-eval.md) |
@@ -104,7 +104,7 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-36 | todo | P1 | E3 | KB faithfulness judge in CI | S | backend | AI-35 | [plan](../../plans/ai/tasks/AI-36-kb-faithfulness-judge.md) |
 | AI-42 | done | P1 | E4 | Intent-match rule (P12): checkout must match what the user asked for | M | backend | - | [plan](../../plans/ai/tasks/AI-42-intent-match-rule-p12.md) |
 | AI-43 | todo | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | M | backend | AI-39 | [plan](../../plans/ai/tasks/AI-43-plan-commit-step.md) |
-| AI-44 | todo | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | M | fullstack | AI-41 | [plan](../../plans/ai/tasks/AI-44-verify-evidence-button.md) |
+| AI-44 | done | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | M | fullstack | AI-41 | [plan](../../plans/ai/tasks/AI-44-verify-evidence-button.md) |
 | AI-45 | done | P1 | E4 | Plain-text rendering and length caps for LLM-derived UI strings | S | frontend | - | [plan](../../plans/ai/tasks/AI-45-plain-text-and-length-caps.md) |
 | AI-51 | todo | P1 | E6 | Expand evals to 30 cases with a pass^3 report | M | backend | AI-46, AI-49 | [plan](../../plans/ai/tasks/AI-51-evals-30-cases-pass3.md) |
 | AI-52 | done | P1 | E6 | Eval cases: forced failover and mandate-widening pressure | S | backend | AI-46, AI-06 | [plan](../../plans/ai/tasks/AI-52-evals-failover-and-widening.md) |
@@ -115,7 +115,7 @@ Reality check: the critical tier alone is about 30 hours of work. One person can
 | AI-65 | done | P1 | E7 | Admin token for /api/admin/* and /api/demo/* | S | fullstack | - | [plan](../../plans/ai/tasks/AI-65-admin-token.md) |
 | AI-66 | done | P1 | E7 | Chat rate limit per session and per client | S | backend | - | [plan](../../plans/ai/tasks/AI-66-chat-rate-limit.md) |
 | AI-67 | done | P1 | E7 | Session TTL and memory cleanup | S | backend | - | [plan](../../plans/ai/tasks/AI-67-session-ttl-cleanup.md) |
-| AI-68 | todo | P1 | E7 | Chat history and reset API | M | fullstack | AI-20 | [plan](../../plans/ai/tasks/AI-68-chat-history-and-reset.md) |
+| AI-68 | done | P1 | E7 | Chat history and reset API | M | fullstack | AI-20 | [plan](../../plans/ai/tasks/AI-68-chat-history-and-reset.md) |
 | AI-70 | todo | P1 | E7 | Usage API and cost widget | M | fullstack | AI-49 | [plan](../../plans/ai/tasks/AI-70-usage-api-cost-widget.md) |
 | AI-74 | done | P1 | E7 | API reference for the AI endpoints | S | docs | - | [plan](../../plans/ai/tasks/AI-74-api-reference-tags.md) |
 | AI-78 | todo | P1 | E4 | Enable the LLM classifier for prose that passes the regex and measure it | S | backend | AI-49 | [plan](../../plans/ai/tasks/AI-78-enable-injection-classifier.md) |
@@ -793,7 +793,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-20 Persist chat sessions in Postgres
 
 **Epic:** E2 Agent loop and context engineering  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** backend+db  
 **Research ids:** ARCH-08  
 **Depends on:** none
 
@@ -1703,7 +1703,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-44 verify_bundle checks closed mandates; UI 'Verify evidence' button
 
 **Epic:** E4 Agent security and AP2  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** SEC-10  
 **Depends on:** AI-41
 
@@ -2643,7 +2643,7 @@ _Ownership: `backend/` is Nika's folder and `contracts.py` changes need Nika + J
 ### AI-68 Chat history and reset API
 
 **Epic:** E7 API and backend for the AI  
-**Status:** todo · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
+**Status:** done · **Tier:** P1 · **Effort:** M · **Area:** fullstack  
 **Research ids:** 01 section 4  
 **Depends on:** AI-20
 

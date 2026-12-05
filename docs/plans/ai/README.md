@@ -15,7 +15,7 @@ Research and the full task list (88 tasks, epics E1-E8): `docs/research/ai-agent
 | [A07](A07-api-and-backend.md) | API and backend for the AI | AI-75 replay fix | AI-63 input validation, AI-64 error contract, AI-69 LLM status, AI-71 inspection API, AI-73 Zod sync |
 | [A08](A08-product-research.md) | Product research and cross-shop offers | AI-79..82 (engine, tool, API, chat card) | AI-87 no-silent-switch guard, AI-84 eval cases, AI-85 cross-session trust, AI-83 table action, AI-86 third shop, AI-88 demo |
 
-## Every task and its plan (59 of 88 done)
+## Every task and its plan (62 of 88 done)
 
 One plan per task in `tasks/` (writing-plans format: failing test first, real code, commit). Source of truth for status: `docs/research/ai-agent/tasks.json` (`python3 tasks_tool.py render`).
 
@@ -40,7 +40,7 @@ One plan per task in `tasks/` (writing-plans format: failing test first, real co
 | AI-17 | done | P0 | E2 | Reply language: English replies in English UI mode | - |
 | AI-18 | done | P1 | E2 | Observation masking of old tool results | - |
 | AI-19 | done | P1 | E2 | Thinking level for the tool loop | [plan](tasks/AI-19-thinking-level-tool-loop.md) |
-| AI-20 | todo | P1 | E2 | Persist chat sessions in Postgres | [plan](tasks/AI-20-persist-chat-sessions.md) |
+| AI-20 | done | P1 | E2 | Persist chat sessions in Postgres | [plan](tasks/AI-20-persist-chat-sessions.md) |
 | AI-21 | todo | P1 | E2 | prepare_checkout: one tool for reserve + checkout | [plan](tasks/AI-21-prepare-checkout-tool.md) |
 | AI-22 | done | P1 | E2 | Summarization compaction for long chats | [plan](tasks/AI-22-summarization-compaction.md) |
 | AI-23 | todo | P1 | E2 | Georgian quality eval: prompt language and Gemini vs Groq | [plan](tasks/AI-23-georgian-quality-eval.md) |
@@ -64,7 +64,7 @@ One plan per task in `tasks/` (writing-plans format: failing test first, real co
 | AI-41 | done | critical | E4 | AP2 fixes: human_present mode, jti replay protection, conformance table | - |
 | AI-42 | done | P1 | E4 | Intent-match rule (P12): checkout must match what the user asked for | [plan](tasks/AI-42-intent-match-rule-p12.md) |
 | AI-43 | todo | P1 | E4 | Plan-commit step: reject out-of-plan merchants and products | [plan](tasks/AI-43-plan-commit-step.md) |
-| AI-44 | todo | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | [plan](tasks/AI-44-verify-evidence-button.md) |
+| AI-44 | done | P1 | E4 | verify_bundle checks closed mandates; UI 'Verify evidence' button | [plan](tasks/AI-44-verify-evidence-button.md) |
 | AI-45 | done | P1 | E4 | Plain-text rendering and length caps for LLM-derived UI strings | [plan](tasks/AI-45-plain-text-and-length-caps.md) |
 | AI-46 | done | P0 | E6 | Agent golden set: 12 cases against real Gemini, deterministic graders | [plan](tasks/AI-46-agent-golden-set.md) |
 | AI-47 | todo | P2 | E4 | Pin merchant MCP tool-schema hashes | [plan](tasks/AI-47-pin-merchant-tool-schemas.md) |
@@ -88,7 +88,7 @@ One plan per task in `tasks/` (writing-plans format: failing test first, real co
 | AI-65 | done | P1 | E7 | Admin token for /api/admin/* and /api/demo/* | [plan](tasks/AI-65-admin-token.md) |
 | AI-66 | done | P1 | E7 | Chat rate limit per session and per client | [plan](tasks/AI-66-chat-rate-limit.md) |
 | AI-67 | done | P1 | E7 | Session TTL and memory cleanup | [plan](tasks/AI-67-session-ttl-cleanup.md) |
-| AI-68 | todo | P1 | E7 | Chat history and reset API | [plan](tasks/AI-68-chat-history-and-reset.md) |
+| AI-68 | done | P1 | E7 | Chat history and reset API | [plan](tasks/AI-68-chat-history-and-reset.md) |
 | AI-69 | done | P0 | E7 | LLM status in /api/health and a header indicator | [plan](tasks/AI-69-llm-status-health.md) |
 | AI-70 | todo | P1 | E7 | Usage API and cost widget | [plan](tasks/AI-70-usage-api-cost-widget.md) |
 | AI-71 | done | P0 | E7 | Inspection detail API: samples, agreement, provider | [plan](tasks/AI-71-inspection-detail-api.md) |
