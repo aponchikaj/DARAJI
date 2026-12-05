@@ -24,12 +24,14 @@ Contracts fixed first, then three parallel slices with disjoint files.
 
 ### Checkpoint 1
 
-- [ ] `cd backend && uv run ruff check . && uv run pytest -q` green
-- [ ] `cd frontend && npm run build && npm run lint && npx vitest run` green
+- [x] `cd backend && uv run ruff check . && uv run pytest -q` green (667 passed, 0 failed)
+- [x] `cd frontend && npm run build && npm run lint && npx vitest run` green (160 passed)
 - [ ] Demo path by hand on the emulator: pick B's X200, see the research card, accept, policy path to HELD
-- [ ] Commit per slice, push `lazare`
+- [x] Commit per slice, push `lazare`
 
 ## Wave 2: robustness and operator controls (after Checkpoint 1)
+
+Done 2026-12-06: AI-65, AI-66, AI-67, AI-74, AI-42 (P12), AI-84, AI-86 (shop C), AI-19, AI-22. Left: AI-20 persist sessions, AI-68 chat history API, AI-44 verify-evidence button.
 
 AI-65 admin token, AI-66 chat rate limit, AI-67 session TTL, AI-20 persist sessions, then AI-68 chat history API, AI-74 API docs, AI-44 verify-evidence button, AI-42 intent-match rule (contract-free variant), AI-84 research eval cases, AI-86 third local merchant, AI-19 thinking level, AI-22 compaction.
 

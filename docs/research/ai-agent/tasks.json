@@ -688,7 +688,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#5"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-20",
@@ -779,7 +779,7 @@
       "refs": [
         "01-agent-architecture-and-context.md#2"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-23",
@@ -1421,7 +1421,7 @@
       "refs": [
         "03-agent-security-and-agentic-payments.md#6"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-43",
@@ -2076,7 +2076,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-64",
@@ -2110,7 +2110,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-65",
@@ -2144,7 +2144,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-66",
@@ -2174,7 +2174,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-67",
@@ -2205,7 +2205,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-68",
@@ -2273,7 +2273,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-70",
@@ -2341,7 +2341,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-72",
@@ -2402,7 +2402,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-74",
@@ -2431,7 +2431,7 @@
       "refs": [
         "docs/plans/ai/A07-api-and-backend.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-75",
@@ -2720,7 +2720,7 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-84",
@@ -2750,7 +2750,8 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done",
+      "status_note": "cases 15-17 built and offline-tested; live run needs an LLM key"
     },
     {
       "id": "AI-85",
@@ -2780,7 +2781,7 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-86",
@@ -2811,7 +2812,7 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-87",
@@ -2844,7 +2845,7 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "AI-88",
@@ -2877,7 +2878,7 @@
       "refs": [
         "docs/plans/ai/A08-product-research.md"
       ],
-      "status": "todo"
+      "status": "done"
     }
   ]
 }
