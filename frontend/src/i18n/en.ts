@@ -117,6 +117,10 @@ export const en: Dict = {
     decline_do_not_honor: "The bank declined the operation",
   },
   compare: {
+    research: "Research: this product at other shops",
+    researchTitle: "Product research",
+    researchLead:
+      "The same check the agent runs: local shops first, then the cheapest.",
     title: "Merchant comparison",
     lead: "Each merchant's discount against the 30-day average price.",
     merchant: "Merchant",
@@ -143,6 +147,9 @@ export const en: Dict = {
     search: "Search",
   },
   delivery: {
+    agreed: "agreed",
+    samplesDisagreed: "Samples disagreed",
+    backupNote: "Checked by the backup model: a person decides",
     title: "Delivery and check",
     waiting: "The item has not been delivered yet",
     markDelivered: "Deliver (demo)",
@@ -260,7 +267,22 @@ export const en: Dict = {
     done: "Done",
     shortcut: "Shift+D",
   },
+  llm: {
+    backup: "Backup:",
+    off: "LLM off",
+    agentModel: "Agent model",
+    backupModel: "Backup model",
+    breakerOpen: "Primary model paused after repeated failures",
+    fallbacks: "Fallbacks to backup",
+    offHint: "The agent runs without an LLM (demo mode)",
+  },
   chat: {
+    retry: "Try again",
+    errorUnavailable: "The model is busy, try again in a few seconds",
+    errorRefused: "The model declined; rephrase the request",
+    errorAuth: "LLM key problem; contact the operator",
+    errorInvalid:
+      "The model's answer was cut off or malformed; try a shorter request",
     title: "Talk to the agent",
     placeholder: "e.g. wireless headphones on sale, up to 300 GEL, by Friday",
     send: "Send",
@@ -278,6 +300,7 @@ export const en: Dict = {
     backupModelHint:
       "Gemini did not answer, so the backup model (Groq) replied.",
     research: {
+      others: "Other offers",
       better: "Better option at another shop",
       keep: "Your choice is the best one found",
       chosen: "Your choice",

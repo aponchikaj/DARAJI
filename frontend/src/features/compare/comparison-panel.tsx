@@ -2,6 +2,7 @@ import {
   Ban,
   Loader2,
   PackageX,
+  ScanSearch,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -43,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
 import { discountView } from "./discount";
+import { ResearchDialog } from "./research-dialog";
 
 const key = (i: Pick<CompareItem, "merchant_id" | "product_id">) =>
   `${i.merchant_id}/${i.product_id}`;
@@ -54,6 +56,7 @@ function Row({
   canBuy,
   buying,
   onBuy,
+  onResearch,
 }: {
   item: CompareItem;
   picked: boolean;
@@ -61,6 +64,7 @@ function Row({
   canBuy: boolean;
   buying: boolean;
   onBuy: () => void;
+  onResearch: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -135,6 +139,21 @@ function Row({
         <span className="font-semibold tabular-nums">
           {formatGel(item.price, locale)}
         </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={onResearch}
+              aria-label={t.compare.research}
+            >
+              <ScanSearch aria-hidden />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            <T>{t.compare.research}</T>
+          </TooltipContent>
+        </Tooltip>
         {fakeStock ? (
           <Badge variant="destructive" className="gap-1">
             <PackageX className="size-3" aria-hidden />
@@ -174,6 +193,7 @@ export function ComparisonPanel() {
   const purchase = usePurchase({ silent: true });
   const [fakeStock, setFakeStock] = useState<Set<string>>(new Set());
   const [buyingKey, setBuyingKey] = useState<string | null>(null);
+  const [researching, setResearching] = useState<CompareItem | null>(null);
 
   const signed = mandate?.status === "active";
   // P10: one active payment per mandate. Buying again would only produce a denial.
@@ -296,10 +316,16 @@ export function ComparisonPanel() {
                 canBuy={canBuy}
                 buying={buyingKey === key(item)}
                 onBuy={() => buy(item)}
+                onResearch={() => setResearching(item)}
               />
             ))}
           </ul>
         )}
+        <ResearchDialog
+          item={researching}
+          mandateId={mandateId}
+          onClose={() => setResearching(null)}
+        />
       </CardContent>
     </Card>
   );

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { chatReplyFixture, stepsFixture } from "@/api/fixtures";
+import {
+  chatReplyErrorFixture,
+  chatReplyFixture,
+  stepsFixture,
+} from "@/api/fixtures";
 import { ChatReply, StepsPage } from "@/api/schemas";
 
-import { addAgent, addUser, stepsForTurn } from "./transcript";
+import { addAgent, addUser, canRetry, stepsForTurn } from "./transcript";
 
 describe("transcript", () => {
   it("appends user then agent turns", () => {
@@ -22,6 +26,30 @@ describe("transcript", () => {
       ChatReply.parse({ reply: "...", events: [], error: true, busy: true }),
     );
     expect(t[0]).toMatchObject({ role: "agent", error: true, steps: [] });
+  });
+
+  it("offers a retry only after a retryable error", () => {
+    const base = addUser([], "ყურსასმენი");
+    const retry = addAgent(base, ChatReply.parse(chatReplyErrorFixture));
+    expect(retry[1]).toMatchObject({
+      errorKind: "unavailable",
+      retryable: true,
+    });
+    expect(canRetry(retry)).toBe("ყურსასმენი");
+    const refused = addAgent(
+      base,
+      ChatReply.parse({
+        ...chatReplyErrorFixture,
+        error_kind: "refused",
+        retryable: false,
+      }),
+    );
+    expect(canRetry(refused)).toBeNull();
+    expect(
+      canRetry(addAgent(base, ChatReply.parse(chatReplyFixture))),
+    ).toBeNull();
+    expect(canRetry(base)).toBeNull();
+    expect(canRetry([])).toBeNull();
   });
 
   it("filters live steps to one turn", () => {

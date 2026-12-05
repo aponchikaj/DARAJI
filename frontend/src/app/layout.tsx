@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router";
 
 import { BackendAlert } from "@/components/backend-status";
 import { LanguageSwitch } from "@/components/language-switch";
+import { LlmChip } from "@/components/llm-chip";
 import { DemoToggle, DemoToolbar } from "@/features/demo/demo-toolbar";
 import { useHtmlLang, useT } from "@/i18n";
 import { T } from "@/i18n/t";
@@ -46,6 +47,7 @@ export function AppLayout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-1">
+            <LlmChip className="mr-1" />
             <DemoToggle />
             <LanguageSwitch />
           </div>

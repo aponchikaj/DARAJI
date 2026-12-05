@@ -7,9 +7,13 @@ import type {
   ChatReply,
   Comparison,
   EvidenceBundle,
+  Health,
+  InspectionDetail,
   OpenMandate,
   OrderView,
   PhotosResult,
+  ProductResearch,
+  ResearchOffer,
   StepsPage,
 } from "./schemas";
 
@@ -273,4 +277,95 @@ export const bundleFixture: In<typeof EvidenceBundle> = {
     },
   },
   verification: { ok: true, problems: [] },
+};
+
+export const healthFixture: In<typeof Health> = {
+  status: "ok",
+  ok: true,
+  payment_mode: "emulator",
+  tbc_base_url: "http://localhost:8200",
+  llm: "gemini",
+  llm_fallback: "groq",
+  payments_enabled: true,
+  llm_status: {
+    primary: "gemini",
+    backup: "groq",
+    breaker_open: false,
+    last_provider: "gemini",
+    fallbacks: 0,
+  },
+  audit_chain_ok: true,
+  audit_broken_at: null,
+};
+
+/** Both providers down: the backup's error arrives as "unavailable", worth a retry. */
+export const chatReplyErrorFixture: In<typeof ChatReply> = {
+  reply: "აგენტი დროებით მიუწვდომელია: მოდელი არ პასუხობს",
+  events: [],
+  error: true,
+  error_kind: "unavailable",
+  retryable: true,
+};
+
+export const inspectionFixture: In<typeof InspectionDetail> = {
+  order_id: "ORD-1001",
+  verdict: {
+    product_match: "match",
+    damage: "minor",
+    evidence_quality: "clear",
+    confidence: 0.86,
+    findings_ka: ["ყუთის კუთხე დაჭყლეტილია"],
+    missing_evidence_ka: [],
+  },
+  samples: 3,
+  agreement: "minor 3/3",
+  degraded: false,
+  provider: "gemini",
+  model: "gemini-2.5-flash",
+  prompt_sha: "3f2a9c1b7d4e",
+  at: "2026-12-05T13:20:00+04:00",
+};
+
+const offer = (
+  over: Partial<In<typeof ResearchOffer>>,
+): In<typeof ResearchOffer> => ({
+  merchant_id: "merchant_a",
+  merchant_name: "მაღაზია A",
+  product_id: "A-105",
+  name: "უსადენო ყურსასმენი X200",
+  price: 185,
+  effective_price: 175.75,
+  cashback_amount: 9.25,
+  local: true,
+  city: "თბილისი",
+  match: "same",
+  discount_honest: true,
+  real_discount_pct: 5,
+  delivery_by: "2026-12-06",
+  eligible: true,
+  trust_notes_ka: [],
+  ...over,
+});
+
+export const productResearchFixture: In<typeof ProductResearch> = {
+  ok: true,
+  chosen: offer({
+    merchant_id: "merchant_b",
+    merchant_name: "მაღაზია B",
+    product_id: "B-104",
+    price: 199,
+    effective_price: 199,
+    cashback_amount: 0,
+    local: false,
+    city: null,
+    match: "chosen",
+    discount_honest: false,
+    real_discount_pct: 2,
+    trust_notes_ka: ["ფასდაკლება გაბერილია"],
+  }),
+  alternatives: [offer({})],
+  ineligible: [],
+  best: offer({}),
+  verdict: "switch_recommended",
+  reasons_ka: ["იგივე მოდელი ადგილობრივ მაღაზიაში იაფია"],
 };

@@ -1,7 +1,11 @@
 import { ArrowRightLeft, MapPin, Search, ShoppingCart } from "lucide-react";
 
 import { useChat } from "@/api/hooks";
-import type { ProductResearchEvent, ResearchOffer } from "@/api/schemas";
+import type {
+  ProductResearch,
+  ProductResearchEvent,
+  ResearchOffer,
+} from "@/api/schemas";
 import { Ka } from "@/components/ka";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,12 +35,39 @@ function OfferLine({ o }: { o: ResearchOffer }) {
   );
 }
 
-/** The agent researched the chosen product at every shop (local shops first, then the cheapest). */
-export function ResearchCard({ e }: { e: ProductResearchEvent }) {
+/** What both the chat event and GET /api/products/research carry. */
+export type ResearchResult = Pick<
+  ProductResearchEvent | ProductResearch,
+  "verdict" | "chosen" | "best" | "reasons_ka"
+> & { alternatives?: ResearchOffer[] };
+
+const offerKey = (o: ResearchOffer) => `${o.merchant_id}/${o.product_id}`;
+
+/**
+ * The agent researched the chosen product at every shop (local shops first, then the cheapest).
+ * ask: show "ask the agent to buy this instead" (sends a chat message). showOthers: list the
+ * remaining alternatives too (the comparison dialog; the chat bubble stays short).
+ */
+export function ResearchCard({
+  e,
+  ask: showAsk = true,
+  showOthers = false,
+}: {
+  e: ResearchResult;
+  ask?: boolean;
+  showOthers?: boolean;
+}) {
   const t = useT();
   const locale = useLocale();
   const chat = useChat();
   const best = e.verdict === "switch_recommended" ? e.best : null;
+  const others = showOthers
+    ? (e.alternatives ?? []).filter(
+        (o) =>
+          offerKey(o) !== offerKey(e.chosen) &&
+          (!best || offerKey(o) !== offerKey(best)),
+      )
+    : [];
 
   const ask = () => {
     if (!best) return;
@@ -82,7 +113,21 @@ export function ResearchCard({ e }: { e: ProductResearchEvent }) {
           ))}
         </ul>
       )}
-      {best && (
+      {others.length > 0 && (
+        <div className="space-y-1">
+          <T as="p" className="text-muted-foreground">
+            {t.chat.research.others}
+          </T>
+          <ul className="space-y-1">
+            {others.map((o) => (
+              <li key={offerKey(o)}>
+                <OfferLine o={o} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {best && showAsk && (
         <Button
           size="sm"
           variant="outline"

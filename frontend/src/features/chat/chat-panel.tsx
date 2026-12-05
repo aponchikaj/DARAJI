@@ -4,6 +4,7 @@ import {
   CircleAlert,
   Loader2,
   PackageX,
+  RefreshCw,
   Send,
   ShieldCheck,
   User,
@@ -18,6 +19,7 @@ import { useChat, useChatSteps, useHealth } from "@/api/hooks";
 import type {
   AgentStep,
   ChatEvent,
+  ErrorKind,
   Outcome,
   ProductResearchEvent,
 } from "@/api/schemas";
@@ -35,7 +37,27 @@ import { T } from "@/i18n/t";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/store/ui";
 
-import { stepsForTurn, type Turn } from "./transcript";
+import { canRetry, stepsForTurn, type Turn } from "./transcript";
+
+/** What to tell the user under a failed reply, by LLMError kind. */
+function errorHint(
+  kind: ErrorKind | null | undefined,
+  t: ReturnType<typeof useT>,
+): string | null {
+  switch (kind) {
+    case "unavailable":
+      return t.chat.errorUnavailable;
+    case "refused":
+      return t.chat.errorRefused;
+    case "auth":
+      return t.chat.errorAuth;
+    case "truncated":
+    case "invalid":
+      return t.chat.errorInvalid;
+    default:
+      return null;
+  }
+}
 
 function StepList({ steps }: { steps: AgentStep[] }) {
   return (
@@ -120,9 +142,19 @@ function EventLine({ e }: { e: ChatEvent }) {
   }
 }
 
-function Message({ turn }: { turn: Turn }) {
+function Message({
+  turn,
+  onRetry,
+  retrying,
+}: {
+  turn: Turn;
+  /** Set on the last turn when it is a retryable error: re-sends the previous user message. */
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
   const t = useT();
   const agent = turn.role === "agent";
+  const hint = agent && turn.error ? errorHint(turn.errorKind, t) : null;
   return (
     <li className={cn("flex gap-2", !agent && "flex-row-reverse")}>
       <span
@@ -162,6 +194,22 @@ function Message({ turn }: { turn: Turn }) {
             <T>{t.chat.backupModel}</T>
           </Badge>
         )}
+        {(hint || onRetry) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {hint && <T>{hint}</T>}
+            {onRetry && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onRetry}
+                disabled={retrying}
+              >
+                <RefreshCw aria-hidden />
+                <T>{t.chat.retry}</T>
+              </Button>
+            )}
+          </div>
+        )}
         {turn.events.map((e, i) => (
           <EventLine key={i} e={e} />
         ))}
@@ -186,6 +234,7 @@ export function ChatPanel() {
   const agentOff =
     health.data?.llm === "mock" ||
     (chat.error instanceof ApiError && chat.error.status === 503);
+  const retryText = busy ? null : canRetry(turns);
   const live = busy ? stepsForTurn(steps.data, steps.data?.turn ?? -1) : [];
 
   useEffect(() => {
@@ -227,8 +276,17 @@ export function ChatPanel() {
                 </T>
               ) : (
                 <ol className="space-y-4">
-                  {turns.map((turn) => (
-                    <Message key={turn.id} turn={turn} />
+                  {turns.map((turn, i) => (
+                    <Message
+                      key={turn.id}
+                      turn={turn}
+                      onRetry={
+                        retryText !== null && i === turns.length - 1
+                          ? () => chat.mutate(retryText)
+                          : undefined
+                      }
+                      retrying={busy}
+                    />
                   ))}
                   {busy && (
                     <li className="flex gap-2">

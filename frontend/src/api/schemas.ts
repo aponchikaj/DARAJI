@@ -182,6 +182,16 @@ export type OrderView = z.infer<typeof OrderView>;
 
 // --- health ------------------------------------------------------------------
 
+/** Live state of the shopping agent's model chain (agent/llm.py llm_status). null in mock mode. */
+export const LlmStatus = z.object({
+  primary: z.string().nullable(),
+  backup: z.string().nullable(),
+  breaker_open: z.boolean(),
+  last_provider: z.string().nullable(),
+  fallbacks: z.number().int(),
+});
+export type LlmStatus = z.infer<typeof LlmStatus>;
+
 export const Health = z.object({
   status: z.string(),
   ok: z.boolean(),
@@ -190,6 +200,7 @@ export const Health = z.object({
   llm: z.string(),
   llm_fallback: z.string().optional(), // "groq" when the backup model is configured
   payments_enabled: z.boolean().optional(), // false = kill switch on (rule K1)
+  llm_status: LlmStatus.nullable().optional(), // null = mock mode; missing = older backend
   audit_chain_ok: z.boolean(),
   audit_broken_at: z.number().nullable(),
 });
@@ -286,6 +297,17 @@ export const ProductResearchEvent = z.looseObject({
   reasons_ka: z.array(capped(MAX_TEXT.reason)),
 });
 export type ProductResearchEvent = z.infer<typeof ProductResearchEvent>;
+/** GET /api/products/research: the same research the agent runs, for one product. */
+export const ProductResearch = z.object({
+  ok: z.boolean(),
+  chosen: ResearchOffer,
+  alternatives: z.array(ResearchOffer).default([]),
+  ineligible: z.array(ResearchOffer).default([]),
+  best: ResearchOffer.nullable(),
+  verdict: z.enum(["keep", "switch_recommended"]),
+  reasons_ka: z.array(capped(MAX_TEXT.reason)),
+});
+export type ProductResearch = z.infer<typeof ProductResearch>;
 // Unknown event types pass through instead of failing the whole reply.
 const OtherEvent = z.looseObject({ type: z.string() });
 
@@ -302,6 +324,16 @@ export type ChatEvent = z.infer<typeof ChatEvent>;
 export type DecisionEvent = z.infer<typeof DecisionEvent>;
 export type MandateDraftEvent = z.infer<typeof MandateDraftEvent>;
 
+/** Why an LLM call failed (agent/llm.py LLMError.kind). Only "unavailable" is worth a retry. */
+export const ErrorKind = z.enum([
+  "unavailable",
+  "refused",
+  "truncated",
+  "invalid",
+  "auth",
+]);
+export type ErrorKind = z.infer<typeof ErrorKind>;
+
 /** POST /api/chat. error/busy replies carry no mandate_id or steps. */
 export const ChatReply = z.object({
   reply: capped(MAX_TEXT.reply),
@@ -310,6 +342,8 @@ export const ChatReply = z.object({
   steps: z.array(AgentStep).optional(),
   error: z.boolean().optional(),
   busy: z.boolean().optional(),
+  error_kind: ErrorKind.nullish(), // error replies only; the busy reply has none
+  retryable: z.boolean().nullish(), // true = sending the same message again may work
   // which LLM answered: "gemini" (primary) or "groq" (backup after a Gemini failure)
   provider: z.string().nullish(),
   model: z.string().nullish(),
@@ -326,6 +360,20 @@ export const StepsPage = z.object({
 export type StepsPage = z.infer<typeof StepsPage>;
 
 // --- photos, bundle, audit, demo ------------------------------------------------
+
+/** GET /api/orders/{id}/inspection: the latest inspector verdict with its sampling meta. */
+export const InspectionDetail = z.object({
+  order_id: z.string(),
+  verdict: Verdict.nullable(),
+  samples: z.number().int().nullable(), // null = mock inspector (no sampling)
+  agreement: z.string().nullable(), // "fine 3/3", "defect 2/3", "disagree", "single"
+  degraded: z.boolean(), // the backup vision model answered
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  prompt_sha: z.string().nullable(),
+  at: z.string().nullable(),
+});
+export type InspectionDetail = z.infer<typeof InspectionDetail>;
 
 export const PhotosResult = z.object({
   order: OrderView,

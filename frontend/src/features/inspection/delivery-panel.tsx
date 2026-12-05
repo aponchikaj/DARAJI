@@ -15,6 +15,7 @@ import {
   useAnswerOffer,
   useConfirmOk,
   useDemoDeliver,
+  useInspection,
   useUploadPhotos,
 } from "@/api/hooks";
 import type { OrderView, Verdict } from "@/api/schemas";
@@ -30,6 +31,7 @@ import { T } from "@/i18n/t";
 import { formatGel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { agreementBadge } from "./agreement";
 import { checkPhotos, PHOTO_ACCEPT } from "./photo-rules";
 
 function signalLabel(signal: string, labels: Record<string, string>): string {
@@ -55,7 +57,51 @@ export function FraudSignals({ signals }: { signals: string[] }) {
 }
 
 /** The inspector's structured verdict. Reused by the human console. */
-export function VerdictCard({ verdict }: { verdict: Verdict }) {
+/** Sample agreement badge and the backup-model note, from GET /orders/{id}/inspection. */
+function InspectionMeta({ orderId }: { orderId: string }) {
+  const t = useT();
+  const inspection = useInspection(orderId);
+  if (!inspection.data) return null;
+  const badge = agreementBadge(inspection.data);
+  return (
+    <>
+      {badge && (
+        <Badge
+          variant={badge.tone === "ok" ? "secondary" : "outline"}
+          className={cn("gap-1", badge.tone === "warn" && "text-warning")}
+        >
+          {badge.tone === "ok" ? (
+            <CheckCircle2 className="size-3" aria-hidden />
+          ) : (
+            <TriangleAlert className="size-3" aria-hidden />
+          )}
+          {badge.ratio && <span className="tabular-nums">{badge.ratio}</span>}
+          <T>
+            {badge.tone === "ok" || badge.ratio
+              ? t.delivery.agreed
+              : t.delivery.samplesDisagreed}
+          </T>
+        </Badge>
+      )}
+      {inspection.data.degraded && (
+        <Alert className="basis-full">
+          <TriangleAlert aria-hidden />
+          <AlertDescription>
+            <T>{t.delivery.backupNote}</T>
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
+  );
+}
+
+export function VerdictCard({
+  verdict,
+  orderId,
+}: {
+  verdict: Verdict;
+  orderId?: string;
+}) {
   const t = useT();
   const pct = Math.round(verdict.confidence * 100);
   const rows = [
@@ -77,9 +123,12 @@ export function VerdictCard({ verdict }: { verdict: Verdict }) {
   ];
   return (
     <div className="space-y-3 rounded-lg border p-3">
-      <T as="h3" className="text-sm font-medium">
-        {t.delivery.verdict}
-      </T>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <T as="h3" className="text-sm font-medium">
+          {t.delivery.verdict}
+        </T>
+        {orderId && <InspectionMeta orderId={orderId} />}
+      </div>
       <dl className="grid grid-cols-3 gap-2 text-sm">
         {rows.map((r) => (
           <div key={r.label}>
@@ -399,7 +448,9 @@ export function DeliveryPanel({ order }: { order: OrderView }) {
           <PhotoUpload orderId={order.order_id} attempt={0} />
         )}
 
-        {order.verdict && <VerdictCard verdict={order.verdict} />}
+        {order.verdict && (
+          <VerdictCard verdict={order.verdict} orderId={order.order_id} />
+        )}
         <FraudSignals signals={order.fraud_signals} />
 
         {order.state === "INSPECTING" && order.pending_offer != null && (

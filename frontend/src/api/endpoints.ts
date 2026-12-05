@@ -9,9 +9,11 @@ import {
   DemoResetResult,
   EvidenceBundle,
   Health,
+  InspectionDetail,
   OpenMandate,
   OrderView,
   PhotosResult,
+  ProductResearch,
   StepsPage,
   type DemoTimer,
   type HumanAction,
@@ -35,6 +37,19 @@ export const api = {
   compare: (query = "", maxPrice?: number) =>
     request("/products/compare", Comparison, {
       query: { query, max_price: maxPrice },
+    }),
+  /** The agent's cross-shop research for one product (local shops first, then the cheapest). */
+  research: (
+    merchantId: string,
+    productId: string,
+    mandateId?: string | null,
+  ) =>
+    request("/products/research", ProductResearch, {
+      query: {
+        merchant_id: merchantId,
+        product_id: productId,
+        mandate_id: mandateId ?? undefined,
+      },
     }),
   getMandate: (mandateId: string) =>
     request(`/mandates/${id(mandateId)}`, OpenMandate),
@@ -89,6 +104,9 @@ export const api = {
       method: "POST",
       json: { action, amount: amount ?? null },
     }),
+  /** Latest inspector verdict with sample agreement and whether the backup model answered. */
+  inspection: (orderId: string) =>
+    request(`/orders/${id(orderId)}/inspection`, InspectionDetail),
   bundle: (orderId: string) =>
     request(`/orders/${id(orderId)}/bundle`, EvidenceBundle),
 

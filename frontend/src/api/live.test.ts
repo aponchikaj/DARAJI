@@ -16,7 +16,11 @@ function inDays(n: number): string {
 
 describe.skipIf(!live)("live backend", () => {
   it("health", async () => {
-    expect((await api.health()).ok).toBe(true);
+    const h = await api.health();
+    expect(h.ok).toBe(true);
+    // AI-69: null in mock mode, an object with a real LLM; the key is always sent
+    expect(h).toHaveProperty("llm_status");
+    if (h.llm === "mock") expect(h.llm_status).toBeNull();
   });
 
   it("mandate -> purchase -> approval -> orders, audit, bundle", async () => {
@@ -40,6 +44,15 @@ describe.skipIf(!live)("live backend", () => {
         i.price > 150 &&
         i.price <= 300,
     )!;
+
+    // AI-83: the agent's research for one product, without the LLM
+    const research = await api.research(
+      honest.merchant_id,
+      honest.product_id,
+      active.mandate_id,
+    );
+    expect(research.chosen.product_id).toBe(honest.product_id);
+    expect(["keep", "switch_recommended"]).toContain(research.verdict);
 
     const order = await api.purchase(
       active.mandate_id,
@@ -94,6 +107,12 @@ describe.skipIf(!live)("live backend", () => {
     expect(res.verdict?.damage).toBe("minor");
     expect(res.action.kind).toBe("offer_discount");
     expect(res.order.pending_offer).toBeGreaterThan(0);
+
+    // AI-71: the latest verdict with its sampling meta (MockInspector: no samples, not degraded)
+    const insp = await api.inspection(order.order_id);
+    expect(insp.order_id).toBe(order.order_id);
+    expect(insp.verdict?.damage).toBe("minor");
+    expect(insp.degraded).toBe(false);
 
     const settled = await api.answerOffer(order.order_id, true);
     expect(settled.state).toBe("PARTIAL_CAPTURED");

@@ -308,7 +308,9 @@ function Detail({ order, group }: { order: OrderView; group: Group }) {
           </>
         )}
 
-        {order.verdict && <VerdictCard verdict={order.verdict} />}
+        {order.verdict && (
+          <VerdictCard verdict={order.verdict} orderId={order.order_id} />
+        )}
         <FraudSignals signals={order.fraud_signals} />
 
         {bundle.isPending ? (

@@ -39,6 +39,12 @@ export const qk = {
   audit: (orderId?: string) => ["audit", orderId ?? "all"] as const,
   steps: (sessionId: string) => ["steps", sessionId] as const,
   bundle: (id: string) => ["bundle", id] as const,
+  inspection: (id: string) => ["inspection", id] as const,
+  research: (
+    merchantId: string,
+    productId: string,
+    mandateId?: string | null,
+  ) => ["research", merchantId, productId, mandateId ?? null] as const,
 };
 
 /** States after which the order never changes again without a human starting something new. */
@@ -196,6 +202,37 @@ export function useBundle(orderId: string | null | undefined) {
   });
 }
 
+/** Latest inspector verdict meta (sample agreement, backup model) for one order. */
+export function useInspection(
+  orderId: string | null | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: qk.inspection(orderId ?? ""),
+    queryFn: () => api.inspection(orderId!),
+    enabled: !!orderId && enabled,
+    retry: false,
+  });
+}
+
+/** Cross-shop research for one product; fetched once per product while the dialog is open. */
+export function useProductResearch(
+  item: { merchantId: string; productId: string } | null,
+  mandateId?: string | null,
+) {
+  return useQuery({
+    queryKey: qk.research(
+      item?.merchantId ?? "",
+      item?.productId ?? "",
+      mandateId,
+    ),
+    queryFn: () => api.research(item!.merchantId, item!.productId, mandateId),
+    enabled: !!item,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 /** Merge a page fetched with after_seq into what we already hold. */
 export function mergeAudit(
   prev: AuditPage | undefined,
@@ -335,12 +372,20 @@ export function useChat() {
       api.chat(message, sessionId, useLocaleStore.getState().locale),
     onMutate: (message) =>
       useUi.getState().setTurns((t) => addUser(t, message)),
+    // a dropped connection or a 5xx may pass on a second try; a 4xx will not
     onError: (error) =>
-      useUi
-        .getState()
-        .setTurns((t) =>
-          addAgent(t, { reply: error.message, events: [], error: true }),
-        ),
+      useUi.getState().setTurns((t) =>
+        addAgent(t, {
+          reply: error.message,
+          events: [],
+          error: true,
+          retryable: !(
+            error instanceof ApiError &&
+            error.kind !== "network" &&
+            error.status < 500
+          ),
+        }),
+      ),
     onSuccess: (reply) => {
       const { setMandate, setOrder, setTurns } = useUi.getState();
       setTurns((t) => addAgent(t, reply));
@@ -427,7 +472,12 @@ export function useUploadPhotos() {
   return useMutation({
     mutationFn: (v: { orderId: string; files: File[]; complaint?: string }) =>
       api.uploadPhotos(v.orderId, v.files, v.complaint),
-    onSuccess: (res) => putOrder(qc, res.order),
+    onSuccess: async (res) => {
+      await putOrder(qc, res.order);
+      void qc.invalidateQueries({
+        queryKey: qk.inspection(res.order.order_id),
+      });
+    },
   });
 }
 
