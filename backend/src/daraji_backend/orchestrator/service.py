@@ -20,7 +20,7 @@ from daraji_backend.contracts import OrderState as S
 from daraji_backend.orchestrator import state
 from daraji_backend.orchestrator.db import DB
 from daraji_backend.orchestrator.merchant_client import MerchantClient
-from daraji_backend.payments.tbc import TbcError
+from daraji_backend.payments.tbc import Payment, TbcError
 from daraji_backend.policy import rules, settlement
 from daraji_backend.policy.gateway import PolicyGateway
 
@@ -444,6 +444,9 @@ class Daraji:
                 self._move(order, S.CAPTURED, actor, "; ".join(action.reasons_ka))
             elif action.kind == "capture_partial":
                 if captured_already:
+                    # an earlier refund whose answer was lost may already be done: look before refunding again
+                    if self._refund_found(order, await self.gateway.sync_payment(order, "pre_refund"), action, actor):
+                        return
                     await self.gateway.refund_partial(order, round(order.total - action.amount, 2), actor)
                 else:
                     await self.gateway.capture(order, action.amount, actor)
@@ -469,6 +472,16 @@ class Daraji:
             self.db.save_order(order)
             raise ServiceError(f"TBC-მ მოქმედება უარყო ({exc.http_status}); მდგომარეობა არ შეცვლილა", 502) from exc
 
+    def _refund_found(self, order: Order, payment: Payment, action: SettlementAction, actor: str) -> bool:
+        """No preAuth: TBC already shows this order's discount refund -> record it and settle. True if settled."""
+        refund = round(order.total - action.amount, 2)
+        if payment.status != "PartialReturned" or abs((payment.returned_amount or 0) - refund) >= 0.005:
+            return False
+        self.gateway.record_refund(order, refund, actor)
+        order.pending_offer = None
+        self._move(order, S.PARTIAL_CAPTURED, actor, f"captured {action.amount:.2f} (refund found at TBC)")
+        return True
+
     async def _reconcile(self, order: Order, action: SettlementAction, actor: str, captured_already: bool) -> bool:
         """After a network error: did the capture/cancel happen anyway? True if the state was settled."""
         try:
@@ -480,13 +493,7 @@ class Daraji:
         if action.kind == "capture_partial" and captured_already:
             # no preAuth: the money was taken up front and the discount is a refund. "Succeeded" means the
             # refund did NOT happen (keep the state so it can be retried); PartialReturned means it did.
-            refund = round(order.total - action.amount, 2)
-            if payment.status == "PartialReturned" and abs((payment.returned_amount or 0) - refund) < 0.005:
-                self.gateway.record_refund(order, refund, actor)
-                order.pending_offer = None
-                self._move(order, S.PARTIAL_CAPTURED, actor, f"captured {action.amount:.2f} (reconciled)")
-                return True
-            return False
+            return self._refund_found(order, payment, action, actor)
         if action.kind in ("capture_full", "capture_partial") and payment.status == "Succeeded":
             full = (payment.confirmed_amount or 0) >= order.total - 0.001
             order.pending_offer = None

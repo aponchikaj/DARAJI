@@ -433,3 +433,25 @@ async def test_A_refund_that_never_happened_is_not_a_full_capture(h):
     final = await h.service.answer_offer(o.order_id, True)
     assert final.state == S.PARTIAL_CAPTURED
     assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)
+
+
+async def test_A_refund_outcome_unknown_then_retry_refunds_once(h):
+    o = await no_preauth_discount_offer(h)
+    tbc = h.service.gateway._tbc
+    real_cancel, real_get = tbc.cancel, tbc.get_payment
+
+    async def cancel_then_drop(pay_id, amount=None):
+        await real_cancel(pay_id, amount)  # TBC refunded...
+        raise TbcError(0, {"title": "network error"})  # ...the answer was lost
+
+    async def down(*a, **k):
+        raise TbcError(0, {"title": "network error"})  # ...and the status read fails too
+
+    tbc.cancel, tbc.get_payment = cancel_then_drop, down
+    with pytest.raises(ServiceError):
+        await h.service.answer_offer(o.order_id, True)
+
+    tbc.cancel, tbc.get_payment = real_cancel, real_get  # TBC is back, the buyer accepts again
+    final = await h.service.answer_offer(o.order_id, True)
+    assert final.state == S.PARTIAL_CAPTURED
+    assert (await h.tbc_status(o.pay_id))["returnedAmount"] == pytest.approx(o.total - o.pending_offer)  # once
