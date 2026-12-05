@@ -16,6 +16,7 @@ import {
   type DemoTimer,
   type HumanAction,
   type MandateTermsInput,
+  PaymentsSwitch,
 } from "./schemas";
 
 const id = encodeURIComponent;
@@ -24,10 +25,10 @@ export const api = {
   health: () => request("/health", Health),
 
   // agent and mandate
-  chat: (message: string, sessionId: string) =>
+  chat: (message: string, sessionId: string, lang: "ka" | "en" = "ka") =>
     request("/chat", ChatReply, {
       method: "POST",
-      json: { session_id: sessionId, message },
+      json: { session_id: sessionId, message, lang },
     }),
   chatSteps: (sessionId: string, since = 0) =>
     request(`/chat/${id(sessionId)}/steps`, StepsPage, { query: { since } }),
@@ -99,6 +100,13 @@ export const api = {
         after_seq: opts.afterSeq || undefined,
         full: opts.full || undefined,
       },
+    }),
+
+  // human oversight: kill switch (rule K1)
+  paymentsSwitch: (enabled: boolean, reason = "") =>
+    request("/admin/payments", PaymentsSwitch, {
+      method: "POST",
+      json: { enabled, reason },
     }),
 
   // demo buttons

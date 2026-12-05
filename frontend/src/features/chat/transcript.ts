@@ -8,6 +8,7 @@ export type Turn = {
   events: ChatEvent[];
   steps: AgentStep[];
   error?: boolean;
+  provider?: string | null;
 };
 
 const id = () => crypto.randomUUID();
@@ -26,6 +27,7 @@ export const addAgent = (turns: Turn[], r: ChatReply): Turn[] => [
     events: r.events,
     steps: r.steps ?? [],
     error: r.error,
+    provider: r.provider,
   },
 ];
 

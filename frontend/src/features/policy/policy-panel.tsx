@@ -43,7 +43,7 @@ export function OutcomeBadge({
   );
 }
 
-/** P1-P10 as decided by the deterministic policy engine. Icon + text + color, never color alone. */
+/** P1-P10, V1, K1 as decided by the deterministic policy engine. Icon + text + color, never color alone. */
 export function PolicyPanel({
   decision,
   onlyFailed = false,

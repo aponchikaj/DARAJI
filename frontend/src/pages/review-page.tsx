@@ -35,6 +35,7 @@ import {
   VerdictCard,
 } from "@/features/inspection/delivery-panel";
 import { PolicyPanel } from "@/features/policy/policy-panel";
+import { KillSwitch } from "@/features/review/kill-switch";
 import { reviewQueue } from "@/features/review/queue";
 import { useLocale, useT } from "@/i18n";
 import { T } from "@/i18n/t";
@@ -398,6 +399,7 @@ export function ReviewPage() {
         title={t.pages.reviewTitle}
         lead={t.pages.reviewLead}
       />
+      <KillSwitch />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <Card size="sm">
           <CardContent>

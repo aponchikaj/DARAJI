@@ -89,6 +89,8 @@ export const RULE_CODES = [
   "P8",
   "P9",
   "P10",
+  "V1", // spend velocity cap (per hour / per day, across mandates)
+  "K1", // kill switch: payments stopped by a person
 ] as const;
 
 export const RuleResult = z.object({
@@ -179,6 +181,8 @@ export const Health = z.object({
   payment_mode: z.string(),
   tbc_base_url: z.string(),
   llm: z.string(),
+  llm_fallback: z.string().optional(), // "groq" when the backup model is configured
+  payments_enabled: z.boolean().optional(), // false = kill switch on (rule K1)
   audit_chain_ok: z.boolean(),
   audit_broken_at: z.number().nullable(),
 });
@@ -270,6 +274,9 @@ export const ChatReply = z.object({
   steps: z.array(AgentStep).optional(),
   error: z.boolean().optional(),
   busy: z.boolean().optional(),
+  // which LLM answered: "gemini" (primary) or "groq" (backup after a Gemini failure)
+  provider: z.string().nullish(),
+  model: z.string().nullish(),
 });
 export type ChatReply = z.infer<typeof ChatReply>;
 
@@ -334,6 +341,9 @@ export const EvidenceBundle = z.object({
   verification: z.object({ ok: z.boolean(), problems: z.array(z.string()) }),
 });
 export type EvidenceBundle = z.infer<typeof EvidenceBundle>;
+
+export const PaymentsSwitch = z.object({ payments_enabled: z.boolean() });
+export type PaymentsSwitch = z.infer<typeof PaymentsSwitch>;
 
 export const DemoResetResult = z.object({
   ok: z.boolean(),

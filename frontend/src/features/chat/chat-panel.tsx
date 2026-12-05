@@ -18,6 +18,7 @@ import { useChat, useChatSteps, useHealth } from "@/api/hooks";
 import type { AgentStep, ChatEvent, Outcome } from "@/api/schemas";
 import { Ka } from "@/components/ka";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -141,6 +142,15 @@ function Message({ turn }: { turn: Turn }) {
           >
             {turn.text}
           </Ka>
+        )}
+        {agent && turn.provider === "groq" && (
+          <Badge
+            variant="outline"
+            className="ml-1 align-top text-[10px]"
+            title={t.chat.backupModelHint}
+          >
+            <T>{t.chat.backupModel}</T>
+          </Badge>
         )}
         {turn.events.map((e, i) => (
           <EventLine key={i} e={e} />

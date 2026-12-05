@@ -217,6 +217,13 @@ export const en: Dict = {
     system: "System",
   },
   review: {
+    killTitle: "Payments",
+    killActive: "Payments are on",
+    killStopped: "Payments are stopped (kill switch)",
+    killStop: "Stop all payments",
+    killResume: "Resume payments",
+    killConfirm:
+      "No new money will be held until a person resumes payments. Orders already held are not touched.",
     tabReview: "To decide",
     tabApprovals: "Approvals",
     tabFlagged: "Bank errors",
@@ -267,6 +274,9 @@ export const en: Dict = {
     decision: "DARAJI's decision",
     loopLimit: "The agent stopped and handed the case to a person",
     empty: "Write what you want to buy. The agent plans its own steps.",
+    backupModel: "Backup model",
+    backupModelHint:
+      "Gemini did not answer, so the backup model (Groq) replied.",
   },
   category: {
     headphones: "Headphones",
@@ -297,5 +307,7 @@ export const en: Dict = {
     P8: "Injection filter",
     P9: "Auto-approve limit",
     P10: "One active payment",
+    V1: "Spend limit per hour/day",
+    K1: "Kill switch",
   },
 };

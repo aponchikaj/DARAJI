@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 
 import { addAgent, addUser } from "@/features/chat/transcript";
+import { useLocaleStore } from "@/i18n";
 import { useUi } from "@/store/ui";
 
 import { ApiError } from "./client";
@@ -330,7 +331,8 @@ export function useChat() {
   return useMutation({
     mutationKey: ["chat", sessionId],
     meta: { silent: true }, // the error lands in the transcript
-    mutationFn: (message: string) => api.chat(message, sessionId),
+    mutationFn: (message: string) =>
+      api.chat(message, sessionId, useLocaleStore.getState().locale),
     onMutate: (message) =>
       useUi.getState().setTurns((t) => addUser(t, message)),
     onError: (error) =>
@@ -426,6 +428,16 @@ export function useUploadPhotos() {
     mutationFn: (v: { orderId: string; files: File[]; complaint?: string }) =>
       api.uploadPhotos(v.orderId, v.files, v.complaint),
     onSuccess: (res) => putOrder(qc, res.order),
+  });
+}
+
+/** Kill switch (rule K1): stop or resume every payment; the health poll shows the state. */
+export function usePaymentsSwitch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ enabled, reason }: { enabled: boolean; reason?: string }) =>
+      api.paymentsSwitch(enabled, reason),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.health }),
   });
 }
 
