@@ -1,30 +1,28 @@
 [project]
 name = "daraji-backend"
 version = "0.1.0"
-description = "DARAJI backend: FastAPI orchestrator, policy engine, MCP merchants, TBC payments"
-readme = "README.md"
-authors = [
-    { name = "aponchikaj", email = "lazzexa@gmail.com" }
-]
+description = "დარაჯი: AI შოპინგ-აგენტი, რომელიც თანხას ბლოკავს და ნივთის შემოწმებამდე არ უშვებს"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi[standard]>=0.165.1",
-    "httpx>=0.29.0",
     "mcp<2",
-    "psycopg[binary,pool]>=3.3.9",
-    "pydantic-settings>=2.16.4",
-    "pyjwt[crypto]>=2.15.1",
-    "python-dotenv>=1.2.4",
-    "supabase>=3.0.0a1",
+    "fastapi",
+    "uvicorn[standard]",
+    "httpx",
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "pyjwt[crypto]",
+    "python-multipart",
+    "anthropic",
+    "psycopg[binary]>=3.1",
 ]
-
-[build-system]
-requires = ["uv_build>=0.12.23,<0.13.0"]
-build-backend = "uv_build"
 
 [dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.6",
-]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
