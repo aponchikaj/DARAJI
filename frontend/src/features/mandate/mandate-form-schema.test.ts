@@ -57,6 +57,46 @@ describe("mandate form", () => {
         .success,
     ).toBe(false));
 
+  it("accepts a 7000 GEL laptop mandate", () =>
+    expect(
+      schema.safeParse({
+        ...defaultMandateForm(today),
+        max_amount: 7000,
+        categories: ["laptops"],
+      }).success,
+    ).toBe(true));
+
+  it("accepts the 20000 GEL cap and rejects 25000 with the cap message", () => {
+    const at = { ...defaultMandateForm(today), categories: ["laptops"] };
+    expect(schema.safeParse({ ...at, max_amount: 20000 }).success).toBe(true);
+    const r = schema.safeParse({ ...at, max_amount: 25000 });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0].path).toEqual(["max_amount"]);
+    expect(r.error?.issues[0].message).toBe(ka.validation.amountMax);
+    expect(ka.validation.amountMax).toContain("20000");
+    expect(en.validation.amountMax).toContain("20000");
+  });
+
+  it("rejects a malformed category id", () =>
+    expect(
+      schema.safeParse({
+        ...defaultMandateForm(today),
+        categories: ["Laptops!"],
+      }).success,
+    ).toBe(false));
+
+  it("checks ids against an allowed list when one is given", () => {
+    const strict = makeMandateFormSchema(today, ka.validation, [
+      "headphones",
+      "accessories",
+    ]);
+    const base = defaultMandateForm(today);
+    expect(strict.safeParse(base).success).toBe(true);
+    expect(strict.safeParse({ ...base, categories: ["laptops"] }).success).toBe(
+      false,
+    );
+  });
+
   it("maps to MandateTermsInput in GEL", () =>
     expect(toTerms(defaultMandateForm(today))).toMatchObject({
       currency: "GEL",

@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useCategoryOptions } from "@/features/mandate/categories";
 import { useFmt } from "@/features/platform/format";
 import {
   EmptyState,
@@ -23,6 +24,7 @@ export function MandatesPage() {
   const m = t.platform.mandates;
   const fmt = useFmt();
   const mandates = useMyMandates();
+  const { label: categoryLabel } = useCategoryOptions();
   return (
     <section aria-labelledby="mandates-title" className="space-y-4">
       <PageHeader id="mandates-title" title={m.title} lead={m.lead} />
@@ -62,7 +64,7 @@ export function MandatesPage() {
                           </dt>
                           <dd>
                             {md.terms.categories
-                              .map((c) => t.category[c] ?? c)
+                              .map(categoryLabel)
                               .join(", ") || "—"}
                           </dd>
                           <dt>

@@ -60,7 +60,7 @@ export const ka = {
   validation: {
     amountRequired: "მიუთითე თანხა",
     amountPositive: "თანხა დადებითი უნდა იყოს",
-    amountMax: "მაქსიმუმი 5000 ₾",
+    amountMax: "მაქსიმუმი 20000 ₾",
     categoryRequired: "აირჩიე ერთი კატეგორია მაინც",
     dateRequired: "მიუთითე თარიღი",
     descriptionMax: "მაქსიმუმ 200 სიმბოლო",
@@ -426,6 +426,14 @@ export const ka = {
   category: {
     headphones: "ყურსასმენები",
     accessories: "აქსესუარები",
+    phones: "მობილური ტელეფონები",
+    laptops: "ლეპტოპები",
+    tablets: "პლანშეტები",
+    smartwatches: "სმარტსაათები",
+    tv: "ტელევიზორები",
+    gaming: "სათამაშო კონსოლები",
+    home_appliances: "საყოფაცხოვრებო ტექნიკა",
+    cameras: "ფოტოაპარატები და კამერები",
   } as Record<string, string>,
   state: {
     MANDATE_SET: "მანდატი დადგენილია",

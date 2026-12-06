@@ -61,7 +61,7 @@ export const en: Dict = {
   validation: {
     amountRequired: "Enter an amount",
     amountPositive: "Amount must be positive",
-    amountMax: "At most 5000 ₾",
+    amountMax: "At most 20000 ₾",
     categoryRequired: "Pick at least one category",
     dateRequired: "Enter a date",
     descriptionMax: "At most 200 characters",
@@ -425,6 +425,14 @@ export const en: Dict = {
   category: {
     headphones: "Headphones",
     accessories: "Accessories",
+    phones: "Phones",
+    laptops: "Laptops",
+    tablets: "Tablets",
+    smartwatches: "Smartwatches",
+    tv: "TVs",
+    gaming: "Gaming consoles",
+    home_appliances: "Home appliances",
+    cameras: "Cameras",
   },
   state: {
     MANDATE_SET: "Mandate set",

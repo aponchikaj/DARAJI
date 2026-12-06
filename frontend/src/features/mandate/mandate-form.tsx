@@ -19,8 +19,8 @@ import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n";
 import { T } from "@/i18n/t";
 
+import { useCategoryOptions } from "./categories";
 import {
-  CATEGORIES,
   defaultMandateForm,
   makeMandateFormSchema,
   toTerms,
@@ -40,6 +40,9 @@ function FieldError({ message }: { message?: string }) {
 export function MandateForm() {
   const t = useT();
   const [today] = useState(() => new Date());
+  // the checkboxes offer only listed categories; ids are not re-checked here because the list can arrive after
+  // the form's resolver is built (Policy P2 checks every purchase against the signed mandate anyway)
+  const categories = useCategoryOptions();
   const schema = useMemo(
     () => makeMandateFormSchema(today, t.validation),
     [today, t],
@@ -109,7 +112,7 @@ export function MandateForm() {
               name="categories"
               render={({ field }) => (
                 <div className="flex flex-wrap gap-4">
-                  {CATEGORIES.map((c) => (
+                  {categories.options.map(({ id: c }) => (
                     <Label
                       key={c}
                       className="flex items-center gap-2 font-normal"
@@ -124,7 +127,7 @@ export function MandateForm() {
                           )
                         }
                       />
-                      <T>{t.category[c] ?? c}</T>
+                      <T>{categories.label(c)}</T>
                     </Label>
                   ))}
                 </div>

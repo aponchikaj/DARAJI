@@ -208,6 +208,19 @@ export const Health = z.object({
 });
 export type Health = z.infer<typeof Health>;
 
+// --- categories (GET /api/categories, merchants/categories.py) ----------------
+
+/** Category ids are plain snake_case words; labels are the backend's fixed map, never merchant text. */
+export const CATEGORY_ID = /^[a-z][a-z_]{0,31}$/;
+export const Category = z.object({
+  id: z.string().regex(CATEGORY_ID),
+  label_ka: capped(MAX_TEXT.short),
+  label_en: capped(MAX_TEXT.short),
+});
+export type Category = z.infer<typeof Category>;
+export const CategoryList = z.array(Category).max(100);
+export type CategoryList = z.infer<typeof CategoryList>;
+
 // --- products/compare (service.compare_products) ------------------------------
 
 export const CompareItem = z.object({

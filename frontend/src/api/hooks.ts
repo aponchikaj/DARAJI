@@ -34,6 +34,7 @@ export const POLL_STEPS_MS = 1_000; // app.py: "the frontend polls once a second
 
 export const qk = {
   health: ["health"] as const,
+  categories: ["categories"] as const,
   orders: ["orders"] as const,
   order: (id: string) => ["order", id] as const,
   mandate: (id: string) => ["mandate", id] as const,
@@ -234,6 +235,16 @@ export function useCurrentMandate() {
     setMandate,
   );
   return query;
+}
+
+/** The catalog categories (they change only when the shops' data files do). */
+export function useCategories() {
+  return useQuery({
+    queryKey: qk.categories,
+    queryFn: api.categories,
+    staleTime: 10 * 60_000,
+    retry: 1,
+  });
 }
 
 export function useCompare(query: string, maxPrice?: number, enabled = true) {

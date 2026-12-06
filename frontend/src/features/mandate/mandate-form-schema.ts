@@ -1,23 +1,35 @@
 // Mandate form: the user's limits for the agent (MandateTerms in contracts.py).
 import { z } from "zod";
 
-import type { MandateTermsInput } from "@/api/schemas";
+import { CATEGORY_ID, type MandateTermsInput } from "@/api/schemas";
 import type { Dict } from "@/i18n/ka";
 
-/** Categories the merchant catalogs carry. */
-export const CATEGORIES = ["headphones", "accessories"] as const;
+/** Highest mandate limit the form accepts (GEL). */
+export const MAX_MANDATE_AMOUNT = 20_000;
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-/** `m`: validation messages in the current UI language. */
-export function makeMandateFormSchema(today: Date, m: Dict["validation"]) {
+/** `m`: validation messages in the current UI language. `allowed`: category ids from GET /api/categories
+ *  (omit it to accept any well-formed id; the backend's Policy P2 still checks every purchase). */
+export function makeMandateFormSchema(
+  today: Date,
+  m: Dict["validation"],
+  allowed?: readonly string[],
+) {
   return z
     .object({
       max_amount: z
         .number({ error: m.amountRequired })
         .positive(m.amountPositive)
-        .max(5000, m.amountMax),
-      categories: z.array(z.enum(CATEGORIES)).min(1, m.categoryRequired),
+        .max(MAX_MANDATE_AMOUNT, m.amountMax),
+      categories: z
+        .array(
+          z
+            .string()
+            .regex(CATEGORY_ID)
+            .refine((c) => !allowed || allowed.includes(c)),
+        )
+        .min(1, m.categoryRequired),
       deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, m.dateRequired),
       auto_approve_limit: z.number({ error: m.amountRequired }).min(0),
       auto_refund_limit: z.number({ error: m.amountRequired }).min(0),

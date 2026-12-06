@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/tooltip";
 import { formatDay, formatGel, shortSig } from "@/lib/format";
 
+import { useCategoryOptions } from "./categories";
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b py-2 last:border-0">
@@ -54,6 +56,7 @@ function StatusBadge({ status }: { status: OpenMandate["status"] }) {
 export function MandateCard({ onNew }: { onNew?: () => void }) {
   const t = useT();
   const locale = useLocale();
+  const { label: categoryLabel } = useCategoryOptions();
   const mandate = useCurrentMandate();
   const confirm = useConfirmMandate();
 
@@ -103,7 +106,7 @@ export function MandateCard({ onNew }: { onNew?: () => void }) {
           {formatGel(terms.max_amount, locale)}
         </Row>
         <Row label={t.mandate.categories}>
-          <T>{terms.categories.map((c) => t.category[c] ?? c).join(", ")}</T>
+          <T>{terms.categories.map(categoryLabel).join(", ")}</T>
         </Row>
         <Row label={t.mandate.deadline}>
           <T>{formatDay(terms.deadline, locale)}</T>

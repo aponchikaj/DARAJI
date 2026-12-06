@@ -6,6 +6,7 @@ import { optionalAuth } from "./token";
 import {
   AuditHead,
   AuditPage,
+  CategoryList,
   ChatCost,
   ChatHistory,
   ChatReply,
@@ -70,6 +71,8 @@ export const api = {
     request(`/preferences/${id(sessionId)}/${id(key)}`, PreferenceDeleted, {
       method: "DELETE",
     }),
+  /** Categories a mandate may allow: the union of the shops' catalogs, with fixed ka/en labels. */
+  categories: () => request("/categories", CategoryList),
   compare: (query = "", maxPrice?: number) =>
     request("/products/compare", Comparison, {
       query: { query, max_price: maxPrice },
