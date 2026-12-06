@@ -113,8 +113,8 @@ class Settings(BaseSettings):
 
     # --- Spending guardrails (read by the policy engine)
     PAYMENTS_ENABLED: bool = True  # kill switch: false = no new payment is created
-    MAX_SPEND_PER_HOUR: float = Field(1000.0, gt=0)
-    MAX_SPEND_PER_DAY: float = Field(3000.0, gt=0)
+    MAX_SPEND_PER_HOUR: float = Field(10000.0, gt=0)
+    MAX_SPEND_PER_DAY: float = Field(20000.0, gt=0)
 
     # --- Operator access and abuse limits (AI-65, AI-66)
     ADMIN_TOKEN: str = Field("", repr=False)  # X-Admin-Token for /api/admin/* and /api/demo/*; empty = open (dev)

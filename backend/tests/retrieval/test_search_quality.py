@@ -80,6 +80,7 @@ def test_category_and_color_filters(cores):
     assert {p["id"] for p in a.search_products("", category="accessories")} == {"A-201", "A-202"}
     assert {p["id"] for p in a.search_products("", category="ყურსასმენი", color="black")} == {"A-101", "A-104", "A-105"}
     assert [p["id"] for p in a.search_products("ყურსასმენი", color="ვერცხლისფერი")] == ["A-102"]
-    assert a.search_products("", category="laptops") == []
+    assert a.search_products("", category="furniture") == []  # a category no catalog carries
+    assert {p["id"] for p in a.search_products("", category="laptops")} == {"A-304", "A-305", "A-306"}
     # old calls (positional query, max_price) still work
     assert a.search_products("კაბელი", 20)[0]["id"] == "A-202"

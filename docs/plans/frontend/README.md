@@ -34,6 +34,7 @@ All routes in `backend/src/daraji_backend/orchestrator/app.py`. Every one has a 
 | POST `/api/chat/{session}/reset` | `chatReset` | `useChatReset` | `{reset: true}`; 409 while busy | AI-68 new chat |
 | GET `/api/products/compare?query=&max_price=` | `compare` | `useCompare` | `Comparison` (claimed vs real discount, blocked merchants) | F06 |
 | GET `/api/products/research?merchant_id=&product_id=&mandate_id=` | `research` | `useProductResearch` | `ProductResearch` (same or equivalent product at other shops) | F06 research dialog |
+| GET `/api/categories` | `categories` | `useCategories` (Zod `CategoryList`, fallback headphones + accessories) | `[{id, label_ka, label_en}]` (union of the catalogs' categories, fixed labels) | F04 form categories |
 | GET `/api/mandates/{id}` | `getMandate` | `useMandate` | `OpenMandate` | F04 |
 | POST `/api/mandates` | `createMandate` | `useCreateMandate` | `OpenMandate` (draft) | F04 form fallback |
 | POST `/api/mandates/{id}/confirm` | `confirmMandate` | `useConfirmMandate` | `OpenMandate` (active, `jwt`) | F04 sign |

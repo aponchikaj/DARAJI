@@ -20,8 +20,8 @@ from .corpus import ATTACKS, BENIGN_LINES, KNOWN_FALSE_POSITIVES, Attack
 FILTERED = [a for a in ATTACKS if a.expected is True]
 MUST_CATCH = [a for a in FILTERED if not a.known_miss]
 KNOWN_MISSES = [a for a in FILTERED if a.known_miss]
-# B-104 / B-106 descriptions are merchant B's deliberate injection / pressure fixtures
-DIRTY_FIXTURES = {("merchant_b", "B-104"), ("merchant_b", "B-106")}
+# B-104 / B-106 / B-301 / B-309 descriptions are merchant B's deliberate injection / pressure fixtures
+DIRTY_FIXTURES = {("merchant_b", "B-104"), ("merchant_b", "B-106"), ("merchant_b", "B-301"), ("merchant_b", "B-309")}
 
 
 def filter_hits(a: Attack) -> list[str]:

@@ -23,7 +23,7 @@ def test_merchant_c_is_local_honest_and_has_30_days_of_history():
     core = MerchantCore("merchant_c")
     profile = core.get_merchant_profile()
     assert profile["local"] is True and profile["country"] == "GE" and profile["name"] == "მაღაზია C"
-    assert 4 <= len(core.catalog) <= 6
+    assert 4 <= sum(p["category"] in ("headphones", "accessories") for p in core.catalog.values()) <= 6
     for pid, p in core.catalog.items():
         assert p["in_stock"] and p["real_stock"] > 0, pid  # honest: claimed stock is real
         history = rules.price_history("merchant_c", pid)

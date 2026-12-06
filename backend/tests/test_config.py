@@ -142,7 +142,7 @@ def test_groq_backup_and_guardrail_defaults():
     assert s.groq_classifier_model == "openai/gpt-oss-20b"
     assert s.LLM_CALL_TIMEOUT_S == 20 and s.LLM_BREAKER_FAILURES == 3 and s.LLM_BREAKER_COOLDOWN_S == 30
     assert s.LLM_FORCE_FALLBACK is False and s.LLM_FAULT_INJECT == ""
-    assert s.PAYMENTS_ENABLED is True and s.MAX_SPEND_PER_HOUR == 1000 and s.MAX_SPEND_PER_DAY == 3000
+    assert s.PAYMENTS_ENABLED is True and s.MAX_SPEND_PER_HOUR == 10000 and s.MAX_SPEND_PER_DAY == 20000
 
 
 def test_groq_settings_load_from_env_local(tmp_path):

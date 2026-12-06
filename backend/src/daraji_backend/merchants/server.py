@@ -30,7 +30,7 @@ def search_products(
 ) -> dict:
     """Search the catalog (Georgian or English, plural/case forms and aliases understood), best match first.
 
-    Optional filters: category ("headphones" | "accessories"), color ("შავი"/"black", "თეთრი"/"white", ...).
+    Optional filters: category (e.g. "headphones", "laptops", "phones"), color ("შავი"/"black", "თეთრი"/"white", ...).
     Returns id, name, category, price, old_price, in_stock, delivery_days, promo_id.
     """
     products = core.search_products(query, max_price, category=category, color=color)

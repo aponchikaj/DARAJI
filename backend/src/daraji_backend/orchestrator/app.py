@@ -33,6 +33,7 @@ from daraji_backend.audit.log import head_snapshot
 from daraji_backend.config import BACKEND_DIR, Settings
 from daraji_backend.config import settings as default_settings
 from daraji_backend.contracts import MandateTerms, Order, OrderState
+from daraji_backend.merchants.categories import category_options
 from daraji_backend.merchants.core import MerchantCore
 from daraji_backend.orchestrator import schema_pins
 from daraji_backend.orchestrator.db import DB
@@ -229,6 +230,12 @@ class ChatIn(BaseModel):
         if len(v) > MAX_CHAT_CHARS:
             raise ValueError(f"შეტყობინება ძალიან გრძელია (მაქსიმუმ {MAX_CHAT_CHARS} სიმბოლო)")
         return v
+
+
+class CategoryOut(BaseModel):
+    id: str
+    label_ka: str
+    label_en: str
 
 
 class ConfirmMandateIn(BaseModel):
@@ -506,6 +513,13 @@ def create_app(
         if not res.get("ok"):
             raise HTTPException(404, merchant_error_detail(res))
         return res
+
+    @app.get("/api/categories", tags=["mandates"], summary="Product categories a mandate may allow")
+    async def categories() -> list[CategoryOut]:
+        """The union of the merchant catalogs' categories (sorted) with fixed Georgian/English labels.
+
+        The agent's propose_mandate tool uses the same list; labels never come from merchant text."""
+        return [CategoryOut(**c) for c in category_options()]
 
     @app.get("/api/mandates/{mandate_id}", tags=["mandates"], summary="Get a mandate")
     async def get_mandate(mandate_id: str):

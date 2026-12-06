@@ -33,9 +33,16 @@ from daraji_backend.util.clock import today_tbilisi
 
 HONEST_DISCOUNT_GAP_PTS = 10.0  # P6: claimed vs real discount may differ by at most 10 points
 SIMILAR_PRICE_BAND = (0.5, 1.6)  # an equivalent product costs 50%..160% of the chosen one
-GENERIC_TAGS = {"ყურსასმენი", "headphones", "აქსესუარი", "accessories"}
-# connectivity words: shared by most headphones, they say nothing about the product class (anc, sport, buds)
-WEAK_TAGS = {"უსადენო", "wireless", "bluetooth"}
+# category nouns: every product of the category carries one, so they say nothing about its class
+GENERIC_TAGS = {
+    "ყურსასმენი", "headphones", "აქსესუარი", "accessories",
+    "სმარტფონი", "smartphone", "ტელეფონი", "ლეპტოპი", "laptop", "ნოუთბუქი", "პლანშეტი", "tablet",
+    "სმარტსაათი", "smartwatch", "ტელევიზორი", "tv", "კონსოლი", "console", "ტექნიკა", "appliance",
+    "ფოტოაპარატი", "camera", "კამერა",
+}  # fmt: skip
+# connectivity / commodity words: shared across a category, they say nothing about the product class
+# (anc, sport, buds; flagship vs budget phone; ultrabook vs gaming laptop; oled vs led tv; vacuum vs coffee machine)
+WEAK_TAGS = {"უსადენო", "wireless", "bluetooth", "5g", "4k", "wifi", "smarttv"}
 TRUST_WINDOW_DAYS = 7  # AI-85: how far back the audit counts lies
 AUDIT_PAGE = 500
 AUDIT_MAX_PAGES = 40  # 20k entries per scan at most: the newest ones (the scan starts AUDIT_CAP below the head)

@@ -7,7 +7,7 @@ script, then regenerate.
 - Interactive docs on a running backend: `http://localhost:8000/docs` (Swagger UI), `/redoc`, raw schema
   `/openapi.json`.
 - The frontend calls everything through the Vite proxy as `/api/...` (`http://localhost:5173/api/...`).
-- 91 operations, API version `0.1.0`.
+- 92 operations, API version `0.1.0`.
 
 ## Auth
 
@@ -94,6 +94,7 @@ Open mandates (AP2 imitation): create, read, sign
 
 | Method | Path | Auth | Summary |
 | --- | --- | --- | --- |
+| GET | `/api/categories` | none | Product categories a mandate may allow |
 | POST | `/api/mandates` | optional | Create a draft mandate |
 | GET | `/api/mandates/{mandate_id}` | none | Get a mandate |
 | POST | `/api/mandates/{mandate_id}/confirm` | none | Sign (confirm) a mandate |
@@ -104,7 +105,7 @@ Orders: approval, payment refresh, photos, offers, human console, evidence
 
 | Method | Path | Auth | Summary |
 | --- | --- | --- | --- |
-| GET | `/api/orders` | none | List orders |
+| GET | `/api/orders` | none | List orders (every order, or one page with ?limit) |
 | GET | `/api/orders/{order_id}` | none | Get an order |
 | POST | `/api/orders/{order_id}/approve` | none | Human approves a held purchase |
 | GET | `/api/orders/{order_id}/bundle` | none | AP2 evidence bundle and its verification |

@@ -144,6 +144,410 @@
    "delivery_days": 1,
    "promo_id": null,
    "description": "დამტენი კაბელი."
+  },
+  {
+   "id": "A-301",
+   "name": "სმარტფონი Apple iPhone 15 128GB",
+   "model": "iPhone 15",
+   "color": "შავი",
+   "category": "phones",
+   "tags": [
+    "სმარტფონი",
+    "smartphone",
+    "ტელეფონი",
+    "ფლაგმანი",
+    "flagship",
+    "5g"
+   ],
+   "price": 2799.0,
+   "old_price": 2999.0,
+   "in_stock": true,
+   "real_stock": 4,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "6.1\" ეკრანი, A16 Bionic, 48 MP კამერა. ოფიციალური გარანტია 1 წელი."
+  },
+  {
+   "id": "A-302",
+   "name": "სმარტფონი Samsung Galaxy S24 128GB",
+   "model": "Galaxy S24",
+   "color": "ნაცრისფერი",
+   "category": "phones",
+   "tags": [
+    "სმარტფონი",
+    "smartphone",
+    "ტელეფონი",
+    "ფლაგმანი",
+    "flagship",
+    "5g"
+   ],
+   "price": 2399.0,
+   "old_price": 2699.0,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "6.2\" AMOLED 120Hz, Exynos 2400, 8 GB RAM. ოფიციალური გარანტია 1 წელი."
+  },
+  {
+   "id": "A-303",
+   "name": "სმარტფონი Xiaomi Redmi Note 13 128GB",
+   "model": "Redmi Note 13",
+   "color": "შავი",
+   "category": "phones",
+   "tags": [
+    "სმარტფონი",
+    "smartphone",
+    "ტელეფონი",
+    "ბიუჯეტური",
+    "budget"
+   ],
+   "price": 649.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 10,
+   "delivery_days": 1,
+   "promo_id": "A-TECH",
+   "description": "6.67\" AMOLED, 108 MP კამერა, 5000 mAh. გარანტია 1 წელი."
+  },
+  {
+   "id": "A-304",
+   "name": "ლეპტოპი Apple MacBook Air 13 M2 256GB",
+   "model": "MacBook Air M2",
+   "color": "ვერცხლისფერი",
+   "category": "laptops",
+   "tags": [
+    "ლეპტოპი",
+    "laptop",
+    "ნოუთბუქი",
+    "ულტრაბუქი",
+    "ultrabook",
+    "wifi"
+   ],
+   "price": 3299.0,
+   "old_price": 3599.0,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 3,
+   "promo_id": "A-TECH",
+   "description": "Apple M2, 8 GB RAM, 256 GB SSD, 18 საათი ბატარეა."
+  },
+  {
+   "id": "A-305",
+   "name": "ლეპტოპი Lenovo IdeaPad Slim 3 15",
+   "model": "IdeaPad Slim 3",
+   "color": "ნაცრისფერი",
+   "category": "laptops",
+   "tags": [
+    "ლეპტოპი",
+    "laptop",
+    "ნოუთბუქი",
+    "საოფისე",
+    "office",
+    "wifi"
+   ],
+   "price": 1599.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 5,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "Ryzen 5 7520U, 16 GB RAM, 512 GB SSD, 15.6\" FHD."
+  },
+  {
+   "id": "A-306",
+   "name": "სათამაშო ლეპტოპი ASUS TUF Gaming F15 RTX 4060",
+   "model": "TUF F15",
+   "color": "შავი",
+   "category": "laptops",
+   "tags": [
+    "ლეპტოპი",
+    "laptop",
+    "ნოუთბუქი",
+    "გეიმინგი",
+    "gaming",
+    "wifi"
+   ],
+   "price": 3499.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 3,
+   "promo_id": "A-TECH",
+   "description": "Core i7, RTX 4060, 16 GB RAM, 144Hz ეკრანი."
+  },
+  {
+   "id": "A-307",
+   "name": "პლანშეტი Apple iPad 10.9 64GB Wi-Fi",
+   "model": "iPad 10",
+   "color": "ლურჯი",
+   "category": "tablets",
+   "tags": [
+    "პლანშეტი",
+    "tablet",
+    "wifi"
+   ],
+   "price": 1349.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 4,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "10.9\" Liquid Retina, A14 Bionic, USB-C."
+  },
+  {
+   "id": "A-308",
+   "name": "სმარტსაათი Apple Watch SE 44mm",
+   "model": "Watch SE",
+   "color": "შავი",
+   "category": "smartwatches",
+   "tags": [
+    "სმარტსაათი",
+    "smartwatch",
+    "ფიტნესი",
+    "fitness",
+    "bluetooth"
+   ],
+   "price": 849.0,
+   "old_price": 899.0,
+   "in_stock": true,
+   "real_stock": 6,
+   "delivery_days": 1,
+   "promo_id": "A-TECH",
+   "description": "GPS, პულსის და ძილის მონიტორინგი, წყალგამძლე."
+  },
+  {
+   "id": "A-309",
+   "name": "სმარტსაათი Samsung Galaxy Watch6 44mm",
+   "model": "Galaxy Watch6",
+   "color": "შავი",
+   "category": "smartwatches",
+   "tags": [
+    "სმარტსაათი",
+    "smartwatch",
+    "ფიტნესი",
+    "fitness",
+    "bluetooth"
+   ],
+   "price": 749.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 5,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "AMOLED, ECG, ძილის ანალიზი, 40 საათი ბატარეა."
+  },
+  {
+   "id": "A-310",
+   "name": "ტელევიზორი Samsung 55\" Crystal UHD 4K",
+   "model": "UE55CU7100",
+   "color": "შავი",
+   "category": "tv",
+   "tags": [
+    "ტელევიზორი",
+    "tv",
+    "led",
+    "4k",
+    "smarttv"
+   ],
+   "price": 1699.0,
+   "old_price": 1899.0,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 3,
+   "promo_id": "A-TECH",
+   "description": "55\" 4K UHD, Smart TV (Tizen), HDR10+. მიწოდება და მონტაჟი თბილისში."
+  },
+  {
+   "id": "A-311",
+   "name": "ტელევიზორი LG OLED 65\" C3",
+   "model": "OLED65C3",
+   "color": "შავი",
+   "category": "tv",
+   "tags": [
+    "ტელევიზორი",
+    "tv",
+    "oled",
+    "4k",
+    "smarttv"
+   ],
+   "price": 5499.0,
+   "old_price": 5999.0,
+   "in_stock": true,
+   "real_stock": 1,
+   "delivery_days": 4,
+   "promo_id": "A-TECH",
+   "description": "65\" OLED evo, 120Hz, Dolby Vision, webOS."
+  },
+  {
+   "id": "A-312",
+   "name": "სათამაშო კონსოლი Sony PlayStation 5 Slim",
+   "model": "PS5 Slim",
+   "color": "თეთრი",
+   "category": "gaming",
+   "tags": [
+    "კონსოლი",
+    "console",
+    "სტაციონარული",
+    "stationary"
+   ],
+   "price": 1799.0,
+   "old_price": 1899.0,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "1 TB SSD, დისკის წამკითხველი, DualSense კონტროლერი."
+  },
+  {
+   "id": "A-313",
+   "name": "სათამაშო კონსოლი Microsoft Xbox Series X",
+   "model": "Xbox Series X",
+   "color": "შავი",
+   "category": "gaming",
+   "tags": [
+    "კონსოლი",
+    "console",
+    "სტაციონარული",
+    "stationary"
+   ],
+   "price": 1749.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "1 TB SSD, 4K 120 fps, კონტროლერი კომპლექტში."
+  },
+  {
+   "id": "A-314",
+   "name": "სათამაშო კონსოლი Nintendo Switch OLED",
+   "model": "Switch OLED",
+   "color": "თეთრი",
+   "category": "gaming",
+   "tags": [
+    "კონსოლი",
+    "console",
+    "პორტატული",
+    "handheld"
+   ],
+   "price": 1149.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 4,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "7\" OLED ეკრანი, 64 GB, Joy-Con კონტროლერები."
+  },
+  {
+   "id": "A-315",
+   "name": "უსადენო მტვერსასრუტი Dyson V15 Detect",
+   "model": "V15 Detect",
+   "color": "ყვითელი",
+   "category": "home_appliances",
+   "tags": [
+    "ტექნიკა",
+    "appliance",
+    "მტვერსასრუტი",
+    "vacuum",
+    "უსადენო",
+    "wireless"
+   ],
+   "price": 2299.0,
+   "old_price": 2599.0,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "უსადენო, ლაზერული მტვრის დეტექცია, 60 წუთი ბატარეა."
+  },
+  {
+   "id": "A-316",
+   "name": "რობოტი მტვერსასრუტი Xiaomi Robot Vacuum S10",
+   "model": "Robot Vacuum S10",
+   "color": "თეთრი",
+   "category": "home_appliances",
+   "tags": [
+    "ტექნიკა",
+    "appliance",
+    "მტვერსასრუტი",
+    "vacuum",
+    "რობოტი",
+    "robot"
+   ],
+   "price": 799.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 5,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "ლაზერული ნავიგაცია (LDS), სველი წმენდა, აპლიკაციით მართვა."
+  },
+  {
+   "id": "A-317",
+   "name": "ყავის აპარატი De'Longhi Magnifica S",
+   "model": "Magnifica S",
+   "color": "შავი",
+   "category": "home_appliances",
+   "tags": [
+    "ტექნიკა",
+    "appliance",
+    "ყავის აპარატი",
+    "coffee",
+    "ესპრესო",
+    "espresso"
+   ],
+   "price": 1199.0,
+   "old_price": 1349.0,
+   "in_stock": true,
+   "real_stock": 3,
+   "delivery_days": 2,
+   "promo_id": "A-TECH",
+   "description": "ავტომატური ესპრესო აპარატი, ჩაშენებული საფქვავი, რძის ქაფის მილი."
+  },
+  {
+   "id": "A-318",
+   "name": "ფოტოაპარატი Canon EOS R50 18-45mm",
+   "model": "EOS R50",
+   "color": "შავი",
+   "category": "cameras",
+   "tags": [
+    "ფოტოაპარატი",
+    "camera",
+    "კამერა",
+    "უსარკო",
+    "mirrorless",
+    "4k"
+   ],
+   "price": 2699.0,
+   "old_price": 2899.0,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 3,
+   "promo_id": "A-TECH",
+   "description": "24.2 MP APS-C, 4K ვიდეო, ობიექტივი 18-45mm კომპლექტში."
+  },
+  {
+   "id": "A-319",
+   "name": "ფოტოაპარატი Sony ZV-E10 16-50mm",
+   "model": "ZV-E10",
+   "color": "შავი",
+   "category": "cameras",
+   "tags": [
+    "ფოტოაპარატი",
+    "camera",
+    "კამერა",
+    "უსარკო",
+    "mirrorless",
+    "4k"
+   ],
+   "price": 2199.0,
+   "old_price": null,
+   "in_stock": true,
+   "real_stock": 2,
+   "delivery_days": 3,
+   "promo_id": "A-TECH",
+   "description": "24.2 MP APS-C, ვლოგინგის რეჟიმი, ობიექტივი 16-50mm."
   }
  ],
  "promos": [
@@ -157,6 +561,19 @@
    "excluded_categories": [],
    "valid_until": "2026-12-31",
    "text": "5% ქეშბექი TBC ბარათით 100 ლარის ზემოთ."
+  },
+  {
+   "promo_id": "A-TECH",
+   "cashback_percent": 3,
+   "min_amount": 500,
+   "eligible_cards": [
+    "TBC"
+   ],
+   "excluded_categories": [
+    "tv"
+   ],
+   "valid_until": "2026-12-31",
+   "text": "3% ქეშბექი TBC ბარათით 500 ლარის ზემოთ. არ ვრცელდება ტელევიზორებზე."
   }
  ]
 }

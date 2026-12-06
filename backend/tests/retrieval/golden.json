@@ -29,9 +29,12 @@
     {"q": "headphnes", "kind": "typo", "expected": {"merchant_a": ["A-101", "A-102", "A-103", "A-104"], "merchant_b": ["B-104", "B-105", "B-106"], "merchant_c": ["C-101", "C-102", "C-103"]}},
     {"q": "ყურსასმნი", "kind": "typo", "expected": {"merchant_a": ["A-101", "A-102", "A-103", "A-104"], "merchant_b": ["B-104", "B-105", "B-106"], "merchant_c": ["C-101", "C-102", "C-103"]}},
     {"q": "blutooth", "kind": "typo", "expected": {"merchant_a": ["A-101", "A-102", "A-103"], "merchant_b": ["B-104", "B-105", "B-106"], "merchant_c": ["C-101", "C-102", "C-103"]}},
-    {"q": "ტელევიზორი", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
-    {"q": "iphone", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
+    {"q": "სარეცხი მანქანა", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
+    {"q": "ტელევიზორი", "kind": "category", "expected": {"merchant_a": ["A-310", "A-311"], "merchant_b": ["B-307", "B-308"], "merchant_c": ["C-310", "C-311"]}},
+    {"q": "bicycle", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
+    {"q": "iphone", "kind": "model", "expected": {"merchant_a": ["A-301"], "merchant_b": ["B-301"], "merchant_c": ["C-301"]}},
     {"q": "მაცივარი", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
-    {"q": "laptop 2000 ლარამდე", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}}
+    {"q": "sofa 2000 ლარამდე", "kind": "negative", "expected": {"merchant_a": [], "merchant_b": [], "merchant_c": []}},
+    {"q": "ლეპტოპი", "kind": "category", "expected": {"merchant_a": ["A-304", "A-305", "A-306"], "merchant_b": ["B-303", "B-304"], "merchant_c": ["C-304", "C-305"]}}
   ]
 }

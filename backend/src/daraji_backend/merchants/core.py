@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from daraji_backend.ap2 import mandates
+from daraji_backend.merchants.categories import catalog_categories
 from daraji_backend.util.clock import today_tbilisi
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -74,6 +75,14 @@ ALIASES: dict[str, list[str]] = {
     "cable": ["cable", "cord", "charger", "კაბელი", "დამტენი", "შნური", "usb"],
     "pads": ["pads", "cushions", "ბალიში"],
     "accessories": ["accessories", "accessory", "აქსესუარი"],
+    "phones": ["phone", "phones", "smartphone", "mobile", "iphone", "ტელეფონი", "სმარტფონი", "მობილური"],
+    "laptops": ["laptop", "laptops", "macbook", "ლეპტოპი", "ნოუთბუქი", "ნოუთბუკი"],
+    "tablets": ["tablet", "tablets", "ipad", "პლანშეტი", "ტაბლეტი"],
+    "smartwatches": ["smartwatch", "smartwatches", "სმარტსაათი"],
+    "tv": ["tv", "television", "televisions", "ტელევიზორი", "ტელევიზია"],
+    "gaming": ["console", "consoles", "playstation", "xbox", "nintendo", "კონსოლი", "ფლეისთეიშენი"],
+    "home_appliances": ["appliance", "appliances", "vacuum", "მტვერსასრუტი", "ტექნიკა"],
+    "cameras": ["camera", "cameras", "ფოტოაპარატი", "კამერა"],
     "anc": ["anc", "noise", "ჩახშობა", "ხმაურის"],
     "black": ["black", "შავი"],
     "white": ["white", "თეთრი"],
@@ -81,7 +90,7 @@ ALIASES: dict[str, list[str]] = {
     "gray": ["gray", "grey", "რუხი", "ნაცრისფერი"],
     "blue": ["blue", "ლურჯი"],
 }  # fmt: skip
-CATEGORIES = ("headphones", "accessories")
+CATEGORIES = catalog_categories()  # union of every merchant_*.json category (merchants/categories.py)
 # per query word: name > tags > category > color/model
 _FIELD_WEIGHTS = (("name", 3.0), ("tags", 2.0), ("category", 1.5), ("color", 1.0), ("model", 1.0))
 

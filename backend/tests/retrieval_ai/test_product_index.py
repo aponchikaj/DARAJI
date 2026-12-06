@@ -129,7 +129,7 @@ async def test_candidates_fuse_lexical_first_and_respect_filters(retriever, core
     assert set(lexical) <= set(fused)
     assert await retriever.candidates("") is None  # empty query: lexical lists everything
     assert await retriever.candidates("ყურსასმენი", color="შავი") is None  # color: merchants only
-    assert await retriever.candidates("ყურსასმენი", category="laptops") is None
+    assert await retriever.candidates("ყურსასმენი", category="furniture") is None
     only_acc = await retriever.candidates("ქეისი", category="accessories")
     for m, p in only_acc:
         assert cores[m].catalog[p]["category"] == "accessories"
