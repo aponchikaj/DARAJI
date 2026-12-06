@@ -1,6 +1,32 @@
 # DARAJI (დარაჯი)
 
-AI shopping agent for Georgian e-commerce sales: it buys on the user's behalf, but only **holds** the money (TBC Checkout `preAuth`) until the delivered item passes a photo check. Built at the GAIA National AI Hackathon 2026 (Agentic Payments and AI E-commerce), 5-6 Dec 2026.
+**An AI agent that shops for you, and a guard that never lets it lose your money.**
+
+DARAJI ("the guard") buys during Georgian online sales on the user's behalf. It never pays the shop up front: the
+money is only **held** on the card (TBC Checkout `preAuth`) and goes to the shop after the delivered item passes
+a photo check. Built at the GAIA National AI Hackathon 2026, track Agentic Payments and AI E-commerce (5-6 Dec 2026).
+
+**The problem.** Sales are where shoppers get burned: fake "−50%" discounts, fake stock, pushy texts, and a damaged
+or wrong item after the money is already gone. An AI agent that pays on its own makes this worse: one tricked
+model, one lost payment.
+
+**How it works**
+
+1. **You set the rules.** In a Georgian chat the agent turns your request into a mandate (max amount, category,
+   deadline, auto-approve limit) that you sign.
+2. **The agent shops.** It searches three shops over MCP, compares prices, checks the real discount against
+   30-day price history and reserves the best offer.
+3. **Code, not the AI, decides about money.** Every purchase passes the Policy engine (rules P1-P12: limits,
+   category, deadline, shop signature, stock, fake discount, cashback terms, prompt injection, one active
+   payment). It allows, denies or asks you. The model has no payment tool at all.
+4. **The money is only held.** TBC Checkout `preAuth` blocks the amount; nothing reaches the shop yet.
+5. **The photo decides.** After delivery a vision Inspector checks the photos: OK -> capture, damaged -> refund
+   or a discount offer, unsure -> more photos or a human. No complaint within 24 h of delivery ->
+   capture; no delivery within 7 days -> the hold is released.
+6. **Everything is provable.** Each step goes to an append-only, SHA-256 hash-chained audit log, with signed
+   AP2-style mandates and receipts that anyone can verify.
+
+**Demo video:** _link here_ · **Live check:** `make check` (1291 backend tests, lint, build)
 
 ## Quick start
 
